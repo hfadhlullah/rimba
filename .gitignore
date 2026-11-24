@@ -1,0 +1,17 @@
+
+# kaizen run state
+.kaizen/*
+!.kaizen/spec*.md
+!.kaizen/config.yml
+!.kaizen/notes/
+.kaizen/notes/*
+!.kaizen/notes/Project/
+
+# rimba build output and local data
+target/
+ui/node_modules/
+ui/dist/
+third_party/cef/
+bench/results/*.tmp
+bench/work/
+.preview/
