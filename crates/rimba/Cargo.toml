@@ -1,0 +1,17 @@
+[package]
+name = "rimba"
+description = "Rimba browser: frameless CEF window with the Canopy sidebar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rimba"
+path = "src/main.rs"
+
+[dependencies]
+cef = { workspace = true, features = ["build-util"] }
+rimba-adblock = { path = "../rimba-adblock" }
+serde.workspace = true
+serde_json.workspace = true

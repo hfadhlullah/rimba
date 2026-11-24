@@ -1,0 +1,10 @@
+[package]
+name = "rimba-adblock"
+description = "Network ad blocking for Rimba, built on Brave's adblock-rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+adblock = { workspace = true, features = ["full-regex-handling", "embedded-domain-resolver"] }

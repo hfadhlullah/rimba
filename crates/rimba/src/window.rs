@@ -1,0 +1,111 @@
+//! The frameless top-level window.
+
+use cef::*;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use crate::views;
+
+// A left spacer whose width is the pinned sidebar's width. The window lays out
+// [spacer | page] in a horizontal box, so pinning pushes the page instead of covering it.
+wrap_panel_delegate! {
+    struct SpacerDelegate {
+        width: Rc<Cell<i32>>,
+    }
+
+    impl ViewDelegate {
+        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
+            Size { width: self.width.get(), height: 1 }
+        }
+    }
+
+    impl PanelDelegate {}
+}
+
+wrap_window_delegate! {
+    struct RimbaWindowDelegate {
+        page: RefCell<Option<BrowserView>>,
+    }
+
+    impl ViewDelegate {
+        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
+            Size { width: 1280, height: 800 }
+        }
+    }
+
+    impl PanelDelegate {}
+
+    impl WindowDelegate {
+        fn on_window_created(&self, window: Option<&mut Window>) {
+            let Some(window) = window else { return };
+            let settings = BoxLayoutSettings {
+                horizontal: 1,
+                cross_axis_alignment: AxisAlignment::STRETCH,
+                ..Default::default()
+            };
+            let layout = window.set_to_box_layout(Some(&settings));
+            let width = Rc::new(Cell::new(0));
+            let mut spacer_delegate = SpacerDelegate::new(width.clone());
+            let spacer = panel_create(Some(&mut spacer_delegate));
+            if let Some(spacer) = &spacer {
+                window.add_child_view(Some(&mut View::from(spacer)));
+            }
+            if let Some(page) = self.page.borrow().as_ref() {
+                let mut view = View::from(page);
+                window.add_child_view(Some(&mut view));
+                if let Some(layout) = &layout {
+                    layout.set_flex_for_view(Some(&mut view), 1);
+                }
+            }
+            views::with_ui(|ui| {
+                ui.window = Some(window.clone());
+                ui.page = self.page.borrow().clone();
+                ui.spacer = spacer.map(|s| (s, width));
+            });
+            window.set_title(Some(&CefString::from("Rimba")));
+            window.set_accelerator(views::CMD_PIN, 0x53, 0, 1, 0, 1);
+            views::install_overlays(window);
+            window.show();
+            window.center_window(Some(&Size { width: 1280, height: 800 }));
+        }
+
+        fn on_window_bounds_changed(&self, _window: Option<&mut Window>, _bounds: Option<&Rect>) {
+            views::layout();
+        }
+
+        fn on_accelerator(&self, _window: Option<&mut Window>, command_id: i32) -> i32 {
+            if command_id == views::CMD_PIN {
+                views::toggle_pin();
+                return 1;
+            }
+            0
+        }
+
+        fn on_window_destroyed(&self, _window: Option<&mut Window>) {
+            views::with_ui(|ui| *ui = views::Ui::default());
+            *self.page.borrow_mut() = None;
+            quit_message_loop();
+        }
+
+        fn can_close(&self, _window: Option<&mut Window>) -> i32 {
+            match self.page.borrow().as_ref().and_then(|p| p.browser()) {
+                Some(b) => b.host().map(|h| h.try_close_browser()).unwrap_or(1),
+                None => 1,
+            }
+        }
+
+        fn is_frameless(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn can_resize(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn can_maximize(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn can_minimize(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn window_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::CHROME }
+    }
+}
+
+/// Create the page view and the window around it.
+pub fn open_main_window(url: &str) {
+    views::init_blocker();
+    let page = views::create_page_view(url);
+    let mut delegate = RimbaWindowDelegate::new(RefCell::new(page));
+    window_create_top_level(Some(&mut delegate));
+}

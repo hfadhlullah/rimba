@@ -1,0 +1,240 @@
+/* Rimba design tokens, extracted from the approved Canopy prototype (2026-11-24). */
+
+:root {
+  color-scheme: light dark;
+  --mask-ink: black;   /* alpha source for fade masks, not a visible colour */
+
+  --font-ui: "Figtree", ui-sans-serif, system-ui, "Noto Sans", sans-serif;
+  --font-display: "Instrument Serif", "Noto Serif Display", "Noto Serif", Georgia, serif;
+  /* Mock web sites' own type (third-party pages, not Rimba UI) */
+  --font-site: Charter, "Bitstream Charter", "Noto Serif", "Source Serif 4", Georgia, serif;
+  --font-mono: ui-monospace, "JetBrains Mono", "Noto Sans Mono", monospace;
+
+  /* Type roles (desktop app scale) */
+  --text-meta: 0.75rem;      /* 12 */
+  --text-label: 0.8125rem;   /* 13 */
+  --text-ui: 0.875rem;       /* 14 */
+  --text-body: 1rem;         /* 16 */
+  --text-card-q: 1.375rem;   /* 22, Instrument Serif quotes */
+  --text-shelf: 1.625rem;    /* 26, Instrument Serif runs small */
+  --text-title: 2.75rem;     /* 44, Box and collection titles */
+  --w-regular: 400;
+  --w-bold: 700;
+
+  /* Space: 4px base */
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 40px; --s-7: 64px; --s-8: 96px;
+
+  /* Shape */
+  --r-window: 10px;
+  --r-side: 16px;
+  --r-control: 10px;
+  --r-card: 12px;
+  --r-thumb: 8px;
+  --r-pill: 999px;
+
+  /* Size */
+  --side-w: clamp(240px, 20vw, 320px);   /* the sidebar scales with the window */
+  --side-inset: 8px;
+  --push: calc(var(--side-w) + var(--side-inset) + var(--s-5)); /* pinned: page moves this far */
+  --target: 44px;
+  --drop-w: 120px;
+  --col: 640px;              /* mock site reading column */
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-move: cubic-bezier(0.77, 0, 0.175, 1);
+  /* Throw arc: x glides, y lifts first then settles into the Shelf */
+  --ease-arc-x: cubic-bezier(0.5, 0, 0.3, 1);
+  --ease-arc-y: cubic-bezier(0.4, -0.45, 0.6, 1);
+  --t-hover: 140ms;
+  --t-press: 120ms;
+  --t-theme: 200ms;
+  --t-reveal: 320ms;
+  --t-reveal-out: 240ms;
+  --t-zone: 220ms;
+  --t-pick: 180ms;
+  --t-arc: 640ms;
+  --t-toast: 400ms;
+
+  /* Fixed-colour surfaces that look the same in both modes (video player, printed page) */
+  --player-scrim: oklch(15% 0.01 150 / 0.6);
+  --player-ink: oklch(97% 0.005 140);
+  --player-track: oklch(100% 0 0 / 0.3);
+  --paper: oklch(99% 0.002 100);
+  --paper-ink: oklch(22% 0.01 100);
+  --paper-line: oklch(85% 0.005 100);
+  --paper-shadow: 0 2px 10px oklch(10% 0.01 150 / 0.25);
+
+  /* Layers */
+  --z-edge: 10; --z-side: 20; --z-hint: 25; --z-drop: 30; --z-cmd: 35; --z-flyer: 40; --z-toast: 50;
+}
+
+:root, :root[data-theme="light"] {
+  --desk: oklch(88% 0.035 145);
+  --desk-2: oklch(81% 0.045 148);
+
+  --frame: oklch(95.5% 0.008 135);
+  --frame-ink: oklch(32% 0.015 145);
+  --frame-line: oklch(86% 0.012 140);
+  --wc-hover: oklch(89% 0.015 140);
+  --wc-close: oklch(56% 0.19 27);
+  --on-wc-close: oklch(98.5% 0.005 27);
+
+  --glass: oklch(94.5% 0.022 135 / 0.80);
+  --glass-sheen: oklch(100% 0 0 / 0.30);
+  --glass-strong: oklch(96% 0.016 135 / 0.96);
+  --drop-over: oklch(92% 0.05 135 / 0.72);       /* glass with a moss wash, only under the pointer */
+  --glass-edge: oklch(100% 0 0 / 0.70);
+  --glass-line: oklch(82% 0.03 140 / 0.9);
+
+  --ink: oklch(23% 0.02 145);
+  --ink-2: oklch(42% 0.02 145);
+  --ink-3: oklch(54% 0.018 145);
+  --line: oklch(85% 0.018 140);
+  --control-line: oklch(60% 0.02 140);        /* borders that identify a control, 3:1 */
+  --well: oklch(89.5% 0.03 138);
+  --well-2: oklch(86% 0.035 138);
+  --chip: oklch(98.5% 0.006 130);
+  --skeleton: oklch(92% 0.012 135);
+
+  --moss: oklch(50% 0.12 138);                  /* the one accent: thrown / saved */
+  --on-moss: oklch(98% 0.012 130);
+  --moss-tint: oklch(91% 0.06 135);
+  --lift-shadow: 0 2px 6px oklch(40% 0.08 145 / 0.16), 0 22px 44px -14px oklch(42% 0.1 145 / 0.42);  /* a lifted item: soft green-tinted */
+  --moss-glow: oklch(70% 0.14 138 / 0.45);
+  --moss-ink: oklch(40% 0.1 140);
+  --focus: oklch(46% 0.13 140);
+
+  /* Site glyph colours (each site's own mark colour) */
+  --g-code: oklch(50% 0.13 250);
+  --g-branch: oklch(30% 0.01 260);
+  --g-sprout: oklch(50% 0.12 140);
+  --g-play: oklch(55% 0.17 25);
+  --g-globe: oklch(42% 0.02 250);
+  --g-layers: oklch(48% 0.12 255);
+  --g-tree: oklch(42% 0.08 150);
+  --g-doc: oklch(52% 0.16 30);
+  --g-note: oklch(55% 0.11 75);
+  --g-chat: oklch(56% 0.15 45);
+  --g-image: oklch(45% 0.03 200);
+  --g-mail: oklch(50% 0.11 200);
+  --g-cal: oklch(50% 0.13 295);
+  --g-music: oklch(54% 0.14 345);
+
+  --sh-small: 0 1px 2px oklch(28% 0.05 150 / 0.10);
+  --sh-card: 0 1px 2px oklch(28% 0.05 150 / 0.08), 0 2px 8px -2px oklch(28% 0.05 150 / 0.08);
+  --sh-float: 0 1px 2px oklch(28% 0.05 150 / 0.10), 0 18px 40px -12px oklch(28% 0.05 150 / 0.28);
+  --sh-edge: 14px 0 28px -10px oklch(28% 0.05 150 / 0.22);   /* the overlay sidebar's right edge, so a page flush against it still separates */
+  --sh-window: 0 2px 6px oklch(25% 0.04 150 / 0.16), 0 30px 70px -20px oklch(25% 0.05 150 / 0.40);
+  --img-line: oklch(20% 0.02 145 / 0.08);
+  --scrim: oklch(25% 0.03 150 / 0.18);
+
+  /* Mock sites, light */
+  --site-bg: oklch(99% 0.003 110);
+  --site-ink: oklch(24% 0.012 70);
+  --site-ink-2: oklch(44% 0.012 70);
+  --site-line: oklch(90% 0.008 80);
+  --site-link: oklch(43% 0.09 160);
+  --site-code: oklch(96% 0.006 250);
+  --viewer-bg: oklch(22% 0.01 150);
+  --viewer-ink: oklch(88% 0.01 140);
+  --pdf-bg: oklch(90% 0.006 140);
+  --note-bg: oklch(97% 0.025 90);
+  --note-ink: oklch(27% 0.03 80);
+  --note-meta: oklch(45% 0.03 80);
+
+  --box-bg: oklch(96% 0.016 140);              /* the Box: a calm sage paper */
+
+  --toast-bg: oklch(26% 0.025 148);
+  --toast-ink: oklch(95% 0.012 135);
+  --toast-act: oklch(84% 0.1 135);
+
+  --proto-ink: oklch(27% 0.02 145);
+  --proto-ink-2: oklch(34% 0.02 145);
+  --selection: oklch(88% 0.07 135);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --desk: oklch(33% 0.045 152); --desk-2: oklch(26% 0.04 155);
+    --frame: oklch(25% 0.022 152); --frame-ink: oklch(88% 0.014 140); --frame-line: oklch(32% 0.022 152);
+    --wc-hover: oklch(33% 0.024 150); --wc-close: oklch(60% 0.17 27); --on-wc-close: oklch(98% 0.005 27);
+    --glass: oklch(31% 0.04 150 / 0.88);
+    --glass-sheen: oklch(100% 0 0 / 0.05);
+    --glass-strong: oklch(29% 0.03 150 / 0.97);
+    --drop-over: oklch(35% 0.06 140 / 0.82);
+    --glass-edge: oklch(100% 0 0 / 0.16);
+    --glass-line: oklch(42% 0.035 145 / 0.85);
+    --ink: oklch(94% 0.012 135); --ink-2: oklch(79% 0.016 140); --ink-3: oklch(69% 0.016 140);
+    --line: oklch(38% 0.02 148); --control-line: oklch(54% 0.02 145); --well: oklch(34% 0.026 148); --well-2: oklch(38% 0.03 148);
+    --chip: oklch(38% 0.022 146); --skeleton: oklch(29% 0.02 148);
+    --lift-shadow: 0 2px 6px oklch(8% 0.03 150 / 0.4), 0 24px 48px -14px oklch(30% 0.09 145 / 0.65);
+    --moss-glow: oklch(72% 0.13 136 / 0.4);
+    --moss: oklch(72% 0.13 136); --on-moss: oklch(20% 0.03 145); --moss-tint: oklch(36% 0.07 140); --moss-ink: oklch(84% 0.11 136);
+    --focus: oklch(78% 0.12 136);
+    --g-code: oklch(74% 0.1 250); --g-branch: oklch(88% 0.01 260); --g-sprout: oklch(76% 0.12 140); --g-play: oklch(70% 0.15 25);
+    --g-globe: oklch(80% 0.02 250); --g-layers: oklch(74% 0.1 255); --g-tree: oklch(76% 0.08 150); --g-doc: oklch(72% 0.13 30);
+    --g-note: oklch(80% 0.1 80); --g-chat: oklch(74% 0.13 45); --g-image: oklch(80% 0.03 200); --g-mail: oklch(78% 0.09 200); --g-cal: oklch(76% 0.1 295); --g-music: oklch(76% 0.11 345);
+    --sh-small: inset 0 0 0 1px oklch(100% 0 0 / 0.06);
+    --sh-card: inset 0 0 0 1px oklch(100% 0 0 / 0.07);
+    --sh-float: inset 0 1px 0 oklch(100% 0 0 / 0.08), 0 24px 48px -16px oklch(6% 0.02 150 / 0.75);
+    --sh-edge: 14px 0 28px -10px oklch(8% 0.02 150 / 0.6);
+    --sh-window: inset 0 0 0 1px oklch(40% 0.015 150 / 0.6), 0 30px 70px -20px oklch(5% 0.02 150 / 0.8);
+    --img-line: oklch(100% 0 0 / 0.10);
+    --scrim: oklch(8% 0.02 150 / 0.45);
+    --site-bg: oklch(21% 0.016 150); --site-ink: oklch(91% 0.008 90); --site-ink-2: oklch(76% 0.01 90);
+    --site-line: oklch(32% 0.016 148); --site-link: oklch(78% 0.09 160); --site-code: oklch(24% 0.01 250);
+    --viewer-bg: oklch(17% 0.014 150); --viewer-ink: oklch(86% 0.01 140);
+    --pdf-bg: oklch(19% 0.014 150);
+    --note-bg: oklch(30% 0.03 85); --note-ink: oklch(93% 0.02 90); --note-meta: oklch(80% 0.03 85);
+    --box-bg: oklch(23.5% 0.022 150);
+    --toast-bg: oklch(90% 0.02 135); --toast-ink: oklch(22% 0.02 148); --toast-act: oklch(40% 0.11 140);
+    --proto-ink: oklch(88% 0.012 140); --proto-ink-2: oklch(80% 0.014 140);
+    --selection: oklch(42% 0.08 138);
+  }
+}
+
+:root[data-theme="dark"] {
+  --desk: oklch(33% 0.045 152); --desk-2: oklch(26% 0.04 155);
+  --frame: oklch(25% 0.022 152); --frame-ink: oklch(88% 0.014 140); --frame-line: oklch(32% 0.022 152);
+  --wc-hover: oklch(33% 0.024 150); --wc-close: oklch(60% 0.17 27); --on-wc-close: oklch(98% 0.005 27);
+  --glass: oklch(31% 0.04 150 / 0.88);
+  --glass-sheen: oklch(100% 0 0 / 0.05);
+  --glass-strong: oklch(29% 0.03 150 / 0.97);
+  --drop-over: oklch(35% 0.06 140 / 0.82);
+  --glass-edge: oklch(100% 0 0 / 0.16);
+  --glass-line: oklch(42% 0.035 145 / 0.85);
+  --ink: oklch(94% 0.012 135); --ink-2: oklch(79% 0.016 140); --ink-3: oklch(69% 0.016 140);
+  --line: oklch(38% 0.02 148); --control-line: oklch(54% 0.02 145); --well: oklch(34% 0.026 148); --well-2: oklch(38% 0.03 148);
+  --chip: oklch(38% 0.022 146); --skeleton: oklch(29% 0.02 148);
+  --lift-shadow: 0 2px 6px oklch(8% 0.03 150 / 0.4), 0 24px 48px -14px oklch(30% 0.09 145 / 0.65);
+  --moss-glow: oklch(72% 0.13 136 / 0.4);
+  --moss: oklch(72% 0.13 136); --on-moss: oklch(20% 0.03 145); --moss-tint: oklch(36% 0.07 140); --moss-ink: oklch(84% 0.11 136);
+  --focus: oklch(78% 0.12 136);
+  --g-code: oklch(74% 0.1 250); --g-branch: oklch(88% 0.01 260); --g-sprout: oklch(76% 0.12 140); --g-play: oklch(70% 0.15 25);
+  --g-globe: oklch(80% 0.02 250); --g-layers: oklch(74% 0.1 255); --g-tree: oklch(76% 0.08 150); --g-doc: oklch(72% 0.13 30);
+  --g-note: oklch(80% 0.1 80); --g-chat: oklch(74% 0.13 45); --g-image: oklch(80% 0.03 200); --g-mail: oklch(78% 0.09 200); --g-cal: oklch(76% 0.1 295); --g-music: oklch(76% 0.11 345);
+  --sh-small: inset 0 0 0 1px oklch(100% 0 0 / 0.06);
+  --sh-card: inset 0 0 0 1px oklch(100% 0 0 / 0.07);
+  --sh-float: inset 0 1px 0 oklch(100% 0 0 / 0.08), 0 24px 48px -16px oklch(6% 0.02 150 / 0.75);
+  --sh-edge: 14px 0 28px -10px oklch(8% 0.02 150 / 0.6);
+  --sh-window: inset 0 0 0 1px oklch(40% 0.015 150 / 0.6), 0 30px 70px -20px oklch(5% 0.02 150 / 0.8);
+  --img-line: oklch(100% 0 0 / 0.10);
+  --scrim: oklch(8% 0.02 150 / 0.45);
+  --site-bg: oklch(21% 0.016 150); --site-ink: oklch(91% 0.008 90); --site-ink-2: oklch(76% 0.01 90);
+  --site-line: oklch(32% 0.016 148); --site-link: oklch(78% 0.09 160); --site-code: oklch(24% 0.01 250);
+  --viewer-bg: oklch(17% 0.014 150); --viewer-ink: oklch(86% 0.01 140);
+  --pdf-bg: oklch(19% 0.014 150);
+  --note-bg: oklch(30% 0.03 85); --note-ink: oklch(93% 0.02 90); --note-meta: oklch(80% 0.03 85);
+  --box-bg: oklch(23.5% 0.022 150);
+  --toast-bg: oklch(90% 0.02 135); --toast-ink: oklch(22% 0.02 148); --toast-act: oklch(40% 0.11 140);
+  --proto-ink: oklch(88% 0.012 140); --proto-ink-2: oklch(80% 0.014 140);
+  --selection: oklch(42% 0.08 138);
+}
+
+:root[data-theme="dark"] .i-sun { display: block; }
+:root[data-theme="dark"] .i-moon { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .i-sun { display: block; }
+  :root:not([data-theme="light"]) .i-moon { display: none; }
+}
