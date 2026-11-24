@@ -39,6 +39,12 @@ pub fn post_ui(job: impl FnOnce() + Send + 'static) {
     post_task(ThreadId::UI, Some(&mut task));
 }
 
+/// Run `job` on the CEF UI thread after `delay_ms`.
+pub fn post_ui_delayed(delay_ms: i64, job: impl FnOnce() + Send + 'static) {
+    let mut task = UiTask::new(Arc::new(Mutex::new(Some(Box::new(job)))));
+    post_delayed_task(ThreadId::UI, Some(&mut task), delay_ms);
+}
+
 fn decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());

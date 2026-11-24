@@ -102,10 +102,81 @@ wrap_window_delegate! {
     }
 }
 
+wrap_task! {
+    struct EnsureLoaded {
+        url: String,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            // Workaround: with an extension loaded at startup the page view's first
+            // navigation stays pending (blank page, no load callbacks) until something
+            // else navigates. Load it again once the extension system has settled.
+            views::with_page_browser(|b| {
+                let current = b.main_frame().map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
+                if current.is_empty() || current == "about:blank" {
+                    eprintln!("[window] first navigation did not start; loading {}", self.url);
+                    if let Some(f) = b.main_frame() {
+                        f.load_url(Some(&CefString::from(self.url.as_str())));
+                    }
+                }
+            });
+        }
+    }
+}
+
 /// Create the page view and the window around it.
 pub fn open_main_window(url: &str) {
     views::init_blocker();
     let page = views::create_page_view(url);
+    let mut task = EnsureLoaded::new(url.to_string());
+    post_delayed_task(ThreadId::UI, Some(&mut task), 2500);
     let mut delegate = RimbaWindowDelegate::new(RefCell::new(page));
+    window_create_top_level(Some(&mut delegate));
+}
+
+wrap_window_delegate! {
+    struct PopupPageDelegate {
+        view: RefCell<Option<BrowserView>>,
+        devtools: bool,
+    }
+
+    impl ViewDelegate {
+        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
+            Size { width: if self.devtools { 1000 } else { 900 }, height: 700 }
+        }
+    }
+
+    impl PanelDelegate {}
+
+    impl WindowDelegate {
+        fn on_window_created(&self, window: Option<&mut Window>) {
+            let Some(window) = window else { return };
+            window.set_to_fill_layout();
+            if let Some(view) = self.view.borrow().as_ref() {
+                window.add_child_view(Some(&mut View::from(view)));
+            }
+            window.show();
+        }
+
+        fn on_window_destroyed(&self, _window: Option<&mut Window>) {
+            *self.view.borrow_mut() = None;
+        }
+
+        fn can_close(&self, _window: Option<&mut Window>) -> i32 {
+            match self.view.borrow().as_ref().and_then(|v| v.browser()) {
+                Some(b) => b.host().map(|h| h.try_close_browser()).unwrap_or(1),
+                None => 1,
+            }
+        }
+
+        fn window_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::CHROME }
+    }
+}
+
+/// A page the Chrome runtime opened on its own, shown in a plain window (with the window
+/// manager's frame, since the sidebar's controls belong to the main window only).
+pub fn open_popup_window(view: Option<BrowserView>, devtools: bool) {
+    let mut delegate = PopupPageDelegate::new(RefCell::new(view), devtools);
     window_create_top_level(Some(&mut delegate));
 }

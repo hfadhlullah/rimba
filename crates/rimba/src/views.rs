@@ -131,7 +131,7 @@ pub fn layout() {
         }
         if let Some(ctl) = &ui.sidebar_ctl {
             ctl.set_bounds(Some(&Rect { x: sidebar_x(sw, ui.slide), y: 0, width: sw, height: h }));
-            ctl.set_visible(1);
+            ctl.set_visible((ui.slide > 0.0 || ui.expanded || ui.pinned) as i32);
         }
         let zh = (h - 80).min(DROP_MAX_H);
         if let Some(ctl) = &ui.drop_ctl {
@@ -204,13 +204,22 @@ fn slide_step(mine: u32) {
         if let Some(ctl) = &ui.sidebar_ctl {
             ctl.set_bounds(Some(&Rect { x: sidebar_x(sw, ui.slide), y: 0, width: sw, height: h }));
         }
+        if let Some(ctl) = &ui.sidebar_ctl {
+            ctl.set_visible(1);
+        }
         if t >= 1.0 {
             ui.anim = None;
+            if ui.slide <= 0.0 && !ui.pinned {
+                if let Some(ctl) = &ui.sidebar_ctl {
+                    ctl.set_visible(0);
+                }
+            }
             return true;
         }
         false
     });
     if done {
+        start_edge_poll();
         let (expanded, pointer_ms) = with_ui(|ui| (ui.expanded, ui.pointer_ts));
         if expanded && pointer_ms > 0.0 {
             eprintln!("[timing] sidebar reveal: pointer arrival to fully shown {:.0} ms", now_ms() - pointer_ms);
@@ -257,6 +266,7 @@ pub fn set_pinned(on: bool) {
         }
     });
     layout();
+    start_edge_poll();
 }
 
 pub fn toggle_pin() {
@@ -272,6 +282,12 @@ pub fn set_drop_visible(on: bool) {
     });
     if changed {
         layout();
+        if std::env::var_os("RIMBA_DEBUG").is_some() {
+            if let Some(ctl) = with_ui(|ui| ui.drop_ctl.clone()) {
+                let b = ctl.bounds();
+                eprintln!("[drop] zone visible={on} ctl visible={} drawn={} bounds {},{} {}x{}", ctl.is_visible(), ctl.is_drawn(), b.x, b.y, b.width, b.height);
+            }
+        }
         if let Some(view) = with_ui(|ui| ui.drop.clone()) {
             emit(&view, if on { "drop.show" } else { "drop.hide" }, "{}");
         }
@@ -280,6 +296,68 @@ pub fn set_drop_visible(on: bool) {
 
 pub fn sidebar_ready() {
     layout();
+    start_edge_poll();
+}
+
+// The hidden sidebar shows nothing at the left edge (design rule). Its overlay is invisible
+// while hidden and the pointer reaching the window's left 6 px is polled for.
+wrap_task! {
+    struct EdgePoll;
+
+    impl Task {
+        fn execute(&self) {
+            let (state, bounds, sw) = with_ui(|ui| {
+                let idle = ui.anim.is_none() && !ui.pinned;
+                let state = if !idle { 0 } else if ui.expanded { 2 } else { 1 };
+                let b = ui.window.as_ref().map(|w| w.bounds_in_screen());
+                let sw = b.as_ref().map(|b| sidebar_width(b.width)).unwrap_or(0);
+                (state, b, sw)
+            });
+            if state == 0 {
+                OUTSIDE_POLLS.with(|c| c.set(0));
+                POLLING.store(false, std::sync::atomic::Ordering::SeqCst);
+                return; // restarted when the slide ends or the pin is released
+            }
+            if let (Some((x, y)), Some(b)) = (crate::platform::pointer_position(), bounds) {
+                let in_rows = y >= b.y && y < b.y + b.height;
+                if state == 1 && in_rows && x >= b.x && x < b.x + HOTSPOT {
+                    set_sidebar_expanded(true, now_ms());
+                    OUTSIDE_POLLS.with(|c| c.set(0));
+                } else if state == 2 {
+                    // Open: collapse once the pointer has been outside the panel for ~300 ms.
+                    let inside = in_rows && x >= b.x && x < b.x + sw;
+                    let n = OUTSIDE_POLLS.with(|c| {
+                        c.set(if inside { 0 } else { c.get() + 1 });
+                        c.get()
+                    });
+                    if n >= 10 {
+                        OUTSIDE_POLLS.with(|c| c.set(0));
+                        set_sidebar_expanded(false, 0.0);
+                    }
+                }
+            }
+            schedule_edge_poll();
+        }
+    }
+}
+
+thread_local! {
+    static OUTSIDE_POLLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+static POLLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn schedule_edge_poll() {
+    POLLING.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut task = EdgePoll::new();
+    post_delayed_task(ThreadId::UI, Some(&mut task), 30);
+}
+
+pub fn start_edge_poll() {
+    if !POLLING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        let mut task = EdgePoll::new();
+        post_delayed_task(ThreadId::UI, Some(&mut task), 30);
+    }
 }
 
 pub fn drop_ready() {
@@ -345,6 +423,24 @@ wrap_load_handler! {
     struct PageLoadHandler;
 
     impl LoadHandler {
+        fn on_load_error(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            error_code: Errorcode,
+            error_text: Option<&CefString>,
+            failed_url: Option<&CefString>,
+        ) {
+            let url = failed_url.map(|t| t.to_string()).unwrap_or_default();
+            eprintln!("[load] error {:?} {:?} {url}", error_code, error_text.map(|t| t.to_string()));
+        }
+
+        fn on_load_start(&self, _b: Option<&mut Browser>, frame: Option<&mut Frame>, _t: TransitionType) {
+            if let Some(f) = frame {
+                f.execute_java_script(Some(&CefString::from(crate::drop::DRAG_SCRIPT)), None, 0);
+            }
+        }
+
         fn on_loading_state_change(
             &self,
             _browser: Option<&mut Browser>,
@@ -367,6 +463,23 @@ wrap_display_handler! {
         fn on_address_change(&self, _b: Option<&mut Browser>, _f: Option<&mut Frame>, url: Option<&CefString>) {
             let url = url.map(|u| u.to_string()).unwrap_or_default();
             emit_sidebar("page.url", &format!("{{\"url\":{}}}", json_str(&url)));
+        }
+
+        fn on_console_message(
+            &self,
+            _browser: Option<&mut Browser>,
+            _level: LogSeverity,
+            message: Option<&CefString>,
+            _source: Option<&CefString>,
+            _line: i32,
+        ) -> i32 {
+            // Drag start/end reported by the script injected into every page.
+            match message.map(|m| m.to_string()).as_deref() {
+                Some(crate::drop::MSG_DRAG_START) => { crate::drop::drag_started_in_page(); 1 }
+                Some(crate::drop::MSG_DRAG_EXTERNAL) => { crate::drop::drag_external_entered_page(); 1 }
+                Some(crate::drop::MSG_DRAG_END) => { crate::drop::drag_ended_in_page(); 1 }
+                _ => 0,
+            }
         }
 
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
@@ -395,12 +508,12 @@ wrap_resource_request_handler! {
             let (Some(request), Some(blocker)) = (request, blocker()) else {
                 return ReturnValue::CONTINUE;
             };
-            let kind = format!("{:?}", request.resource_type());
+            let rt = request.resource_type();
             let url = CefString::from(&request.url()).to_string();
             if url.starts_with("rimba:") || url.starts_with("chrome") || url.starts_with("data:") {
                 return ReturnValue::CONTINUE;
             }
-            let kind_name = rimba_adblock::kind_for(&screaming(&kind));
+            let kind_name = rimba_adblock::kind_for(resource_type_name(rt));
             if kind_name == "document" {
                 return ReturnValue::CONTINUE; // never block the page the user typed
             }
@@ -456,6 +569,7 @@ wrap_life_span_handler! {
             _no_javascript_access: Option<&mut i32>,
         ) -> i32 {
             // One page in phase 1: links that open a new window load in this one.
+            eprintln!("[popup] on_before_popup target={:?}", target_url.map(|u| u.to_string()));
             if let Some(url) = target_url {
                 navigate(&url.to_string());
             }
@@ -516,6 +630,14 @@ wrap_client! {
 }
 
 wrap_client! {
+    pub struct PlainClient;
+
+    impl Client {
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(ShortcutKeyboardHandler::new()) }
+    }
+}
+
+wrap_client! {
     pub struct OverlayClient;
 
     impl Client {
@@ -538,10 +660,15 @@ wrap_browser_view_delegate! {
         fn on_popup_browser_view_created(
             &self,
             _browser_view: Option<&mut BrowserView>,
-            _popup: Option<&mut BrowserView>,
-            _is_devtools: i32,
+            popup: Option<&mut BrowserView>,
+            is_devtools: i32,
         ) -> i32 {
-            0
+            // Pages the Chrome runtime opens by itself (an extension calling
+            // chrome.tabs.create, DevTools) would otherwise get a full Chrome window with
+            // tab strip and toolbar. Host them in a frameless Rimba window instead.
+            eprintln!("[popup] on_popup_browser_view_created devtools={}", is_devtools == 1);
+            crate::window::open_popup_window(popup.cloned(), is_devtools == 1);
+            1
         }
     }
 }
@@ -563,20 +690,44 @@ pub fn json_str(s: &str) -> String {
     out
 }
 
-/// `MainFrame` -> `MAIN_FRAME` (CEF's Debug output is CamelCase here).
-fn screaming(s: &str) -> String {
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if c.is_uppercase() && i > 0 {
-            out.push('_');
-        }
-        out.push(c.to_ascii_uppercase());
-    }
-    out
+/// CEF resource type to the name `rimba_adblock::kind_for` expects.
+fn resource_type_name(rt: ResourceType) -> &'static str {
+    let table: [(ResourceType, &str); 15] = [
+        (ResourceType::MAIN_FRAME, "MAIN_FRAME"),
+        (ResourceType::SUB_FRAME, "SUB_FRAME"),
+        (ResourceType::STYLESHEET, "STYLESHEET"),
+        (ResourceType::SCRIPT, "SCRIPT"),
+        (ResourceType::IMAGE, "IMAGE"),
+        (ResourceType::FONT_RESOURCE, "FONT_RESOURCE"),
+        (ResourceType::OBJECT, "OBJECT"),
+        (ResourceType::MEDIA, "MEDIA"),
+        (ResourceType::WORKER, "WORKER"),
+        (ResourceType::SHARED_WORKER, "SHARED_WORKER"),
+        (ResourceType::PREFETCH, "PREFETCH"),
+        (ResourceType::FAVICON, "FAVICON"),
+        (ResourceType::XHR, "XHR"),
+        (ResourceType::PING, "PING"),
+        (ResourceType::SERVICE_WORKER, "SERVICE_WORKER"),
+    ];
+    table.iter().find(|(t, _)| *t == rt).map(|(_, n)| *n).unwrap_or("OTHER")
 }
 
 pub fn create_page_view(url: &str) -> Option<BrowserView> {
     let mut client = PageClient::new();
+    let mut delegate = ChromeBrowserViewDelegate::new(RuntimeStyle::CHROME);
+    browser_view_create(
+        Some(&mut client),
+        Some(&CefString::from(url)),
+        Some(&BrowserSettings::default()),
+        None,
+        None,
+        Some(&mut delegate),
+    )
+}
+
+/// A Chrome-style view that does not report to the sidebar (the extension popup).
+pub fn create_plain_view(url: &str) -> Option<BrowserView> {
+    let mut client = PlainClient::new();
     let mut delegate = ChromeBrowserViewDelegate::new(RuntimeStyle::CHROME);
     browser_view_create(
         Some(&mut client),

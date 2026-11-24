@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rimba ad blocking test</title>
+<style>
+  body { font: 16px system-ui, sans-serif; margin: 2rem; max-width: 46rem; }
+  li.ok { color: #1a7f37; } li.blocked { color: #b42318; }
+</style>
+</head>
+<body>
+<h1>Ad blocking test</h1>
+<p>Each line tries to load one resource. Ad and tracker URLs should say <b>blocked</b>; the control URLs should say <b>loaded</b>.</p>
+<ul id="out"></ul>
+<script>
+const tests = [
+  { kind: 'script', want: 'blocked', url: 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js' },
+  { kind: 'script', want: 'blocked', url: 'https://securepubads.g.doubleclick.net/tag/js/gpt.js' },
+  { kind: 'script', want: 'blocked', url: 'https://www.googletagservices.com/tag/js/gpt.js' },
+  { kind: 'script', want: 'blocked', url: 'https://www.google-analytics.com/analytics.js' },
+  { kind: 'script', want: 'blocked', url: 'https://static.ads-twitter.com/uwt.js' },
+  { kind: 'image',  want: 'blocked', url: 'https://ad.doubleclick.net/ddm/ad/N1/B1;sz=300x250' },
+  { kind: 'script', want: 'loaded',  url: 'https://cdnjs.cloudflare.com/ajax/libs/lodash.js/4.17.21/lodash.min.js' },
+  { kind: 'script', want: 'loaded',  url: 'https://unpkg.com/react@18.3.1/umd/react.production.min.js' },
+];
+const out = document.getElementById('out');
+let pending = tests.length;
+const results = [];
+for (const t of tests) {
+  const li = document.createElement('li');
+  out.appendChild(li);
+  const done = (state) => {
+    li.className = state === 'loaded' ? 'ok' : 'blocked';
+    li.textContent = `${state}${state === t.want ? '' : ' (unexpected)'}: ${t.url}`;
+    results.push({ url: t.url, state, want: t.want });
+    if (--pending === 0) {
+      window.__adblockResults = results;
+      document.title = `done ${results.filter((r) => r.state === r.want).length}/${results.length}`;
+    }
+  };
+  const el = document.createElement(t.kind === 'script' ? 'script' : 'img');
+  el.onload = () => done('loaded');
+  el.onerror = () => done('blocked');
+  el.src = t.url;
+  if (t.kind === 'script') document.head.appendChild(el); else document.body.appendChild(el);
+}
+</script>
+</body>
+</html>

@@ -12,12 +12,14 @@
   type Kind = 'image' | 'link' | 'text' | 'file';
 
   function classify(dt: DataTransfer): { kind: Kind; data: string } {
-    if (dt.files && dt.files.length > 0) {
-      return { kind: 'file', data: Array.from(dt.files).map((f) => `${f.name} (${f.size} bytes, ${f.type || 'unknown'})`).join('; ') };
-    }
+    // A dragged image carries its pixels as a File as well as an <img> tag: the tag says
+    // what it is, so check it before files.
     const html = dt.getData('text/html');
     const img = /<img[^>]+src=["']([^"']+)["']/i.exec(html);
     if (img) return { kind: 'image', data: img[1] };
+    if (dt.files && dt.files.length > 0) {
+      return { kind: 'file', data: Array.from(dt.files).map((f) => `${f.name} (${f.size} bytes, ${f.type || 'unknown'})`).join('; ') };
+    }
     const uri = dt.getData('text/uri-list').split('\n').find((l) => l && !l.startsWith('#'));
     if (uri) return { kind: 'link', data: uri.trim() };
     return { kind: 'text', data: dt.getData('text/plain') };
