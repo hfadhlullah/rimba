@@ -64,22 +64,34 @@ pub fn blocker() -> Option<&'static Arc<Blocker>> {
 pub fn init_blocker() {
     let dir = crate::app::data_dir().join("filters");
     let mut lists = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(&dir) {
+    // RIMBA_NO_ADBLOCK=1 leaves the engine empty (benchmark runs without blocking).
+    let skip = std::env::var_os("RIMBA_NO_ADBLOCK").is_some();
+    if let (false, Ok(rd)) = (skip, std::fs::read_dir(&dir)) {
         for e in rd.flatten() {
             if e.path().extension().is_some_and(|x| x == "txt") {
                 if let Ok(text) = std::fs::read_to_string(e.path()) {
-                    eprintln!("[adblock] loaded {} ({} bytes)", e.path().display(), text.len());
+                    eprintln!(
+                        "[adblock] loaded {} ({} bytes)",
+                        e.path().display(),
+                        text.len()
+                    );
                     lists.push(text);
                 }
             }
         }
     }
     if lists.is_empty() {
-        eprintln!("[adblock] no filter lists in {}; run tools/fetch-filterlists.sh", dir.display());
+        eprintln!(
+            "[adblock] no filter lists in {}; run tools/fetch-filterlists.sh",
+            dir.display()
+        );
     }
     let started = std::time::Instant::now();
     let b = Blocker::from_lists(lists);
-    eprintln!("[adblock] engine built in {} ms", started.elapsed().as_millis());
+    eprintln!(
+        "[adblock] engine built in {} ms",
+        started.elapsed().as_millis()
+    );
     let _ = BLOCKER.set(Arc::new(b));
 }
 
@@ -125,20 +137,49 @@ pub fn layout() {
             ui.slide = 1.0;
         }
         if std::env::var_os("RIMBA_DEBUG").is_some() {
-            let sp = ui.spacer.as_ref().map(|(s, _)| (s.bounds().width, s.preferred_size().width, s.is_visible(), s.is_attached()));
-            let pg = ui.page.as_ref().map(|p| p.bounds()).map(|b| (b.x, b.y, b.width, b.height));
+            let sp = ui.spacer.as_ref().map(|(s, _)| {
+                (
+                    s.bounds().width,
+                    s.preferred_size().width,
+                    s.is_visible(),
+                    s.is_attached(),
+                )
+            });
+            let pg = ui
+                .page
+                .as_ref()
+                .map(|p| p.bounds())
+                .map(|b| (b.x, b.y, b.width, b.height));
             eprintln!("[layout] pushed={pushed} spacer={sp:?} page={pg:?}");
         }
         if let Some(ctl) = &ui.sidebar_ctl {
-            ctl.set_bounds(Some(&Rect { x: sidebar_x(sw, ui.slide), y: 0, width: sw, height: h }));
+            ctl.set_bounds(Some(&Rect {
+                x: sidebar_x(sw, ui.slide),
+                y: 0,
+                width: sw,
+                height: h,
+            }));
             ctl.set_visible((ui.slide > 0.0 || ui.expanded || ui.pinned) as i32);
         }
         let zh = (h - 80).min(DROP_MAX_H);
         if let Some(ctl) = &ui.drop_ctl {
-            ctl.set_bounds(Some(&Rect { x: w - DROP_W - 8, y: (h - zh) / 2, width: DROP_W, height: zh }));
+            ctl.set_bounds(Some(&Rect {
+                x: w - DROP_W - 8,
+                y: (h - zh) / 2,
+                width: DROP_W,
+                height: zh,
+            }));
             ctl.set_visible(ui.drop_visible as i32);
         }
-        ui.sidebar.clone().map(|v| (v, format!("{{\"sidebarWidth\":{sw},\"pinned\":{},\"expanded\":{}}}", ui.pinned, ui.expanded)))
+        ui.sidebar.clone().map(|v| {
+            (
+                v,
+                format!(
+                    "{{\"sidebarWidth\":{sw},\"pinned\":{},\"expanded\":{}}}",
+                    ui.pinned, ui.expanded
+                ),
+            )
+        })
     });
     if let Some((view, json)) = sidebar_event {
         emit(&view, "layout", &json);
@@ -154,11 +195,17 @@ const HIDE_MS: f32 = 240.0;
 /// cubic-bezier(0.23, 1, 0.32, 1) (`--ease-out`), solved by bisection.
 fn ease_out(t: f32) -> f32 {
     let (x1, y1, x2, y2) = (0.23f32, 1.0f32, 0.32f32, 1.0f32);
-    let bez = |a: f32, b: f32, u: f32| 3.0 * a * u * (1.0 - u).powi(2) + 3.0 * b * u * u * (1.0 - u) + u.powi(3);
+    let bez = |a: f32, b: f32, u: f32| {
+        3.0 * a * u * (1.0 - u).powi(2) + 3.0 * b * u * u * (1.0 - u) + u.powi(3)
+    };
     let (mut lo, mut hi) = (0.0f32, 1.0f32);
     for _ in 0..24 {
         let mid = (lo + hi) / 2.0;
-        if bez(x1, x2, mid) < t { lo = mid } else { hi = mid }
+        if bez(x1, x2, mid) < t {
+            lo = mid
+        } else {
+            hi = mid
+        }
     }
     bez(y1, y2, (lo + hi) / 2.0)
 }
@@ -190,19 +237,31 @@ fn schedule_tick(mine: u32) {
 }
 
 fn now_ms() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or(0.0)
 }
 
 fn slide_step(mine: u32) {
     let done = with_ui(|ui| {
         let Some(anim) = ui.anim else { return true };
-        let dur = if anim.to > anim.from { REVEAL_MS } else { HIDE_MS };
+        let dur = if anim.to > anim.from {
+            REVEAL_MS
+        } else {
+            HIDE_MS
+        };
         let t = ((anim.started.elapsed().as_secs_f32() * 1000.0) / dur).min(1.0);
         ui.slide = anim.from + (anim.to - anim.from) * ease_out(t);
         let (w, h) = window_size(ui);
         let sw = sidebar_width(w);
         if let Some(ctl) = &ui.sidebar_ctl {
-            ctl.set_bounds(Some(&Rect { x: sidebar_x(sw, ui.slide), y: 0, width: sw, height: h }));
+            ctl.set_bounds(Some(&Rect {
+                x: sidebar_x(sw, ui.slide),
+                y: 0,
+                width: sw,
+                height: h,
+            }));
         }
         if let Some(ctl) = &ui.sidebar_ctl {
             ctl.set_visible(1);
@@ -222,7 +281,10 @@ fn slide_step(mine: u32) {
         start_edge_poll();
         let (expanded, pointer_ms) = with_ui(|ui| (ui.expanded, ui.pointer_ts));
         if expanded && pointer_ms > 0.0 {
-            eprintln!("[timing] sidebar reveal: pointer arrival to fully shown {:.0} ms", now_ms() - pointer_ms);
+            eprintln!(
+                "[timing] sidebar reveal: pointer arrival to fully shown {:.0} ms",
+                now_ms() - pointer_ms
+            );
         }
     } else {
         schedule_tick(mine);
@@ -241,12 +303,19 @@ pub fn set_sidebar_expanded(on: bool, pointer_ms: f64) {
         }
         ui.expanded = on;
         ui.pointer_ts = pointer_ms;
-        ui.anim = Some(Anim { from: ui.slide, to: if on { 1.0 } else { 0.0 }, started: std::time::Instant::now() });
+        ui.anim = Some(Anim {
+            from: ui.slide,
+            to: if on { 1.0 } else { 0.0 },
+            started: std::time::Instant::now(),
+        });
         true
     });
     if started {
         if pointer_ms > 0.0 && on {
-            eprintln!("[timing] sidebar reveal: pointer arrival to first movement {:.0} ms", now_ms() - pointer_ms);
+            eprintln!(
+                "[timing] sidebar reveal: pointer arrival to first movement {:.0} ms",
+                now_ms() - pointer_ms
+            );
         }
         let mine = slide_gen().fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         slide_step(mine);
@@ -285,7 +354,15 @@ pub fn set_drop_visible(on: bool) {
         if std::env::var_os("RIMBA_DEBUG").is_some() {
             if let Some(ctl) = with_ui(|ui| ui.drop_ctl.clone()) {
                 let b = ctl.bounds();
-                eprintln!("[drop] zone visible={on} ctl visible={} drawn={} bounds {},{} {}x{}", ctl.is_visible(), ctl.is_drawn(), b.x, b.y, b.width, b.height);
+                eprintln!(
+                    "[drop] zone visible={on} ctl visible={} drawn={} bounds {},{} {}x{}",
+                    ctl.is_visible(),
+                    ctl.is_drawn(),
+                    b.x,
+                    b.y,
+                    b.width,
+                    b.height
+                );
             }
         }
         if let Some(view) = with_ui(|ui| ui.drop.clone()) {
@@ -638,6 +715,28 @@ wrap_client! {
 }
 
 wrap_client! {
+    pub struct BenchClient;
+
+    impl Client {
+        fn request_handler(&self) -> Option<RequestHandler> { Some(PageRequestHandler::new()) }
+    }
+}
+
+/// A Chrome-style view with ad blocking only: the extra pages of a benchmark run.
+pub fn create_bench_view(url: &str) -> Option<BrowserView> {
+    let mut client = BenchClient::new();
+    let mut delegate = ChromeBrowserViewDelegate::new(RuntimeStyle::CHROME);
+    browser_view_create(
+        Some(&mut client),
+        Some(&CefString::from(url)),
+        Some(&BrowserSettings::default()),
+        None,
+        None,
+        Some(&mut delegate),
+    )
+}
+
+wrap_client! {
     pub struct OverlayClient;
 
     impl Client {
@@ -709,7 +808,11 @@ fn resource_type_name(rt: ResourceType) -> &'static str {
         (ResourceType::PING, "PING"),
         (ResourceType::SERVICE_WORKER, "SERVICE_WORKER"),
     ];
-    table.iter().find(|(t, _)| *t == rt).map(|(_, n)| *n).unwrap_or("OTHER")
+    table
+        .iter()
+        .find(|(t, _)| *t == rt)
+        .map(|(_, n)| *n)
+        .unwrap_or("OTHER")
 }
 
 pub fn create_page_view(url: &str) -> Option<BrowserView> {
@@ -747,7 +850,11 @@ fn create_overlay_view(route: &str) -> Option<BrowserView> {
         background_color: 0x0000_0000, // fully transparent
         ..Default::default()
     };
-    let url = format!("{}://{}/index.html#{route}", crate::scheme::SCHEME, crate::scheme::HOST);
+    let url = format!(
+        "{}://{}/index.html#{route}",
+        crate::scheme::SCHEME,
+        crate::scheme::HOST
+    );
     browser_view_create(
         Some(&mut client),
         Some(&CefString::from(url.as_str())),
@@ -761,7 +868,9 @@ fn create_overlay_view(route: &str) -> Option<BrowserView> {
 /// Add the sidebar and drop-zone overlays to the window.
 pub fn install_overlays(window: &mut Window) {
     for route in ["sidebar", "dropzone"] {
-        let Some(mut view) = create_overlay_view(route) else { continue };
+        let Some(mut view) = create_overlay_view(route) else {
+            continue;
+        };
         let mut as_view = View::from(&view);
         as_view.set_background_color(0);
         let ctl = window.add_overlay_view(Some(&mut as_view), DockingMode::CUSTOM, 1);

@@ -125,8 +125,35 @@ wrap_task! {
     }
 }
 
+/// Benchmark support: `--bench-sites=<file>` (one URL per line) opens every site after the
+/// first in its own plain window, standing in for tabs until phase 2 adds them.
+fn open_bench_windows() {
+    let Some(cl) = command_line_get_global() else {
+        return;
+    };
+    let path = CefString::from(&cl.switch_value(Some(&CefString::from("bench-sites")))).to_string();
+    if path.is_empty() {
+        return;
+    }
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    for url in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .skip(1)
+    {
+        if let Some(view) = views::create_bench_view(url) {
+            let mut delegate = PopupPageDelegate::new(RefCell::new(Some(view)), false);
+            window_create_top_level(Some(&mut delegate));
+        }
+    }
+}
+
 /// Create the page view and the window around it.
 pub fn open_main_window(url: &str) {
+    open_bench_windows();
     views::init_blocker();
     let page = views::create_page_view(url);
     let mut task = EnsureLoaded::new(url.to_string());

@@ -30,7 +30,12 @@ fn extension_dirs() -> Vec<PathBuf> {
 /// Comma-separated extension directories for `--load-extension`, if any exist.
 pub fn load_extension_arg() -> Option<String> {
     let dirs = extension_dirs();
-    (!dirs.is_empty()).then(|| dirs.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join(","))
+    (!dirs.is_empty()).then(|| {
+        dirs.iter()
+            .map(|p| p.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(",")
+    })
 }
 
 /// Chrome derives an unpacked extension's id from its path: SHA-256, first 32 hex digits,
@@ -119,10 +124,17 @@ pub fn open_popup() {
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
-    let popup = manifest["action"]["default_popup"].as_str().unwrap_or("popup/index.html");
-    let url = format!("chrome-extension://{}/{popup}?uilocation=popout", extension_id(&dir));
+    let popup = manifest["action"]["default_popup"]
+        .as_str()
+        .unwrap_or("popup/index.html");
+    let url = format!(
+        "chrome-extension://{}/{popup}?uilocation=popout",
+        extension_id(&dir)
+    );
     eprintln!("[ext] opening popup {url}");
-    let Some(view) = crate::views::create_plain_view(&url) else { return };
+    let Some(view) = crate::views::create_plain_view(&url) else {
+        return;
+    };
     let mut delegate = PopupWindowDelegate::new(RefCell::new(Some(view)));
     window_create_top_level(Some(&mut delegate));
 }

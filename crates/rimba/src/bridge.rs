@@ -52,15 +52,13 @@ fn decode(s: &str) -> String {
     while i < bytes.len() {
         match bytes[i] {
             b'+' => out.push(b' '),
-            b'%' if i + 2 < bytes.len() => {
-                match u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                    Ok(v) => {
-                        out.push(v);
-                        i += 2;
-                    }
-                    Err(_) => out.push(b'%'),
+            b'%' if i + 2 < bytes.len() => match u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                Ok(v) => {
+                    out.push(v);
+                    i += 2;
                 }
-            }
+                Err(_) => out.push(b'%'),
+            },
             c => out.push(c),
         }
         i += 1;
@@ -101,16 +99,29 @@ fn dispatch(cmd: &str, query: &str) {
         "window.min" => views::with_window(|w| w.minimize()),
         "window.max" => views::toggle_maximize(),
         "window.drag" | "window.dragmove" | "window.dragend" => {
-            let n = |k: &str| param(query, k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) as i32;
+            let n = |k: &str| {
+                param(query, k)
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .unwrap_or(0.0) as i32
+            };
             let (x, y) = (n("x"), n("y"));
             match cmd {
-                "window.drag" => views::with_window(|w| crate::platform::begin_window_drag(w, x, y)),
-                "window.dragmove" => views::with_window(|w| crate::platform::drag_window_to(w, x, y)),
+                "window.drag" => {
+                    views::with_window(|w| crate::platform::begin_window_drag(w, x, y))
+                }
+                "window.dragmove" => {
+                    views::with_window(|w| crate::platform::drag_window_to(w, x, y))
+                }
                 _ => crate::platform::end_window_drag(),
             }
         }
         "window.close" => views::with_window(|w| w.close()),
-        "sidebar.expand" => views::set_sidebar_expanded(true, param(query, "ts").and_then(|t| t.parse().ok()).unwrap_or(0.0)),
+        "sidebar.expand" => views::set_sidebar_expanded(
+            true,
+            param(query, "ts")
+                .and_then(|t| t.parse().ok())
+                .unwrap_or(0.0),
+        ),
         "sidebar.collapse" => views::set_sidebar_expanded(false, 0.0),
         "sidebar.pin" => views::set_pinned(param(query, "on").as_deref() == Some("1")),
         "sidebar.ready" => views::sidebar_ready(),

@@ -55,7 +55,7 @@ Rules: max two faces in chrome; no Instrument Serif on controls; tabular numbers
 - No visible scrollbars anywhere in chrome; top/bottom fade masks only when content overflows.
 
 ## Components (exact)
-- **Sidebar**: width `clamp(240px, 20vw, 320px)`. Hidden by default; hover the left edge (thin moss edge hint) to slide it over the page (`--t-reveal` 320ms in, 240ms out). Ctrl+S pins it (page pushed by sidebar + 24px gutter).
+- **Sidebar**: width `clamp(240px, 20vw, 320px)`. Hidden by default with no visible edge mark; hover the left edge to slide it over the page (a faint edge line appears only while dragging a Box card, as a drop target) (`--t-reveal` 320ms in, 240ms out). Ctrl+S pins it (page pushed by sidebar + 24px gutter).
 - **Top row**: back, forward, reload (becomes Stop while loading) on the left; window controls (minimise ˅, maximise ˄, close ×) on the right. Empty area = window drag; double-click = maximise.
 - **Address row**: lock + host (bold) + path (muted); click to edit; Enter goes, Esc cancels.
 - **Favorites grid**: `repeat(auto-fill, minmax(48px, 1fr))`, square tiles, glass, site glyph only, tooltip = name. Max 2 rows, then a `+N` tile. A favorite is its own tab (essentials model): clicking shows its page with **no tab row**; active tile = moss tint + ring; loaded-in-background dot; Ctrl+W unloads. Hover × in the corner (inert while hidden), Undo toast. Drag a tab onto the grid to add.

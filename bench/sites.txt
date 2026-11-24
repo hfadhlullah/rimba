@@ -1,0 +1,11 @@
+# Ten everyday sites, one per kind. The first one is the browser's start page.
+https://en.wikipedia.org/wiki/Moss
+https://www.bbc.com/news
+https://www.youtube.com/
+https://github.com/torvalds/linux
+https://developer.mozilla.org/en-US/docs/Web/JavaScript
+https://www.ebay.com/
+https://news.ycombinator.com/
+https://mail.proton.me/login
+https://paulgraham.com/greatwork.html
+https://www.openstreetmap.org/

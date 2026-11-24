@@ -7,6 +7,7 @@
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import Lock from '@lucide/svelte/icons/lock';
+  import LockOpen from '@lucide/svelte/icons/lock-open';
   import Puzzle from '@lucide/svelte/icons/puzzle';
   import ShieldCheck from '@lucide/svelte/icons/shield-check';
   import { on, send, log } from './bridge';
@@ -198,7 +199,7 @@
     />
   {:else}
     <button class="addr" title="Edit address (Ctrl+L)" aria-label={`Address: ${url}`} onclick={startEdit}>
-      <span class="gl"><Lock size={16} strokeWidth={1.8} /></span>
+      <span class="gl">{#if parts.secure}<Lock size={16} strokeWidth={1.8} />{:else}<LockOpen size={16} strokeWidth={1.8} />{/if}</span>
       <span class="addr__host">{parts.host}</span>
       <span class="addr__path">{parts.path}</span>
     </button>

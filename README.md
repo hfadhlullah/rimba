@@ -1,0 +1,66 @@
+# Rimba
+
+A calm Linux browser: the page is everything, and the Box is a shelf at your hand.
+Rust and Chromium (CEF), with the interface written in Svelte. Linux first (developed on
+Fedora Kinoite with KDE on Wayland, running through XWayland).
+
+Status: **phase 1, the test build.** It proves the risky parts of the engine choice and
+measures memory. It is not a daily browser yet (one page, no tabs, no Box).
+
+The design is in `docs/design/DESIGN.md` and `docs/design/tokens.css`.
+
+## Build and run
+
+The host stays clean: everything builds inside a Fedora toolbox.
+
+```sh
+tools/toolbox-setup.sh                      # once: creates the rimba-dev toolbox
+toolbox run -c rimba-dev just setup         # once: CEF binary into third_party/cef, JS packages
+toolbox run -c rimba-dev just run           # build, bundle, start
+toolbox run -c rimba-dev just run https://example.com
+toolbox run -c rimba-dev just check         # fmt, clippy, tests, ui check
+```
+
+Optional pieces:
+
+- Ad blocking: `tools/fetch-filterlists.sh` downloads EasyList and EasyPrivacy into
+  `~/.local/share/rimba/filters/`. Without them nothing is blocked (a warning is logged).
+- Bitwarden: unzip the Chrome build (MV3) into `~/.local/share/rimba/extensions/bitwarden/`.
+  See `tools/extensions/README.md`.
+- Benchmark: see `bench/README.md`.
+
+Keys: `Ctrl+S` pins or unpins the sidebar. Move the pointer to the left edge of the window
+to show it.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `crates/rimba` | the app: window, overlays, `rimba://` scheme, bridge, drop zone, extensions |
+| `crates/rimba-adblock` | network ad blocking on Brave's adblock engine, with tests |
+| `crates/rimba-bench` | the benchmark harness |
+| `ui/` | Svelte interface (sidebar, drop zone), built to `ui/dist` and served from `rimba://ui/` |
+| `docs/design/` | the approved design guide and tokens |
+| `tools/` | toolbox setup, bundling, filter lists, scripted checks (`tools/e2e`) |
+| `bench/` | sites, results, how the numbers are measured |
+
+## Dependencies
+
+Every dependency and why it is here. Licenses are the crate or package licenses.
+
+| Dependency | Version | License | Why |
+|---|---|---|---|
+| cef (tauri-apps/cef-rs) and CEF 156.0.31 / Chromium 156 | 156.7.0 | MIT or Apache-2.0 (bindings); BSD-3-Clause (CEF, Chromium) | the engine; Chrome style gives Chrome's extension system |
+| adblock (Brave) | 0.13.6 | MPL-2.0 | EasyList-compatible request matching |
+| serde_json | 1.0.154 (lockfile) | MIT or Apache-2.0 | bridge messages, extension manifest |
+| sha2 | 0.10.8 | MIT or Apache-2.0 | Chrome's extension id from the folder path |
+| x11-dl | 2.21.0 | MIT | read the pointer position for the hidden sidebar's edge |
+| tungstenite (benchmark only) | 0.24.0 | MIT or Apache-2.0 | DevTools websocket for load times |
+| svelte | 5.59.1 | MIT | interface framework |
+| vite, @sveltejs/vite-plugin-svelte | 8.3.8, 7.3.1 | MIT | build the interface |
+| typescript, svelte-check, @tsconfig/svelte | 6.0.3, 4.7.8, 5.0.9 | Apache-2.0, MIT, MIT | type checks |
+| @lucide/svelte | 1.78.0 | ISC | icons (per the design guide) |
+| @fontsource/figtree, @fontsource/instrument-serif | 5.3.0 | SIL OFL 1.1 | fonts, bundled locally (texts in `ui/src/fonts/`); no web font requests |
+
+Not shipped, used only to test: Bitwarden (extension), Vaultwarden (a local test server),
+Chrome and Firefox (benchmark).

@@ -20,7 +20,10 @@ pub fn begin_window_drag(window: &Window, pointer_x: i32, pointer_y: i32) {
 
 pub fn drag_window_to(window: &Window, pointer_x: i32, pointer_y: i32) {
     if let Some(((px, py), (wx, wy))) = DRAG.get() {
-        window.set_position(Some(&Point { x: wx + pointer_x - px, y: wy + pointer_y - py }));
+        window.set_position(Some(&Point {
+            x: wx + pointer_x - px,
+            y: wy + pointer_y - py,
+        }));
     }
 }
 
@@ -43,7 +46,9 @@ pub fn pointer_position() -> Option<(i32, i32)> {
         let root = (xlib.XDefaultRootWindow)(display);
         let (mut r, mut c) = (0, 0);
         let (mut rx, mut ry, mut wx, mut wy, mut mask) = (0, 0, 0, 0, 0);
-        (xlib.XQueryPointer)(display, root, &mut r, &mut c, &mut rx, &mut ry, &mut wx, &mut wy, &mut mask);
+        (xlib.XQueryPointer)(
+            display, root, &mut r, &mut c, &mut rx, &mut ry, &mut wx, &mut wy, &mut mask,
+        );
         Some((rx, ry))
     }
 }

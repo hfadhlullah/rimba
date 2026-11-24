@@ -48,7 +48,10 @@ pub fn drag_entered_page(data: Option<&DragData>) {
         let link = CefString::from(&d.link_url()).to_string();
         let frag = CefString::from(&d.fragment_text()).to_string();
         let file = d.is_file() == 1;
-        eprintln!("[drop] page drag enter: link={link:?} text={:?} file={file}", frag.chars().take(40).collect::<String>());
+        eprintln!(
+            "[drop] page drag enter: link={link:?} text={:?} file={file}",
+            frag.chars().take(40).collect::<String>()
+        );
     }
     crate::bridge::post_ui(|| crate::views::set_drop_visible(true));
 }
@@ -56,6 +59,12 @@ pub fn drag_entered_page(data: Option<&DragData>) {
 /// The zone received an item. `kind` is link, image, text or file.
 pub fn received(kind: &str, data: &str) {
     eprintln!("[drop] RECEIVED kind={kind} data={data}");
-    crate::views::emit_sidebar("toast", &format!("{{\"text\":\"Saved to Unsorted\",\"kind\":{}}}", crate::views::json_str(kind)));
+    crate::views::emit_sidebar(
+        "toast",
+        &format!(
+            "{{\"text\":\"Saved to Unsorted\",\"kind\":{}}}",
+            crate::views::json_str(kind)
+        ),
+    );
     crate::views::set_drop_visible(false);
 }

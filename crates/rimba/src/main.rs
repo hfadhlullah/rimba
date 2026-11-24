@@ -1,6 +1,8 @@
 //! Rimba entry point. One executable: CEF re-launches it for its renderer, GPU and
 //! utility processes, so `execute_process` runs first in every process.
 
+#![allow(clippy::collapsible_if, clippy::type_complexity)]
+
 mod app;
 mod bridge;
 mod drop;
@@ -23,7 +25,11 @@ fn main() {
 
     let is_browser = cmd_line.has_switch(Some(&CefString::from("type"))) != 1;
     let mut app = app::RimbaApp::new();
-    let ret = execute_process(Some(args.as_main_args()), Some(&mut app), std::ptr::null_mut());
+    let ret = execute_process(
+        Some(args.as_main_args()),
+        Some(&mut app),
+        std::ptr::null_mut(),
+    );
     if !is_browser {
         // Renderer, GPU or utility process: CEF ran it to completion.
         std::process::exit(ret.max(0));

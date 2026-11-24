@@ -1,1 +1,417 @@
-fn main() {}
+//! Memory, CPU and load-time benchmark: Rimba vs Chrome vs Firefox.
+//!
+//! For each browser and repetition: start a private Xvfb, launch the browser with a fresh
+//! profile and the sites in `bench/sites.txt`, wait `--settle` seconds, then sample for
+//! `--sample` seconds. Memory is the sum of PSS over the browser's whole process tree (PSS
+//! splits shared pages between the processes sharing them, so the total is comparable
+//! across browsers). CPU is user+system time of the tree over the sample window.
+//! Load times come from the page's navigation timing over the DevTools protocol, so they
+//! exist for Chromium-based browsers only. Results go to `bench/results/<name>.json`.
+//!
+//! Usage: rimba-bench [--only rimba,rimba-noblock,chrome,firefox] [--reps 3] [--settle 60]
+//!        [--sample 30] [--out bench/results/run] [--rimba target/bundle] [--chrome PATH]
+//!        [--firefox PATH] [--sites bench/sites.txt]
+
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+struct Opts {
+    only: Vec<String>,
+    reps: usize,
+    settle: u64,
+    sample: u64,
+    out: PathBuf,
+    rimba: PathBuf,
+    chrome: PathBuf,
+    firefox: PathBuf,
+    sites: PathBuf,
+}
+
+fn parse() -> Opts {
+    let mut o = Opts {
+        only: vec![
+            "rimba".into(),
+            "rimba-noblock".into(),
+            "chrome".into(),
+            "firefox".into(),
+        ],
+        reps: 3,
+        settle: 60,
+        sample: 30,
+        out: PathBuf::from("bench/results/run"),
+        rimba: PathBuf::from("target/bundle"),
+        chrome: PathBuf::from("bench/work/chrome/opt/google/chrome/chrome"),
+        firefox: PathBuf::from("bench/work/firefox/firefox"),
+        sites: PathBuf::from("bench/sites.txt"),
+    };
+    let mut args = std::env::args().skip(1);
+    let abs = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    while let Some(a) = args.next() {
+        let mut next = || args.next().expect("missing value");
+        match a.as_str() {
+            "--only" => o.only = next().split(',').map(String::from).collect(),
+            "--reps" => o.reps = next().parse().unwrap(),
+            "--settle" => o.settle = next().parse().unwrap(),
+            "--sample" => o.sample = next().parse().unwrap(),
+            "--out" => o.out = next().into(),
+            "--rimba" => o.rimba = next().into(),
+            "--chrome" => o.chrome = next().into(),
+            "--firefox" => o.firefox = next().into(),
+            "--sites" => o.sites = next().into(),
+            other => panic!("unknown option {other}"),
+        }
+    }
+    o.rimba = abs(&o.rimba);
+    o.chrome = abs(&o.chrome);
+    o.firefox = abs(&o.firefox);
+    o
+}
+
+// ---------------------------------------------------------------- /proc
+
+fn children_map() -> HashMap<u32, Vec<u32>> {
+    let mut map: HashMap<u32, Vec<u32>> = HashMap::new();
+    if let Ok(rd) = fs::read_dir("/proc") {
+        for e in rd.flatten() {
+            let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
+                continue;
+            };
+            if let Some(ppid) = ppid_of(pid) {
+                map.entry(ppid).or_default().push(pid);
+            }
+        }
+    }
+    map
+}
+
+fn ppid_of(pid: u32) -> Option<u32> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let after = stat.rsplit_once(')')?.1;
+    after.split_whitespace().nth(1)?.parse().ok()
+}
+
+fn tree(root: u32) -> Vec<u32> {
+    let map = children_map();
+    let mut out = vec![root];
+    let mut i = 0;
+    while i < out.len() {
+        if let Some(kids) = map.get(&out[i]) {
+            out.extend(kids);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// PSS in KiB summed over the tree.
+fn pss_kib(pids: &[u32]) -> u64 {
+    pids.iter()
+        .filter_map(|p| fs::read_to_string(format!("/proc/{p}/smaps_rollup")).ok())
+        .filter_map(|t| {
+            t.lines()
+                .find(|l| l.starts_with("Pss:"))
+                .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+        })
+        .sum()
+}
+
+/// user + system clock ticks of the tree.
+fn cpu_ticks(pids: &[u32]) -> u64 {
+    pids.iter()
+        .filter_map(|p| {
+            let stat = fs::read_to_string(format!("/proc/{p}/stat")).ok()?;
+            let f: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+            Some(f.get(11)?.parse::<u64>().ok()? + f.get(12)?.parse::<u64>().ok()?)
+        })
+        .sum()
+}
+
+// ---------------------------------------------------------------- DevTools
+
+fn http_get(port: u16, path: &str) -> Option<String> {
+    let mut s = match TcpStream::connect(("127.0.0.1", port)) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("[bench] connect {port}: {e}");
+            return None;
+        }
+    };
+    s.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    write!(
+        s,
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    )
+    .ok()?;
+    let mut raw = Vec::new();
+    let _ = s.read_to_end(&mut raw); // a read timeout after the body still leaves the bytes
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    match text.split_once("\r\n\r\n") {
+        Some((_, body)) => Some(body.to_string()),
+        None => {
+            eprintln!("[bench] odd reply from {port}: {} bytes", raw.len());
+            None
+        }
+    }
+}
+
+/// Navigation timing (ms to load event) for every page target.
+fn load_times(port: u16) -> Vec<Value> {
+    let Some(list) = http_get(port, "/json").and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    else {
+        eprintln!("[bench] no DevTools answer on port {port}");
+        return vec![];
+    };
+    let mut out = vec![];
+    for t in list.as_array().cloned().unwrap_or_default() {
+        let url = t["url"].as_str().unwrap_or("");
+        if t["type"] != "page" || !url.starts_with("http") {
+            continue;
+        }
+        let Some(ws) = t["webSocketDebuggerUrl"].as_str() else {
+            continue;
+        };
+        let (mut sock, _) = match tungstenite::connect(ws) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("[bench] cannot open {ws}: {e}");
+                continue;
+            }
+        };
+        let expr = "(()=>{const n=performance.getEntriesByType('navigation')[0]; return n?{load:Math.round(n.loadEventEnd),dcl:Math.round(n.domContentLoadedEventEnd),fcp:Math.round((performance.getEntriesByName('first-contentful-paint')[0]||{}).startTime||0)}:null})()";
+        let msg = json!({"id":1,"method":"Runtime.evaluate","params":{"expression":expr,"returnByValue":true}});
+        if sock
+            .send(tungstenite::Message::Text(msg.to_string()))
+            .is_err()
+        {
+            continue;
+        }
+        if let Ok(tungstenite::Message::Text(reply)) = sock.read() {
+            let v: Value = serde_json::from_str(&reply).unwrap_or_default();
+            out.push(json!({"url": url, "timing": v["result"]["result"]["value"]}));
+        }
+        let _ = sock.close(None);
+    }
+    out
+}
+
+// ---------------------------------------------------------------- launching
+
+struct Run {
+    xvfb: Child,
+    browser: Child,
+    display: String,
+    profile: PathBuf,
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        let pids = tree(self.browser.id());
+        for p in pids.iter().rev() {
+            let _ = Command::new("kill").args(["-9", &p.to_string()]).status();
+        }
+        let _ = self.browser.wait();
+        let _ = self.xvfb.kill();
+        let _ = self.xvfb.wait();
+        let _ = fs::remove_dir_all(&self.profile);
+    }
+}
+
+fn sites(path: &Path) -> Vec<String> {
+    fs::read_to_string(path)
+        .expect("sites file")
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(String::from)
+        .collect()
+}
+
+fn start_xvfb(display: &str) -> Child {
+    // A killed Xvfb leaves its lock and socket behind, and the next one refuses to start.
+    let num = display.trim_start_matches(':');
+    let _ = fs::remove_file(format!("/tmp/.X{num}-lock"));
+    let _ = fs::remove_file(format!("/tmp/.X11-unix/X{num}"));
+    let c = Command::new("Xvfb")
+        .args([display, "-screen", "0", "1440x900x24", "+extension", "GLX"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("Xvfb");
+    sleep(Duration::from_millis(800));
+    c
+}
+
+/// Wait for the first top-level window to be mapped on the display. Returns ms since `t0`.
+fn wait_window(display: &str, t0: Instant) -> Option<u128> {
+    while t0.elapsed() < Duration::from_secs(30) {
+        // A mapped window of at least 500 px width (xwininfo prints WxH+X+Y per window).
+        let out = Command::new("xwininfo")
+            .env("DISPLAY", display)
+            .args(["-root", "-tree"])
+            .output()
+            .ok()?;
+        let big = String::from_utf8_lossy(&out.stdout).lines().any(|l| {
+            l.split_whitespace()
+                .filter(|w| !w.starts_with("0x") && w.contains('+'))
+                .find_map(|w| {
+                    w.split_once('x').and_then(|(a, b)| {
+                        Some((
+                            a.parse::<u32>().ok()?,
+                            b.split('+').next()?.parse::<u32>().ok()?,
+                        ))
+                    })
+                })
+                .is_some_and(|(w, h)| w >= 500 && h >= 300)
+        });
+        if big {
+            return Some(t0.elapsed().as_millis());
+        }
+        sleep(Duration::from_millis(20));
+    }
+    None
+}
+
+fn launch(kind: &str, o: &Opts, n: usize, port: u16) -> (Run, Instant) {
+    let display = format!(":{}", 90 + n % 5);
+    let xvfb = start_xvfb(&display);
+    let profile = std::env::temp_dir().join(format!("rimba-bench-{kind}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&profile);
+    fs::create_dir_all(&profile).unwrap();
+    let urls = sites(&o.sites);
+    let t0 = Instant::now();
+    let browser = match kind {
+        "rimba" | "rimba-noblock" => {
+            // Private data dir; keep the downloaded filter lists via a symlink.
+            let rimba_dir = profile.join("rimba");
+            fs::create_dir_all(&rimba_dir).unwrap();
+            if let Some(src) = std::env::var_os("RIMBA_FILTERS") {
+                let _ = std::os::unix::fs::symlink(src, rimba_dir.join("filters"));
+            }
+            let mut c = Command::new(o.rimba.join("rimba"));
+            c.current_dir(&o.rimba)
+                .env("DISPLAY", &display)
+                .env("XDG_DATA_HOME", &profile)
+                .args(["--ozone-platform=x11", "--disable-gpu"])
+                .arg(format!("--remote-debugging-port={port}"))
+                .arg(format!("--bench-sites={}", o.sites.canonicalize().unwrap().display()))
+                .arg(&urls[0]);
+            if kind == "rimba-noblock" {
+                c.env("RIMBA_NO_ADBLOCK", "1");
+            }
+            c
+        }
+        "chrome" => {
+            let mut c = Command::new(&o.chrome);
+            c.env("DISPLAY", &display)
+                .arg(format!("--user-data-dir={}", profile.display()))
+                .args(["--no-first-run", "--no-default-browser-check", "--no-sandbox", "--disable-gpu", "--ozone-platform=x11", "--password-store=basic", "--use-mock-keychain"])
+                .arg(format!("--remote-debugging-port={port}"))
+                .args(&urls);
+            c
+        }
+        "firefox" => {
+            fs::write(
+                profile.join("user.js"),
+                "user_pref(\"browser.shell.checkDefaultBrowser\", false);\nuser_pref(\"browser.startup.homepage_override.mstone\", \"ignore\");\nuser_pref(\"startup.homepage_welcome_url\", \"\");\nuser_pref(\"datareporting.policy.dataSubmissionEnabled\", false);\nuser_pref(\"browser.aboutwelcome.enabled\", false);\nuser_pref(\"gfx.webrender.software\", true);\nuser_pref(\"layers.acceleration.disabled\", true);\n",
+            )
+            .unwrap();
+            let mut c = Command::new(&o.firefox);
+            c.env("DISPLAY", &display)
+                .env("MOZ_ENABLE_WAYLAND", "0")
+                .env("MOZ_WEBRENDER", "1")
+                .args(["--no-remote", "--new-instance", "--profile"])
+                .arg(&profile)
+                .args(&urls);
+            c
+        }
+        other => panic!("unknown browser {other}"),
+    }
+    // The toolbox sees the desktop's Wayland socket: keep every browser on its private X display.
+    .env_remove("WAYLAND_DISPLAY")
+    .stdout(Stdio::null())
+    .stderr(match fs::File::create(std::env::temp_dir().join(format!("rimba-bench-{kind}.log"))) {
+        Ok(f) => Stdio::from(f),
+        Err(_) => Stdio::null(),
+    })
+    .spawn()
+    .unwrap_or_else(|e| panic!("cannot start {kind}: {e}"));
+    (
+        Run {
+            xvfb,
+            browser,
+            display,
+            profile,
+        },
+        t0,
+    )
+}
+
+fn main() {
+    let o = parse();
+    fs::create_dir_all(o.out.parent().unwrap_or(Path::new("."))).ok();
+    let hz = 100.0; // clock ticks per second on Linux
+    let mut results = vec![];
+    let mut n = 0;
+    for kind in &o.only {
+        for rep in 1..=o.reps {
+            n += 1;
+            let port = 9400 + n as u16;
+            eprintln!("[bench] {kind} run {rep}/{}: start", o.reps);
+            let (run, t0) = launch(kind, &o, n, port);
+            let first_window_ms = wait_window(&run.display, t0);
+            let root = run.browser.id();
+            sleep(Duration::from_secs(o.settle));
+            let pids0 = tree(root);
+            let (ticks0, t_start) = (cpu_ticks(&pids0), Instant::now());
+            let mut pss_samples = vec![];
+            let mut procs = 0;
+            while t_start.elapsed() < Duration::from_secs(o.sample) {
+                let pids = tree(root);
+                procs = procs.max(pids.len());
+                pss_samples.push(pss_kib(&pids));
+                sleep(Duration::from_secs(3));
+            }
+            let pids1 = tree(root);
+            let ticks1 = cpu_ticks(&pids1);
+            let cpu_pct =
+                (ticks1.saturating_sub(ticks0)) as f64 / hz / t_start.elapsed().as_secs_f64()
+                    * 100.0;
+            let pss_mean =
+                pss_samples.iter().sum::<u64>() as f64 / pss_samples.len().max(1) as f64 / 1024.0;
+            let loads = if kind != "firefox" {
+                load_times(port)
+            } else {
+                vec![]
+            };
+            eprintln!(
+                "[bench] {kind} run {rep}: first window {first_window_ms:?} ms, PSS {pss_mean:.0} MiB, CPU {cpu_pct:.1}%, {procs} processes, {} pages timed",
+                loads.len()
+            );
+            results.push(json!({
+                "browser": kind, "rep": rep,
+                "first_window_ms": first_window_ms,
+                "pss_mib_mean": (pss_mean * 10.0).round() / 10.0,
+                "pss_mib_samples": pss_samples.iter().map(|k| k / 1024).collect::<Vec<_>>(),
+                "cpu_percent_of_one_core": (cpu_pct * 10.0).round() / 10.0,
+                "processes_max": procs,
+                "load_times": loads,
+            }));
+            drop(run);
+            fs::write(
+                o.out.with_extension("json"),
+                serde_json::to_string_pretty(
+                    &json!({"settle_s": o.settle, "sample_s": o.sample, "runs": results}),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        }
+    }
+}
