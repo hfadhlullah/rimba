@@ -1,5 +1,5 @@
 //! The windows: one frameless Chrome-style window per tab, the overlay windows (sidebar,
-//! drop zone) that follow the active tab window, and popup windows.
+//! drop zone, command bar) that follow the active tab window, and popup windows.
 //!
 //! Why a window per tab: a Chrome-style `BrowserView` is welded to its own Chrome browser
 //! window, and moving one between windows (or leaving it detached) crashes Chromium (spike
@@ -161,6 +161,23 @@ wrap_window_delegate! {
             crate::tabs::on_empty_window_destroyed();
         }
 
+        // No page here to catch shortcuts: the window takes the few that make sense with no
+        // tab (Ctrl+T and Ctrl+L open the command bar, Ctrl+Shift+T reopens, Ctrl+S, Ctrl+Q).
+        fn on_key_event(&self, _window: Option<&mut Window>, event: Option<&KeyEvent>) -> i32 {
+            let Some(event) = event else { return 0 };
+            if event.type_ != KeyEventType::RAWKEYDOWN {
+                return 0;
+            }
+            use crate::tabs::Action;
+            match crate::tabs::action_for_key(event) {
+                Some(a @ (Action::NewTab | Action::EditAddress | Action::Reopen | Action::Pin | Action::Quit)) => {
+                    crate::bridge::post_ui(move || crate::tabs::dispatch(a));
+                    1
+                }
+                _ => 0,
+            }
+        }
+
         fn can_close(&self, _window: Option<&mut Window>) -> i32 {
             crate::tabs::on_close_request(0);
             1
@@ -183,12 +200,16 @@ pub fn create_empty_window() {
 wrap_window_delegate! {
     struct OverlayWindowDelegate {
         view: RefCell<Option<BrowserView>>,
-        sidebar: bool,
+        kind: views::Overlay,
     }
 
     impl ViewDelegate {
         fn preferred_size(&self, _view: Option<&mut View>) -> Size {
-            if self.sidebar { Size { width: 280, height: 800 } } else { Size { width: views::DROP_W, height: 360 } }
+            match self.kind {
+                views::Overlay::Sidebar => Size { width: 280, height: 800 },
+                views::Overlay::Drop => Size { width: views::DROP_W, height: 360 },
+                views::Overlay::Cmd => Size { width: 640, height: 120 },
+            }
         }
     }
 
@@ -202,14 +223,18 @@ wrap_window_delegate! {
                 window.add_child_view(Some(&mut View::from(v)));
             }
             window.set_always_on_top(1);
-            if self.sidebar {
+            if self.kind == views::Overlay::Sidebar {
                 crate::platform::install_left_resize_edges(window);
             }
-            window.set_title(Some(&CefString::from(if self.sidebar { "Rimba sidebar" } else { "Rimba drop zone" })));
+            window.set_title(Some(&CefString::from(match self.kind {
+                views::Overlay::Sidebar => "Rimba sidebar",
+                views::Overlay::Drop => "Rimba drop zone",
+                views::Overlay::Cmd => "Rimba command bar",
+            })));
             // Never listed: not in the taskbar, not in the pager.
             crate::platform::set_skip_taskbar(window, true);
             let view = self.view.borrow().clone();
-            views::overlay_window_ready(self.sidebar, window.clone(), view);
+            views::overlay_window_ready(self.kind, window.clone(), view);
             // Hidden until the pointer reaches the active window's left edge, or pinned.
         }
 
@@ -228,14 +253,17 @@ wrap_window_delegate! {
     }
 }
 
-/// Create the sidebar and drop-zone windows (not shown).
+/// Create the sidebar, drop-zone and command-bar windows (not shown).
 pub fn create_overlay_windows() {
-    for sidebar in [true, false] {
-        let route = if sidebar { "sidebar" } else { "dropzone" };
-        let Some(view) = views::create_overlay_view(route) else {
+    for kind in [
+        views::Overlay::Sidebar,
+        views::Overlay::Drop,
+        views::Overlay::Cmd,
+    ] {
+        let Some(view) = views::create_overlay_view(kind) else {
             continue;
         };
-        let mut d = OverlayWindowDelegate::new(RefCell::new(Some(view)), sidebar);
+        let mut d = OverlayWindowDelegate::new(RefCell::new(Some(view)), kind);
         window_create_top_level(Some(&mut d));
     }
 }

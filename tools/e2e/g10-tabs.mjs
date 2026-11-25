@@ -149,11 +149,11 @@ try {
   await bridge('tab.close', { id: String(await idOf('A')) }); await sleep(600);
   await bridge('tab.close', { id: String(await idOf('B')) }); await sleep(2500);
   check('closing every tab leaves the window open in the new-tab state', (await sidebarTabs()).length === 0 && (await webPages()).length === 0 && sh(`xdotool getwindowname ${windowId()}`).length >= 0, `tabs ${(await sidebarTabs()).length}`);
-  check('...with the address row ready to type', (await cdp('#sidebar', 'document.activeElement?.classList.contains("addr--edit") === true')) === true);
+  check('...with the command bar open and ready to type', (await cdp('#cmdbar', 'document.hasFocus() && document.activeElement?.tagName === "INPUT"')) === true);
   shot(`${out}/g10-newtab-state.png`);
   sh('xdotool type --delay 20 http://localhost:8130/tab-page.html?name=A'); sh('xdotool key Return'); await sleep(2500);
   ids.A = await maxId(); ids.A2 = ids.A;
-  check('G-03 Enter in the new-tab row opens the page as a tab', (await names()).join() === 'A' && (await webPages()).length === 1, JSON.stringify(await names()));
+  check('G-03 Enter in the command bar opens the page as a tab', (await names()).join() === 'A' && (await webPages()).length === 1, JSON.stringify(await names()));
   await open(calm('B')); await open(calm('C'));
   check('G-03 open: three tabs in order, the newest active', JSON.stringify(await names()) === '["A","B","C"]' && (await activeName()) === 'C', JSON.stringify(await names()));
   await consistent('after open');
@@ -173,8 +173,9 @@ try {
   await key('ctrl+1', 'Ctrl+1', 'A');
   await consistent('after shortcuts');
   await cdp('#sidebar', 'document.querySelector(".addr").click()'); await sleep(600);
+  check('G-03 clicking the address row opens the command bar, with this address', (await cdp('#cmdbar', 'document.querySelector(".cmd__in").value')).includes('name=A'));
   sh('xdotool key ctrl+Tab'); await sleep(700);
-  check('G-03 Ctrl+Tab while the address row has focus', (await activeName()) === 'B', await activeName());
+  check('G-03 Ctrl+Tab while the command bar has focus changes nothing (the bar keeps the keyboard)', (await activeName()) === 'A' && (await cdp('#cmdbar', 'document.hasFocus()')) === true, await activeName());
   sh('xdotool key Escape'); await sleep(300);
   // pin the sidebar so rows can be clicked
   wid = windowId(); const g3 = geometry(wid);
@@ -238,7 +239,7 @@ try {
   check('G-03 Ctrl+W closes the active tab', (await sidebarTabs()).length === n2 - 1, JSON.stringify(await names()));
   await consistent('after closes');
   sh('xdotool key ctrl+t'); await sleep(700);
-  check('G-03 Ctrl+T opens the address row without creating a page', (await cdp('#sidebar', 'document.activeElement?.classList.contains("addr--edit")')) === true);
+  check('G-03 Ctrl+T opens the command bar without creating a page', (await cdp('#cmdbar', 'document.hasFocus() && document.activeElement?.tagName === "INPUT"')) === true && (await sidebarTabs()).length === n2 - 1);
   sh('xdotool key Escape'); await sleep(300);
   shot(`${out}/g10-final.png`);
 

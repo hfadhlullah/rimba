@@ -22,6 +22,12 @@ export type TabsList = { active: number | null, tabs: Array<TabInfo>, };
 
 export type Empty = Record<string, never>;
 
+export type CmdOpen = { mode: string, prefill: string, pinned: boolean, };
+
+export type CmdHit = { url: string, title: string, host: string, };
+
+export type CmdResults = { seq: number, history: Array<CmdHit>, };
+
 export type Toast = { text: string, kind: string | null, actionId: number | null, };
 
 export type AdblockCount = { blocked: number, };
@@ -35,8 +41,9 @@ export interface Events {
   'page.title': PageTitle;
   'page.loading': PageLoading;
   'tabs.list': TabsList;
-  'tab.prompt': Empty;
-  'address.edit': Empty;
+  'cmd.open': CmdOpen;
+  'cmd.results': CmdResults;
+  'cmd.closed': Empty;
   'find.open': Empty;
   'find.result': FindResult;
   'toast': Toast;

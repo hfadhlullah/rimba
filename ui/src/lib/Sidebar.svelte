@@ -32,15 +32,10 @@
   let toastAction = $state<number | null>(null);
   let tabs = $state<TabInfo[]>([]);
   let activeTab = $state<number | null>(null);
-  let editing = $state(false);
-  // What Enter does in the address row: go on in this tab, or open a new one (Ctrl+T).
-  let target = $state<'here' | 'new'>('here');
-  let draft = $state('');
   let finding = $state(false);
   let findText = $state('');
   let findCount = $state({ count: 0, active: 0 });
   let findInput: HTMLInputElement | undefined = $state();
-  let input: HTMLInputElement | undefined = $state();
   let side: HTMLElement | undefined = $state();
 
   let leaveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -73,7 +68,7 @@
   }
 
   function scheduleHide() {
-    if (pinned || editing) return;
+    if (pinned) return;
     clearTimeout(leaveTimer);
     leaveTimer = setTimeout(() => {
       open = false;
@@ -109,34 +104,12 @@
     }
   }
 
-  async function startEdit(to: 'here' | 'new' = 'here') {
-    finding = false;
-    target = to;
-    editing = true;
-    draft = to === 'new' ? '' : url;
-    await tick();
-    input?.focus();
-    input?.select();
-  }
-
-  // While the address or the find box is being edited Rust must not collapse the sidebar
-  // under the cursor.
+  // While the find box is being edited Rust must not collapse the sidebar under the cursor.
   $effect(() => {
-    send('sidebar.hold', { on: editing || finding ? '1' : '0' });
+    send('sidebar.hold', { on: finding ? '1' : '0' });
   });
 
-  function submit() {
-    editing = false;
-    const text = draft.trim();
-    if (text) send(target === 'new' ? 'tab.open' : 'nav.go', { url: text });
-  }
-
-  function cancel() {
-    editing = false;
-  }
-
   async function openFind() {
-    editing = false;
     finding = true;
     findCount = { count: 0, active: 0 };
     await tick();
@@ -174,8 +147,6 @@
         tabs = d.tabs;
         activeTab = d.active;
       }),
-      on('tab.prompt', () => startEdit('new')),
-      on('address.edit', () => startEdit('here')),
       on('find.open', openFind),
       on('find.result', (d) => (findCount = d)),
       on('adblock.count', (d) => (blocked = d.blocked)),
@@ -252,32 +223,16 @@
     </div>
   {/if}
 
-  {#if editing}
-    <input
-      bind:this={input}
-      bind:value={draft}
-      class="addr addr--edit"
-      aria-label={target === 'new' ? 'Address for a new tab' : 'Address'}
-      placeholder={target === 'new' ? 'Search or enter address' : ''}
-      spellcheck="false"
-      onkeydown={(e) => {
-        if (e.key === 'Enter') submit();
-        else if (e.key === 'Escape') cancel();
-      }}
-      onblur={cancel}
-    />
-  {:else}
-    <button class="addr" title="Edit address (Ctrl+L)" aria-label={`Address: ${url}`} onclick={() => startEdit('here')}>
-      {#if url}
-        <span class="gl">{#if parts.secure}<Lock size={16} strokeWidth={1.8} />{:else}<LockOpen size={16} strokeWidth={1.8} />{/if}</span>
-        <span class="addr__host">{parts.host}</span>
-        <span class="addr__path">{parts.path}</span>
-      {:else}
-        <span class="gl"><Search size={16} strokeWidth={1.8} /></span>
-        <span class="addr__path">Search or enter address</span>
-      {/if}
-    </button>
-  {/if}
+  <button class="addr" title="Go to an address (Ctrl+L)" aria-label={`Address: ${url}`} onclick={() => send('cmd.open', { mode: 'here' })}>
+    {#if url}
+      <span class="gl">{#if parts.secure}<Lock size={16} strokeWidth={1.8} />{:else}<LockOpen size={16} strokeWidth={1.8} />{/if}</span>
+      <span class="addr__host">{parts.host}</span>
+      <span class="addr__path">{parts.path}</span>
+    {:else}
+      <span class="gl"><Search size={16} strokeWidth={1.8} /></span>
+      <span class="addr__path">Search or enter address</span>
+    {/if}
+  </button>
 
   <Tabs {tabs} active={activeTab} />
 
@@ -370,7 +325,6 @@
     flex-shrink: 0;
   }
   .addr:hover { background: var(--well-2); transition: background-color var(--t-hover) var(--ease-out); }
-  .addr--edit { border: 0; outline: 2px solid var(--focus); outline-offset: -2px; user-select: text; -webkit-user-select: text; width: 100%; }
   .addr__host { font-weight: var(--w-bold); color: var(--ink); overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
   .addr__path { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
   .gl { color: var(--ink-3); display: inline-flex; }

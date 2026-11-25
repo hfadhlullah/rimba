@@ -29,18 +29,21 @@ Optional pieces:
   See `tools/extensions/README.md`.
 - Benchmark: see `bench/README.md`.
 
-Keys: `Ctrl+S` pins or unpins the sidebar. Move the pointer to the left edge of the window
-to show it.
+Keys: `Ctrl+T` opens the command bar for a new tab and `Ctrl+L` for this tab (type to list
+open tabs, visited pages and actions; Up, Down and Tab move, Enter opens, Esc closes). `Ctrl+S`
+pins or unpins the sidebar. Move the pointer to the left edge of the window to show it. Rimba
+keeps a local history of the pages you visit in `~/.local/share/rimba/rimba.db`; it never leaves
+your machine.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `crates/rimba` | the app: tab windows, overlay windows, `rimba://` scheme, bridge, drop zone, extensions |
-| `crates/rimba-store` | SQLite storage (tabs, interface state) |
+| `crates/rimba-store` | SQLite storage (tabs, interface state, history with a full-text index) |
 | `crates/rimba-adblock` | network ad blocking on Brave's adblock engine, with tests |
 | `crates/rimba-bench` | the benchmark harness |
-| `ui/` | Svelte interface (sidebar, drop zone), built to `ui/dist` and served from `rimba://ui/` |
+| `ui/` | Svelte interface (sidebar, drop zone, command bar), built to `ui/dist` and served from `rimba://ui/` |
 | `docs/design/` | the approved design guide and tokens |
 | `tools/` | toolbox setup, bundling, filter lists, scripted checks (`tools/e2e`) |
 | `bench/` | sites, results, how the numbers are measured |

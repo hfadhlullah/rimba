@@ -1,4 +1,4 @@
-//! The page view, the two overlay views (sidebar, drop zone), and their geometry.
+//! The page view, the overlay views (sidebar, drop zone, command bar), and their geometry.
 //!
 //! Everything here runs on the CEF UI thread; the state lives in a thread-local.
 //!
@@ -17,6 +17,9 @@ use rimba_adblock::Blocker;
 
 pub const HOTSPOT: i32 = 6;
 pub const DROP_W: i32 = 240;
+const CMD_W: i32 = 640;
+const CMD_MARGIN: i32 = 24;
+const CMD_MIN_H: i32 = 76;
 const DROP_MAX_H: i32 = 360;
 
 /// Gap between a pinned sidebar and the page (DESIGN.md: sidebar + 24px gutter).
@@ -33,6 +36,13 @@ pub struct Ui {
     pub sidebar_win: Option<Window>,
     pub drop: Option<BrowserView>,
     pub drop_win: Option<Window>,
+    /// The command bar's window and page; `cmd_open` while it is shown, `cmd_h` its content height.
+    pub cmd: Option<BrowserView>,
+    pub cmd_win: Option<Window>,
+    pub cmd_open: bool,
+    /// Opened, waiting for the page's first height before the window is shown.
+    pub cmd_pending: bool,
+    pub cmd_h: i32,
     pub expanded: bool,
     pub pinned: bool,
     pub drop_visible: bool,
@@ -194,6 +204,77 @@ fn place_sidebar(ui: &Ui) {
     }
 }
 
+/// The command bar's window: centred on the tab window, 14% from the top, 640 px wide (less in
+/// a narrow window), as tall as its content up to 60% of the window.
+pub fn cmd_rect(ui: &Ui) -> Rect {
+    let b = win_bounds(ui);
+    let width = CMD_W.min(b.width - 2 * CMD_MARGIN).max(320);
+    let height = ui
+        .cmd_h
+        .clamp(CMD_MIN_H, (b.height * 60 / 100).max(CMD_MIN_H));
+    Rect {
+        x: b.x + (b.width - width) / 2,
+        y: b.y + b.height * 14 / 100,
+        width,
+        height,
+    }
+}
+
+/// Keep an open command bar on the tab window (a move, a resize, a new content height); a bar
+/// whose tab window went fullscreen or minimised closes without taking the keyboard.
+fn place_cmd(ui: &Ui) {
+    if !ui.cmd_open || ui.cmd_pending {
+        return;
+    }
+    let Some(cw) = &ui.cmd_win else { return };
+    if !overlays_allowed(ui) {
+        crate::bridge::post_ui(|| crate::cmdbar::close(false));
+        return;
+    }
+    let rect = cmd_rect(ui);
+    cw.set_bounds(Some(&rect));
+    crate::platform::place_window(cw, &rect);
+}
+
+/// Place the command bar now (its content changed height).
+pub fn place_cmd_now() {
+    with_ui(|ui| place_cmd(ui));
+}
+
+/// Map the command bar, above the tab window, and give it the keyboard. False when it cannot
+/// be shown (no window yet, or the tab window is fullscreen or minimised).
+pub fn show_cmd() -> bool {
+    let shown = with_ui(|ui| {
+        if !overlays_allowed(ui) {
+            return None;
+        }
+        Some((ui.cmd_win.clone()?, ui.cmd.clone(), cmd_rect(ui)))
+    });
+    let Some((win, view, rect)) = shown else {
+        return false;
+    };
+    win.show();
+    crate::platform::set_skip_taskbar(&win, true);
+    crate::platform::set_above(&win, true);
+    win.set_bounds(Some(&rect));
+    crate::platform::place_window(&win, &rect);
+    win.bring_to_top();
+    win.activate();
+    if let Some(view) = view {
+        view.request_focus();
+        if let Some(h) = view.browser().and_then(|b| b.host()) {
+            h.set_focus(1);
+        }
+    }
+    true
+}
+
+pub fn hide_cmd() {
+    if let Some(w) = with_ui(|ui| ui.cmd_win.clone()) {
+        w.hide();
+    }
+}
+
 /// Recompute and apply every window's bounds. Called on resize, pin and drop-zone changes.
 pub fn layout() {
     let (sidebar_event, pushed) = with_ui(|ui| {
@@ -228,6 +309,7 @@ pub fn layout() {
                 dw.hide();
             }
         }
+        place_cmd(ui);
         (
             ui.sidebar.clone().map(|v| {
                 (
@@ -509,6 +591,12 @@ pub fn emit_sidebar(name: &str, json: &str) {
     }
 }
 
+pub fn emit_cmd(name: &str, json: &str) {
+    if let Some(view) = with_ui(|ui| ui.cmd.clone()) {
+        emit(&view, name, json);
+    }
+}
+
 pub fn with_page_browser(f: impl FnOnce(&mut Browser)) {
     let browser = with_ui(|ui| ui.page.as_ref().and_then(|p| p.browser()));
     if let Some(mut b) = browser {
@@ -540,7 +628,7 @@ pub fn set_active(window: Option<&Window>, page: Option<&BrowserView>, id: Optio
 }
 
 /// Expand the sidebar, hold it open, give it keyboard focus and tell it what to start
-/// (`tab.prompt`, `address.edit`, `find.open`).
+/// (`find.open`).
 pub fn focus_sidebar_for(event: &str) {
     set_hold(true);
     set_sidebar_expanded(true, 0.0);
@@ -609,18 +697,33 @@ wrap_load_handler! {
         fn on_load_error(
             &self,
             _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             error_code: Errorcode,
             error_text: Option<&CefString>,
             failed_url: Option<&CefString>,
         ) {
             let url = failed_url.map(|t| t.to_string()).unwrap_or_default();
             eprintln!("[load] error {:?} {:?} {url}", error_code, error_text.map(|t| t.to_string()));
+            if frame.is_some_and(|f| f.is_main() == 1) {
+                crate::tabs::on_load_error(self.tab);
+            }
         }
 
-        fn on_load_start(&self, _b: Option<&mut Browser>, frame: Option<&mut Frame>, _t: TransitionType) {
+        fn on_load_start(&self, _b: Option<&mut Browser>, frame: Option<&mut Frame>, transition: TransitionType) {
             if let Some(f) = frame {
+                if f.is_main() == 1 {
+                    crate::tabs::on_load_start(self.tab, transition.get_raw());
+                }
                 f.execute_java_script(Some(&CefString::from(crate::drop::DRAG_SCRIPT)), None, 0);
+            }
+        }
+
+        fn on_load_end(&self, _b: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: i32) {
+            if let Some(f) = frame {
+                if f.is_main() == 1 {
+                    let url = CefString::from(&f.url()).to_string();
+                    crate::tabs::on_load_end(self.tab, &url, http_status_code);
+                }
             }
         }
 
@@ -1057,6 +1160,43 @@ wrap_client! {
     }
 }
 
+// The command bar takes only the shortcuts that make sense inside it: Ctrl+T and Ctrl+L switch
+// its mode (and clear it), Ctrl+Q quits. Ctrl+W, Ctrl+Tab and the rest are for the page.
+wrap_keyboard_handler! {
+    struct CmdKeyboardHandler;
+
+    impl KeyboardHandler {
+        fn on_pre_key_event(
+            &self,
+            _browser: Option<&mut Browser>,
+            event: Option<&KeyEvent>,
+            _os_event: Option<&mut sys::XEvent>,
+            _is_keyboard_shortcut: Option<&mut i32>,
+        ) -> i32 {
+            let Some(event) = event else { return 0 };
+            if event.type_ != KeyEventType::RAWKEYDOWN {
+                return 0;
+            }
+            match crate::tabs::action_for_key(event) {
+                Some(a @ (crate::tabs::Action::NewTab | crate::tabs::Action::EditAddress | crate::tabs::Action::Quit)) => {
+                    crate::bridge::post_ui(move || crate::tabs::dispatch(a));
+                    1
+                }
+                _ => 0,
+            }
+        }
+    }
+}
+
+wrap_client! {
+    pub struct CmdClient;
+
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(OverlayLifeSpanHandler::new()) }
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(CmdKeyboardHandler::new()) }
+    }
+}
+
 wrap_browser_view_delegate! {
     pub struct ChromeBrowserViewDelegate {
         style: RuntimeStyle,
@@ -1152,9 +1292,14 @@ pub fn create_plain_view(url: &str) -> Option<BrowserView> {
     )
 }
 
-pub(crate) fn create_overlay_view(route: &str) -> Option<BrowserView> {
+pub(crate) fn create_overlay_view(kind: Overlay) -> Option<BrowserView> {
     // Chrome style allows one BrowserView per window (the page); overlays use Alloy style.
-    let mut client = OverlayClient::new();
+    let route = kind.route();
+    let mut client = if kind == Overlay::Cmd {
+        CmdClient::new()
+    } else {
+        OverlayClient::new()
+    };
     let mut delegate = ChromeBrowserViewDelegate::new(RuntimeStyle::ALLOY);
     let settings = BrowserSettings {
         background_color: 0x0000_0000, // fully transparent
@@ -1176,22 +1321,45 @@ pub(crate) fn create_overlay_view(route: &str) -> Option<BrowserView> {
 }
 
 /// An overlay window exists: remember it and its page. (Called from its delegate.)
-pub fn overlay_window_ready(sidebar: bool, window: Window, view: Option<BrowserView>) {
-    with_ui(|ui| {
-        if sidebar {
+pub fn overlay_window_ready(kind: Overlay, window: Window, view: Option<BrowserView>) {
+    with_ui(|ui| match kind {
+        Overlay::Sidebar => {
             ui.sidebar_win = Some(window);
             ui.sidebar = view;
-        } else {
+        }
+        Overlay::Drop => {
             ui.drop_win = Some(window);
             ui.drop = view;
+        }
+        Overlay::Cmd => {
+            ui.cmd_win = Some(window);
+            ui.cmd = view;
         }
     });
 }
 
+/// The overlay windows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Overlay {
+    Sidebar,
+    Drop,
+    Cmd,
+}
+
+impl Overlay {
+    pub fn route(self) -> &'static str {
+        match self {
+            Overlay::Sidebar => "sidebar",
+            Overlay::Drop => "dropzone",
+            Overlay::Cmd => "cmdbar",
+        }
+    }
+}
+
 /// Close the overlay windows (at quit).
 pub fn close_overlays() {
-    let (a, b) = with_ui(|ui| (ui.sidebar_win.take(), ui.drop_win.take()));
-    for w in [a, b].into_iter().flatten() {
+    let (a, b, c) = with_ui(|ui| (ui.sidebar_win.take(), ui.drop_win.take(), ui.cmd_win.take()));
+    for w in [a, b, c].into_iter().flatten() {
         w.close();
     }
 }

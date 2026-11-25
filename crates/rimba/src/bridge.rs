@@ -1,6 +1,6 @@
 //! The contract between the Svelte interface and Rust.
 //!
-//! Only Rimba's own views (sidebar, drop zone) may call it: the scheme handler refuses
+//! Only Rimba's own views (sidebar, drop zone, command bar) may call it: the scheme handler refuses
 //! any other browser (see `scheme.rs`).
 //!
 //! Interface to Rust: `fetch("rimba://ui/_bridge/<cmd>?<query>", { method: "POST" })`.
@@ -157,6 +157,34 @@ fn dispatch(cmd: &str, query: &str) {
             }
         }
         "tab.reopen" => crate::tabs::reopen_closed(),
+        "cmd.open" => crate::cmdbar::open(mode_of(query)),
+        "cmd.query" => crate::cmdbar::query(
+            &param(query, "q").unwrap_or_default(),
+            param(query, "seq")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
+        ),
+        "cmd.go" => crate::cmdbar::go(
+            &param(query, "url").unwrap_or_default(),
+            mode_of(query),
+            param(query, "typed").as_deref() == Some("1"),
+        ),
+        "cmd.history" => {
+            crate::cmdbar::open_url(&param(query, "url").unwrap_or_default(), mode_of(query))
+        }
+        "cmd.tab" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::cmdbar::tab(id);
+            }
+        }
+        "cmd.action" => crate::cmdbar::action(&param(query, "name").unwrap_or_default()),
+        "cmd.close" => crate::cmdbar::close(param(query, "back").as_deref() != Some("0")),
+        "cmd.size" => {
+            if let Some(h) = param(query, "h").and_then(|v| v.parse().ok()) {
+                crate::cmdbar::size(h);
+            }
+        }
+        "cmd.ready" => {}
         "find.start" => crate::essentials::find_start(&param(query, "text").unwrap_or_default()),
         "find.next" => crate::essentials::find_step(true),
         "find.prev" => crate::essentials::find_step(false),
@@ -169,6 +197,14 @@ fn dispatch(cmd: &str, query: &str) {
         "ext.popup" => crate::extensions::open_popup(),
         "log" => eprintln!("[ui] {}", param(query, "msg").unwrap_or_default()),
         other => eprintln!("[bridge] unknown command: {other}"),
+    }
+}
+
+fn mode_of(query: &str) -> crate::cmdbar::Mode {
+    if param(query, "mode").as_deref() == Some("here") {
+        crate::cmdbar::Mode::Here
+    } else {
+        crate::cmdbar::Mode::New
     }
 }
 

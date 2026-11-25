@@ -36,6 +36,17 @@ pub struct Tab {
     pub loading: bool,
     pub can_back: bool,
     pub can_forward: bool,
+    /// The next page this tab finishes loading came from a typed address (the command bar's
+    /// "Go to"), which weighs more in history ranking.
+    pub typed: bool,
+    /// The main page failed to load (an error page): not history.
+    pub load_failed: bool,
+    /// Restored from the last session and not loaded yet: its first load is not a new visit.
+    pub restored: bool,
+    /// The page being loaded is not a new visit (a restore, a reload, back or forward).
+    pub skip_visit: bool,
+    /// The address recorded in history for the page shown, so a later title goes to its row.
+    pub visited: Option<String>,
 }
 
 struct Closed {
@@ -67,8 +78,8 @@ struct Tabs {
     popups: Vec<Window>,
     empty_window: Option<Window>,
     want_empty: bool,
-    /// Open the new-tab address row once the empty window is in front (showing a window takes
-    /// the keyboard, which would cancel the row).
+    /// Open the command bar once the empty window is in front (showing a window takes the
+    /// keyboard, which would close the bar).
     prompt_after: bool,
     /// Windows to withdraw once the new active window had time to paint.
     to_hide: Vec<Window>,
@@ -104,6 +115,11 @@ impl Tabs {
             loading: false,
             can_back: false,
             can_forward: false,
+            typed: false,
+            load_failed: false,
+            restored: false,
+            skip_visit: false,
+            visited: None,
         });
         id
     }
@@ -189,6 +205,7 @@ pub fn init(db_path: &std::path::Path, start_arg: Option<String>, default_url: &
             }
             restored = rows;
             pinned = store.get_state("pinned").as_deref() == Some("1");
+            crate::cmdbar::start_history(db_path);
             Some(store)
         }
         Err(e) => {
@@ -206,6 +223,7 @@ pub fn init(db_path: &std::path::Path, start_arg: Option<String>, default_url: &
             if let Some(tab) = t.tab(id) {
                 tab.title = row.title.clone();
                 tab.favicon = row.favicon.clone();
+                tab.restored = true;
             }
             if row.active {
                 active_id = Some(id);
@@ -325,7 +343,27 @@ pub fn emit_list() {
             order.join(",")
         );
     }
-    views::emit_sidebar("tabs.list", &messages::to_json(&payload));
+    let json = messages::to_json(&payload);
+    views::emit_sidebar("tabs.list", &json);
+    // The command bar matches open tabs itself; it only needs the list while it is shown.
+    if views::with_ui(|ui| ui.cmd_open) {
+        views::emit_cmd("tabs.list", &json);
+    }
+}
+
+/// The address of the shown tab, if there is one.
+pub fn active_url() -> Option<String> {
+    with_tabs(|t| t.active.and_then(|id| t.tab(id)).map(|x| x.url.clone()))
+        .filter(|u| !u.is_empty())
+}
+
+/// The next page `id` loads came from a typed address.
+pub fn mark_typed(id: u32) {
+    with_tabs(|t| {
+        if let Some(x) = t.tab(id) {
+            x.typed = true;
+        }
+    });
 }
 
 /// The sidebar just loaded: tell it everything it shows.
@@ -388,13 +426,21 @@ pub fn on_url(tab: u32, url: String) {
 }
 
 pub fn on_title(tab: u32, title: String) {
-    let (active, window) = with_tabs(|t| {
+    let (active, window, visited) = with_tabs(|t| {
+        let mut visited = None;
         let w = t.tab(tab).map(|x| {
             x.title = title.clone();
+            // The page was recorded as a visit already: its row gets the title that arrived.
+            if x.visited.as_deref() == Some(without_fragment(&x.url)) {
+                visited = x.visited.clone();
+            }
             x.window.clone()
         });
-        (t.active == Some(tab), w.flatten())
+        (t.active == Some(tab), w.flatten(), visited)
     });
+    if let Some(url) = visited {
+        crate::cmdbar::set_title(&url, &title);
+    }
     // The window title is what the window list shows.
     if let Some(w) = window {
         w.set_title(Some(&CefString::from(if title.is_empty() {
@@ -411,6 +457,79 @@ pub fn on_title(tab: u32, title: String) {
     }
     emit_list();
     mark_dirty();
+}
+
+fn without_fragment(url: &str) -> &str {
+    url.split('#').next().unwrap_or(url)
+}
+
+/// Whether a navigation with this CEF transition (its raw value) is a new visit. A reload and
+/// back or forward show a page that was already visited.
+pub fn counts_as_visit(transition: u32) -> bool {
+    const RELOAD: u32 = 8;
+    const SOURCE_MASK: u32 = 0xFF;
+    const FORWARD_BACK: u32 = 0x0100_0000;
+    transition & SOURCE_MASK != RELOAD && transition & FORWARD_BACK == 0
+}
+
+impl Tab {
+    /// A main-page navigation started. A typed address is always a visit; otherwise a restored
+    /// tab's first load, a reload and back or forward are not.
+    fn load_started(&mut self, transition: u32) {
+        self.load_failed = false;
+        self.visited = None;
+        self.skip_visit = !self.typed && (self.restored || !counts_as_visit(transition));
+        self.restored = false;
+    }
+
+    /// The main page finished: what to record, as (title, typed). `typed` is used up here
+    /// whether or not the load counts, so it never lands on a later page.
+    fn load_finished(&mut self, url: &str, status: i32) -> Option<(String, bool)> {
+        let typed = std::mem::take(&mut self.typed);
+        let skip = std::mem::take(&mut self.skip_visit);
+        if !rimba_store::recordable(url) {
+            return None;
+        }
+        if self.load_failed || status >= 400 {
+            self.visited = None;
+            return None;
+        }
+        self.visited = Some(without_fragment(url).to_string());
+        if skip {
+            return None;
+        }
+        Some((self.title.clone(), typed))
+    }
+}
+
+/// A navigation of a tab's main page started: it has not failed yet, and a title that comes
+/// now belongs to the new page, not to the one recorded. `transition` is CEF's raw value.
+pub fn on_load_start(tab: u32, transition: u32) {
+    with_tabs(|t| {
+        if let Some(x) = t.tab(tab) {
+            x.load_started(transition);
+        }
+    });
+}
+
+/// The main page could not be loaded (the error page, and its title, are not history).
+pub fn on_load_error(tab: u32) {
+    with_tabs(|t| {
+        if let Some(x) = t.tab(tab) {
+            x.load_failed = true;
+            x.visited = None;
+            x.typed = false;
+        }
+    });
+}
+
+/// A tab's main page finished loading `url`: record the visit, unless it is not a web page, it
+/// failed (a network error, or an HTTP error status) or it is not a new visit.
+pub fn on_load_end(tab: u32, url: &str, status: i32) {
+    let seen = with_tabs(|t| t.tab(tab).and_then(|x| x.load_finished(url, status)));
+    if let Some((title, typed)) = seen {
+        crate::cmdbar::record_visit(url, &title, typed);
+    }
 }
 
 pub fn on_loading(tab: u32, loading: bool, back: bool, forward: bool) {
@@ -725,13 +844,18 @@ fn present(target: &Window, view: Option<&BrowserView>, id: Option<u32>) {
         log_switch();
     }
     if id.is_none() && with_tabs(|t| std::mem::take(&mut t.prompt_after)) {
-        // The new-tab state: the address row, ready to type, once the window is in front.
+        // The new-tab state: the command bar, ready to type, once the window is in front.
         crate::bridge::post_ui_delayed(RAISE_MS + HIDE_OLD_MS + 60, || run(Action::NewTab));
     }
 }
 
 /// Keyboard focus for the active page, or for the sidebar while it is being edited.
-fn refocus() {
+pub fn refocus() {
+    // The command bar owns the keyboard while it is open (a late refocus from the last close
+    // or switch must not take it away).
+    if views::with_ui(|ui| ui.cmd_open) {
+        return;
+    }
     let (win, view, hold, sb, sbv) = views::with_ui(|ui| {
         (
             ui.window.clone(),
@@ -1055,9 +1179,7 @@ pub fn dispatch(action: Action) {
 
 pub fn run(action: Action) {
     match action {
-        Action::NewTab => {
-            views::focus_sidebar_for("tab.prompt");
-        }
+        Action::NewTab => crate::cmdbar::open(crate::cmdbar::Mode::New),
         Action::CloseTab => {
             if let Some(id) = active_id() {
                 close(id);
@@ -1069,7 +1191,7 @@ pub fn run(action: Action) {
         Action::Nth(n) => nth(n),
         Action::MoveUp => move_active(-1),
         Action::MoveDown => move_active(1),
-        Action::EditAddress => views::focus_sidebar_for("address.edit"),
+        Action::EditAddress => crate::cmdbar::open(crate::cmdbar::Mode::Here),
         Action::Find => views::focus_sidebar_for("find.open"),
         Action::ZoomIn => crate::essentials::zoom(1),
         Action::ZoomOut => crate::essentials::zoom(-1),
@@ -1216,7 +1338,87 @@ pub fn fetch_favicon(tab: u32, browser: &mut Browser, urls: &mut CefStringList) 
 
 #[cfg(test)]
 mod tests {
-    use super::{CloseRequest, OpenLimiter, base64, classify_close, linkable};
+    use super::{
+        CloseRequest, OpenLimiter, Tabs, base64, classify_close, counts_as_visit, linkable,
+    };
+
+    const LINK: u32 = 0;
+    const EXPLICIT: u32 = 1;
+    const RELOAD: u32 = 8;
+    const BACK: u32 = 0x0100_0000 | 1;
+
+    fn tab() -> super::Tab {
+        let mut t = Tabs::default();
+        let id = t.new_tab("https://a.test/");
+        t.list.pop().filter(|x| x.id == id).unwrap()
+    }
+
+    #[test]
+    fn only_a_new_navigation_is_a_visit() {
+        assert!(counts_as_visit(LINK));
+        assert!(counts_as_visit(EXPLICIT));
+        assert!(counts_as_visit(0x0200_0000 | EXPLICIT)); // a load by URL, as the bar's
+        assert!(!counts_as_visit(RELOAD));
+        assert!(!counts_as_visit(BACK));
+        assert!(!counts_as_visit(0x0100_0000 | RELOAD));
+        // A restored tab's first load is not a visit; a later link click in it is.
+        let mut x = tab();
+        x.restored = true;
+        x.load_started(EXPLICIT);
+        assert!(x.load_finished("https://a.test/", 200).is_none());
+        x.load_started(LINK);
+        assert!(x.load_finished("https://a.test/b", 200).is_some());
+        // Reload and back are not.
+        x.load_started(RELOAD);
+        assert!(x.load_finished("https://a.test/b", 200).is_none());
+        x.load_started(BACK);
+        assert!(x.load_finished("https://a.test/", 200).is_none());
+        // A typed address into a restored, unloaded tab still counts, as typed.
+        let mut x = tab();
+        x.restored = true;
+        x.typed = true;
+        x.load_started(EXPLICIT);
+        assert_eq!(
+            x.load_finished("https://a.test/", 200).map(|r| r.1),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn a_failed_typed_load_does_not_make_the_next_page_typed() {
+        // An HTTP error status.
+        let mut x = tab();
+        x.typed = true;
+        x.load_started(EXPLICIT);
+        assert!(x.load_finished("https://a.test/", 404).is_none());
+        x.load_started(LINK);
+        assert_eq!(
+            x.load_finished("https://a.test/next", 200).map(|r| r.1),
+            Some(false)
+        );
+        // A typed page that is not history (about:blank) does not leave the flag on either.
+        let mut x = tab();
+        x.typed = true;
+        x.load_started(EXPLICIT);
+        assert!(x.load_finished("about:blank", 200).is_none());
+        x.load_started(LINK);
+        assert_eq!(
+            x.load_finished("https://a.test/next", 200).map(|r| r.1),
+            Some(false)
+        );
+        // A network error: the load error hook runs first.
+        let mut x = tab();
+        x.typed = true;
+        x.load_started(EXPLICIT);
+        x.load_failed = true;
+        x.typed = false; // what on_load_error does
+        assert!(x.load_finished("https://a.test/", 0).is_none());
+        x.load_started(LINK);
+        assert_eq!(
+            x.load_finished("https://a.test/next", 200).map(|r| r.1),
+            Some(false)
+        );
+    }
 
     #[test]
     fn a_tab_may_open_one_page_per_press_and_the_cap_holds() {

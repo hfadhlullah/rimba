@@ -1,14 +1,22 @@
-//! Rimba's local storage: a SQLite database in the data directory.
+//! Rimba's local storage: a SQLite database in the data directory (tabs, interface state and
+//! the history of visited pages, see `history.rs`).
 //!
 //! Numbered migrations live in `migrations/` and run in order; `PRAGMA user_version` is the
 //! schema version. A database written by a newer Rimba is never touched (`Error::Newer`), and a
 //! file that is not a database is moved aside (`Store::open_or_recover`), not deleted.
 
+mod history;
+
+pub use history::{History, HistoryHit, host_of, recordable};
+
 use rusqlite::{Connection, OpenFlags, params};
 use std::path::{Path, PathBuf};
 
 /// Migrations in order; index + 1 is the schema version each one produces.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_tabs.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_tabs.sql"),
+    include_str!("../migrations/0002_history.sql"),
+];
 
 /// The schema version this build writes.
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -79,6 +87,48 @@ fn classify(e: rusqlite::Error) -> Error {
     }
 }
 
+/// Create `path` (a directory) owner-only, and tighten it when it already exists. Contents are
+/// not touched.
+#[cfg(unix)]
+pub fn private_dir(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+}
+
+#[cfg(not(unix))]
+pub fn private_dir(path: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(path)
+}
+
+/// Make sure the file at `path` exists and is readable by its owner only.
+#[cfg(unix)]
+fn private_file(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+}
+
+#[cfg(not(unix))]
+fn private_file(_path: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+fn private_file_if_exists(path: &Path) -> std::io::Result<()> {
+    if path.exists() {
+        private_file(path)?;
+    }
+    Ok(())
+}
+
 /// How often a transient failure is retried before giving up, and the wait between tries.
 const RETRIES: u32 = 4;
 const RETRY_WAIT_MS: u64 = 150;
@@ -112,6 +162,14 @@ pub struct Store {
 impl Store {
     /// Open (creating and migrating) the database at `path`.
     pub fn open(path: &Path) -> Result<Store, Error> {
+        Store::open_with(path, MIGRATIONS)
+    }
+
+    /// `open` with an explicit migration list (the tests break one on purpose).
+    fn open_with(path: &Path, migrations: &[&str]) -> Result<Store, Error> {
+        // The file holds browsing history: owner only, from the first byte (SQLite gives the
+        // WAL and shared-memory files the mode of the main file).
+        private_file(path).map_err(|e| Error::Transient(e.to_string()))?;
         let conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
@@ -124,22 +182,25 @@ impl Store {
         let found: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(classify)?;
-        if found > SCHEMA_VERSION {
-            return Err(Error::Newer {
-                found,
-                supported: SCHEMA_VERSION,
-            });
+        let supported = migrations.len() as i64;
+        if found > supported {
+            return Err(Error::Newer { found, supported });
         }
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(classify)?;
         conn.pragma_update(None, "synchronous", "NORMAL")
             .map_err(classify)?;
-        for (i, sql) in MIGRATIONS.iter().enumerate().skip(found as usize) {
+        for (i, sql) in migrations.iter().enumerate().skip(found as usize) {
             let tx = conn.unchecked_transaction().map_err(classify)?;
             tx.execute_batch(sql).map_err(classify)?;
             tx.pragma_update(None, "user_version", i as i64 + 1)
                 .map_err(classify)?;
             tx.commit().map_err(classify)?;
+        }
+        for ext in ["-wal", "-shm"] {
+            let mut side = path.as_os_str().to_owned();
+            side.push(ext);
+            let _ = private_file_if_exists(Path::new(&side));
         }
         Ok(Store { conn })
     }
@@ -148,7 +209,14 @@ impl Store {
     /// database is created. Returns the store and a note for the log when that happened.
     /// A database from a newer Rimba is returned as an error, untouched.
     pub fn open_or_recover(path: &Path) -> Result<(Store, Option<String>), Error> {
-        match retrying(|| Store::open(path)) {
+        Store::open_or_recover_with(path, MIGRATIONS)
+    }
+
+    fn open_or_recover_with(
+        path: &Path,
+        migrations: &[&str],
+    ) -> Result<(Store, Option<String>), Error> {
+        match retrying(|| Store::open_with(path, migrations)) {
             Ok(s) => Ok((s, None)),
             Err(Error::Corrupt(why)) => Store::start_fresh(path, &why),
             Err(e) => Err(e),
@@ -462,8 +530,7 @@ mod tests {
         let c = Connection::open(&path).unwrap();
         c.execute_batch(include_str!("../migrations/0001_tabs.sql"))
             .unwrap();
-        c.pragma_update(None, "user_version", SCHEMA_VERSION)
-            .unwrap();
+        c.pragma_update(None, "user_version", 1).unwrap();
         c.execute(
             "INSERT INTO tabs (position, url, title, favicon, active) VALUES (0, 'https://a.test/', 't', '', 1)",
             [],
@@ -541,5 +608,342 @@ mod tests {
             )),
             Error::Corrupt(_)
         ));
+    }
+
+    /// A database as phase 2 wrote it: schema 1, tabs and the pinned state, no history.
+    fn phase2_db(path: &Path) {
+        let c = Connection::open(path).unwrap();
+        c.execute_batch(include_str!("../migrations/0001_tabs.sql"))
+            .unwrap();
+        c.pragma_update(None, "user_version", 1).unwrap();
+        for (i, url) in ["https://a.test/", "https://b.test/", "https://c.test/"]
+            .iter()
+            .enumerate()
+        {
+            c.execute(
+                "INSERT INTO tabs (position, url, title, favicon, active) VALUES (?1, ?2, ?3, '', ?4)",
+                params![i as i64, url, format!("title of {url}"), (i == 1) as i64],
+            )
+            .unwrap();
+        }
+        c.execute(
+            "INSERT INTO ui_state (key, value) VALUES ('pinned', '1')",
+            [],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_phase_2_database_upgrades_with_its_tabs_intact() {
+        let dir = temp_dir("v1");
+        let path = dir.join("rimba.db");
+        phase2_db(&path);
+        let (s, rows, note) = Store::open_and_load(&path).unwrap();
+        assert!(note.is_none());
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1].url, "https://b.test/");
+        assert!(rows[1].active);
+        assert_eq!(s.get_state("pinned").as_deref(), Some("1"));
+        let v: i64 = s
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, 2);
+        // The new table is there and empty, and history works on the upgraded file.
+        let h = History::writer(&path).unwrap();
+        h.record_visit("https://a.test/", "A", false, 1000).unwrap();
+        assert_eq!(
+            History::reader(&path)
+                .unwrap()
+                .search("a.t", 5, 2000)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    fn history(tag: &str) -> (PathBuf, History, History) {
+        let dir = temp_dir(tag);
+        let path = dir.join("rimba.db");
+        Store::open(&path).unwrap();
+        let w = History::writer(&path).unwrap();
+        let r = History::reader(&path).unwrap();
+        (path, w, r)
+    }
+
+    const DAY: i64 = 86_400_000;
+
+    fn urls(hits: Vec<HistoryHit>) -> Vec<String> {
+        hits.into_iter().map(|h| h.url).collect()
+    }
+
+    #[test]
+    fn a_visit_is_recorded_retitled_and_found_by_title_and_host() {
+        let (_p, w, r) = history("record");
+        w.record_visit("https://www.Example.org/docs/rust#intro", "", false, 1000)
+            .unwrap();
+        // The fragment is dropped, the title arrives later and replaces the empty one.
+        w.set_title("https://www.Example.org/docs/rust", "Rust docs")
+            .unwrap();
+        let hits = r.search("rust", 6, 2000).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "Rust docs");
+        assert_eq!(
+            hits[0].host, "example.org",
+            "www. is dropped, the case is folded"
+        );
+        assert_eq!(
+            urls(r.search("example.org", 6, 2000).unwrap()),
+            ["https://www.Example.org/docs/rust"]
+        );
+        // A repeat adds a visit to the same row and keeps the title when the new one is empty.
+        w.record_visit("https://www.Example.org/docs/rust", "", false, 3000)
+            .unwrap();
+        let n: i64 = r
+            .conn
+            .query_row("SELECT visit_count FROM history", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(r.search("RUST DOC", 6, 4000).unwrap()[0].title, "Rust docs");
+        assert!(r.search("zzzz", 6, 4000).unwrap().is_empty());
+        assert!(r.search("   ", 6, 4000).unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_web_pages_are_recorded() {
+        let (_p, w, r) = history("schemes");
+        for u in [
+            "rimba://ui/index.html",
+            "about:blank",
+            "data:text/html,hello",
+            "file:///etc/hostname",
+            "chrome://version/",
+            "chrome-extension://abc/popup.html",
+        ] {
+            w.record_visit(u, "x", false, 1000).unwrap();
+        }
+        let n: i64 = r
+            .conn
+            .query_row("SELECT COUNT(*) FROM history", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0);
+        w.record_visit("http://a.test/", "a", false, 1000).unwrap();
+        assert_eq!(r.search("a.test", 6, 2000).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn frequent_and_recent_beats_once_and_old_and_typed_beats_clicked() {
+        let (_p, w, r) = history("rank");
+        let now = 100 * DAY;
+        // Often and recently, against once and long ago.
+        for i in 0..5 {
+            w.record_visit("https://often.test/page", "Notes", false, now - i * DAY)
+                .unwrap();
+        }
+        w.record_visit("https://once.test/page", "Notes", false, now - 90 * DAY)
+            .unwrap();
+        assert_eq!(
+            urls(r.search("notes", 6, now).unwrap()),
+            ["https://often.test/page", "https://once.test/page"]
+        );
+        // The same visits and age: the typed one first.
+        w.record_visit("https://clicked.test/x", "Garden", false, now - DAY)
+            .unwrap();
+        w.record_visit("https://typed.test/x", "Garden", true, now - DAY)
+            .unwrap();
+        assert_eq!(
+            urls(r.search("garden", 6, now).unwrap()),
+            ["https://typed.test/x", "https://clicked.test/x"]
+        );
+        // Two visits a month ago, against one yesterday: the weight halves every two weeks,
+        // so yesterday still wins.
+        w.record_visit("https://old.test/", "Weather", false, now - 60 * DAY)
+            .unwrap();
+        w.record_visit("https://old.test/", "Weather", false, now - 60 * DAY)
+            .unwrap();
+        w.record_visit("https://new.test/", "Weather", false, now - DAY)
+            .unwrap();
+        assert_eq!(
+            r.search("weather", 1, now).unwrap()[0].url,
+            "https://new.test/"
+        );
+        // A host that starts with the query gets a bonus over a path that only contains it.
+        w.record_visit("https://sites.test/github-notes", "Pages", false, now)
+            .unwrap();
+        w.record_visit("https://github.com/", "Pages", false, now)
+            .unwrap();
+        assert_eq!(
+            r.search("github", 1, now).unwrap()[0].url,
+            "https://github.com/"
+        );
+    }
+
+    #[test]
+    fn one_and_two_letter_queries_match_host_starts_and_title_words() {
+        let (_p, w, r) = history("short");
+        w.record_visit("https://www.github.com/", "GitHub", false, 1000)
+            .unwrap();
+        w.record_visit("https://news.test/", "The Go blog", false, 1000)
+            .unwrap();
+        w.record_visit("https://other.test/", "Nothing here", false, 1000)
+            .unwrap();
+        assert_eq!(
+            urls(r.search("gi", 6, 2000).unwrap()),
+            ["https://www.github.com/"]
+        );
+        assert_eq!(
+            urls(r.search("g", 6, 2000).unwrap()).len(),
+            2,
+            "github.com and the Go blog"
+        );
+        assert_eq!(
+            urls(r.search("go", 6, 2000).unwrap()),
+            ["https://news.test/"]
+        );
+        // A word that is not at the start of a title or host does not match.
+        assert!(r.search("ot", 6, 2000).unwrap().len() == 1);
+        // A short word next to a long one filters the long one's matches.
+        assert_eq!(
+            urls(r.search("github g", 6, 2000).unwrap()),
+            ["https://www.github.com/"]
+        );
+        // Wildcards typed by the user are plain characters.
+        assert!(r.search("%", 6, 2000).unwrap().is_empty());
+        assert!(r.search("a\"b", 6, 2000).unwrap().is_empty());
+    }
+
+    #[test]
+    fn host_of_handles_ports_users_and_ipv6() {
+        assert_eq!(
+            host_of("https://user:pw@www.Example.com:8080/a?b#c"),
+            "example.com"
+        );
+        assert_eq!(host_of("http://[::1]:3000/x"), "::1");
+        assert_eq!(host_of("http://localhost:8124/index.html"), "localhost");
+        assert_eq!(host_of("about:blank"), "about");
+    }
+
+    /// `cargo test -p rimba-store --release -- --ignored --nocapture`: search time at 100,000
+    /// visits (the speed gate's database, seeded the same way as `tools/e2e/g22`).
+    #[test]
+    #[ignore]
+    fn search_time_at_100000_visits() {
+        let (path, w, r) = history("big");
+        let words = [
+            "garden", "rust", "recipe", "news", "docs", "forum", "wiki", "shop", "travel", "music",
+            "bike", "cloud", "design", "science", "photo", "market", "health", "learn", "code",
+            "film",
+        ];
+        let now = 1_700_000_000_000i64;
+        {
+            let tx = w.conn.unchecked_transaction().unwrap();
+            for i in 0..100_000usize {
+                let (a, b, c) = (words[i % 20], words[(i / 20) % 20], words[(i / 400) % 20]);
+                let url = format!("https://{a}{}.example.com/{b}/{c}-{i}", (i / 8000) % 12);
+                w.record_visit(
+                    &url,
+                    &format!("{a} {b} {c} page {i}"),
+                    i % 50 == 0,
+                    now - (i as i64 % 400) * DAY,
+                )
+                .unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        let _ = path;
+        for q in [
+            "g",
+            "ga",
+            "gar",
+            "garden",
+            "garden rec",
+            "exa",
+            "com",
+            "garden recipe docs",
+            "zzz",
+        ] {
+            let t = std::time::Instant::now();
+            let n = (0..20)
+                .map(|_| r.search(q, 6, now).unwrap().len())
+                .last()
+                .unwrap();
+            eprintln!(
+                "{q:?}: {n} hits, {:.2} ms each",
+                t.elapsed().as_secs_f64() * 1000.0 / 20.0
+            );
+        }
+    }
+
+    #[test]
+    fn a_migration_that_fails_partway_rolls_back_and_leaves_the_file_alone() {
+        let dir = temp_dir("badmigration");
+        let path = dir.join("rimba.db");
+        {
+            let s = Store::open(&path).unwrap();
+            s.save_tabs(&[row("https://a.test/", true)]).unwrap();
+        }
+        // A third migration whose second statement fails after its first one worked.
+        let mut broken: Vec<&str> = MIGRATIONS.to_vec();
+        broken.push("CREATE TABLE half_done (a); INSERT INTO no_such_table VALUES (1);");
+        match Store::open_or_recover_with(&path, &broken) {
+            Err(Error::Other(_)) => {}
+            other => panic!("expected Other, got {:?}", other.map(|_| ())),
+        }
+        let ro = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let v: i64 = ro
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, SCHEMA_VERSION, "the version is not bumped");
+        let half: i64 = ro
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'half_done'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(half, 0, "the first statement was rolled back");
+        let tabs: i64 = ro
+            .query_row("SELECT COUNT(*) FROM tabs", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(tabs, 1, "the saved tab is still there");
+        // Not moved aside, no fresh file next to it.
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(!names.iter().any(|n| n.contains("damaged")), "{names:?}");
+        // And the real list still opens it.
+        assert_eq!(Store::open(&path).unwrap().load_tabs().unwrap().len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_data_directory_and_database_files_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let base = temp_dir("private");
+        let data = base.join("rimba");
+        private_dir(&data).unwrap();
+        assert_eq!(mode(&data), 0o700);
+        let path = data.join("rimba.db");
+        let s = Store::open(&path).unwrap();
+        s.save_tabs(&[row("https://a.test/", true)]).unwrap();
+        let hist = History::writer(&path).unwrap();
+        hist.record_visit("https://a.test/", "A", false, 1).unwrap();
+        for f in ["rimba.db", "rimba.db-wal", "rimba.db-shm"] {
+            let p = data.join(f);
+            assert!(p.exists(), "{f} should exist while open");
+            assert_eq!(mode(&p), 0o600, "{f}");
+        }
+        drop((s, hist));
+        // An existing, loose directory and file are tightened and keep their contents.
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        private_dir(&data).unwrap();
+        let s = Store::open(&path).unwrap();
+        assert_eq!(mode(&data), 0o700);
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(s.load_tabs().unwrap().len(), 1);
     }
 }

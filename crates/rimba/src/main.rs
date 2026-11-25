@@ -5,6 +5,7 @@
 
 mod app;
 mod bridge;
+mod cmdbar;
 mod downloads;
 mod drop;
 mod essentials;
@@ -42,6 +43,10 @@ fn main() {
 
     let data_dir = app::data_dir();
     let cache = data_dir.join("profile");
+    // The data directory holds browsing history: owner only (an existing one is tightened).
+    if let Err(e) = rimba_store::private_dir(&data_dir) {
+        eprintln!("[data] cannot secure {}: {e}", data_dir.display());
+    }
     let _ = std::fs::create_dir_all(&cache);
     let settings = Settings {
         no_sandbox: 1,

@@ -8,6 +8,9 @@
 //! ```text
 //! nav.back | nav.forward | nav.reload | nav.stop | nav.go?url=
 //! tab.new | tab.open?url= | tab.close?id= | tab.activate?id= | tab.move?id=&to= | tab.reopen
+//! cmd.open?mode=new|here | cmd.query?q=&seq= | cmd.go?url=&mode=new|here&typed=0|1 | cmd.history?url=&mode=new|here
+//! cmd.tab?id= | cmd.action?name=reopen|pin|find|zoom-in|zoom-out|zoom-reset
+//! cmd.close?back=0|1 | cmd.size?h= | cmd.ready
 //! find.start?text= | find.next | find.prev | find.stop
 //! download.show?id=
 //! window.min | window.max | window.close | window.drag | window.dragmove | window.dragend (?x=&y=)
@@ -68,9 +71,34 @@ pub struct TabsList {
     pub tabs: Vec<TabInfo>,
 }
 
-/// `tab.prompt`: open the address row for a new tab (Ctrl+T).
+/// An event with no data.
 #[derive(Serialize, TS)]
 pub struct Empty {}
+
+/// `cmd.open`: the command bar was opened. `mode` is `new` (Ctrl+T, the choice opens in a new
+/// tab) or `here` (Ctrl+L, `prefill` is this tab's address and the choice loads in this tab).
+#[derive(Serialize, TS)]
+pub struct CmdOpen {
+    pub mode: String,
+    pub prefill: String,
+    pub pinned: bool,
+}
+
+/// One visited page in `cmd.results`.
+#[derive(Serialize, TS)]
+pub struct CmdHit {
+    pub url: String,
+    pub title: String,
+    pub host: String,
+}
+
+/// `cmd.results`: the history rows for the text sent with the same `seq`. The bar shows only
+/// the newest `seq` it has asked for. Open tabs are matched in the bar itself from `tabs.list`.
+#[derive(Serialize, TS)]
+pub struct CmdResults {
+    pub seq: u32,
+    pub history: Vec<CmdHit>,
+}
 
 /// `toast`: a short message; `action_id` set means a "Show" button (downloads).
 #[derive(Serialize, TS)]
@@ -102,8 +130,9 @@ const EVENTS: &[(&str, &str)] = &[
     ("page.title", "PageTitle"),
     ("page.loading", "PageLoading"),
     ("tabs.list", "TabsList"),
-    ("tab.prompt", "Empty"),
-    ("address.edit", "Empty"),
+    ("cmd.open", "CmdOpen"),
+    ("cmd.results", "CmdResults"),
+    ("cmd.closed", "Empty"),
     ("find.open", "Empty"),
     ("find.result", "FindResult"),
     ("toast", "Toast"),
@@ -126,6 +155,9 @@ pub fn typescript() -> String {
         TabInfo::decl(),
         TabsList::decl(),
         Empty::decl(),
+        CmdOpen::decl(),
+        CmdHit::decl(),
+        CmdResults::decl(),
         Toast::decl(),
         AdblockCount::decl(),
         FindResult::decl(),
