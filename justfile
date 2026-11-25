@@ -35,6 +35,10 @@ run *args: build
 bench *args:
     cargo run --release -p rimba-bench -- {{args}}
 
+# Regenerate ui/src/lib/messages.ts from crates/rimba/src/messages.rs (CI fails when it is stale).
+types:
+    UPDATE_TYPES=1 CEF_PATH="{{cef_dir}}" cargo test -p rimba types_are_current
+
 # Everything CI runs.
 check:
     cargo fmt --all --check

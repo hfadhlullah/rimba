@@ -22,25 +22,29 @@ const DROP_MAX_H: i32 = 360;
 /// Gap between a pinned sidebar and the page (DESIGN.md: sidebar + 24px gutter).
 pub const PINNED_GUTTER: i32 = 24;
 
-pub const CMD_PIN: i32 = 1001;
-
 #[derive(Default)]
 pub struct Ui {
+    /// The tab window shown now (or the empty window of the new-tab state).
     pub window: Option<Window>,
+    /// The shown tab's page (None in the new-tab state).
     pub page: Option<BrowserView>,
+    pub page_tab: Option<u32>,
     pub sidebar: Option<BrowserView>,
-    pub sidebar_ctl: Option<OverlayController>,
+    pub sidebar_win: Option<Window>,
     pub drop: Option<BrowserView>,
-    pub drop_ctl: Option<OverlayController>,
+    pub drop_win: Option<Window>,
     pub expanded: bool,
     pub pinned: bool,
     pub drop_visible: bool,
-    pub spacer: Option<(Panel, std::rc::Rc<std::cell::Cell<i32>>)>,
+    /// Width every tab window's left spacer has (pinned sidebar + gutter, else 0).
+    pub push: i32,
     pub slide: f32,
     pub anim: Option<Anim>,
     pub pointer_ts: f64,
     /// The sidebar has an input being edited: it must not collapse (`sidebar.hold`).
     pub hold: bool,
+    /// A page element is fullscreen: the sidebar and its edge reveal are off.
+    pub fullscreen: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -106,86 +110,139 @@ pub fn sidebar_width(window_w: i32) -> i32 {
     (window_w / 5).clamp(240, 320)
 }
 
-fn window_size(ui: &Ui) -> (i32, i32) {
+/// Screen bounds of the shown tab window.
+fn win_bounds(ui: &Ui) -> Rect {
     ui.window
         .as_ref()
-        .map(|w| {
-            let s = w.size();
-            (s.width, s.height)
+        .map(|w| crate::platform::window_bounds(w).unwrap_or_else(|| w.bounds_in_screen()))
+        .unwrap_or(Rect {
+            x: 0,
+            y: 0,
+            width: 1280,
+            height: 800,
         })
-        .unwrap_or((1280, 800))
 }
 
-/// Left edge of the sidebar overlay for a slide position (0 = hidden, 1 = shown).
-/// Hidden still leaves `HOTSPOT` px of the view inside the window: the hover target.
-fn sidebar_x(sw: i32, slide: f32) -> i32 {
-    let hidden = -(sw - HOTSPOT);
-    hidden + ((0 - hidden) as f32 * slide).round() as i32
+/// The overlay windows are hidden while the tab window is minimised or fullscreen.
+fn overlays_allowed(ui: &Ui) -> bool {
+    !ui.fullscreen && ui.window.as_ref().is_some_and(|w| w.is_minimized() != 1)
 }
 
-/// Recompute and apply every view's bounds. Called on resize, pin and drop-zone changes.
-pub fn layout() {
-    let sidebar_event = with_ui(|ui| {
-        let (w, h) = window_size(ui);
-        let sw = sidebar_width(w);
-        let pushed = if ui.pinned { sw + PINNED_GUTTER } else { 0 };
-        if let Some((spacer, width)) = &ui.spacer {
-            if width.get() != pushed {
-                width.set(pushed);
-                spacer.invalidate_layout();
-                if let Some(win) = &ui.window {
-                    win.layout();
-                }
-            }
+/// Show an overlay window without taking the keyboard from the page.
+fn show_overlay(w: &Window, active: Option<&Window>) {
+    if w.is_visible() != 1 {
+        w.show();
+        // Views sets its own window state when it maps the window (above, for these); say
+        // again that it is left out of the taskbar and pager.
+        crate::platform::set_skip_taskbar(w, true);
+        crate::platform::set_above(w, true);
+        if let Some(a) = active {
+            a.activate();
         }
+    }
+}
+
+/// Place the sidebar window: its left edge on the tab window's, as wide as the slide so far
+/// (the interface is anchored left, so a growing window wipes it in).
+fn place_sidebar(ui: &Ui) {
+    let Some(sb) = &ui.sidebar_win else { return };
+    let b = win_bounds(ui);
+    let sw = sidebar_width(b.width);
+    let width = ((sw as f32 * ui.slide).round() as i32).clamp(1, sw);
+    if std::env::var_os("RIMBA_DEBUG").is_some() {
+        eprintln!(
+            "[layout] sidebar to {},{} {}x{} (tab window x11 {:?}, cef {:?})",
+            b.x,
+            b.y,
+            width,
+            b.height,
+            ui.window
+                .as_ref()
+                .and_then(crate::platform::window_bounds)
+                .map(|r| (r.x, r.y, r.width, r.height)),
+            ui.window.as_ref().map(|w| {
+                let r = w.bounds_in_screen();
+                (r.x, r.y, r.width, r.height)
+            })
+        );
+    }
+    let shown = (ui.slide > 0.0 || ui.expanded || ui.pinned) && overlays_allowed(ui);
+    let rect = Rect {
+        x: b.x,
+        y: b.y,
+        width,
+        height: b.height,
+    };
+    // Show first, then place: mapping a window can move it (the window manager places it by its
+    // own rules), so the bounds are set once it is mapped.
+    if shown {
+        show_overlay(sb, ui.window.as_ref());
+    }
+    sb.set_bounds(Some(&rect));
+    if shown {
+        crate::platform::place_window(sb, &rect);
+    }
+    crate::platform::update_resize_edges_hiding(
+        sb,
+        ui.window.as_ref().is_some_and(|w| w.is_maximized() == 1),
+        (width, b.height),
+    );
+    if shown {
+        sb.bring_to_top();
+    } else {
+        sb.hide();
+    }
+}
+
+/// Recompute and apply every window's bounds. Called on resize, pin and drop-zone changes.
+pub fn layout() {
+    let (sidebar_event, pushed) = with_ui(|ui| {
+        let b = win_bounds(ui);
+        let (w, h) = (b.width, b.height);
+        let sw = sidebar_width(w);
+        let pushed = if ui.pinned && !ui.fullscreen {
+            sw + PINNED_GUTTER
+        } else {
+            0
+        };
+        ui.push = pushed;
         if ui.pinned {
             ui.slide = 1.0;
         }
-        if std::env::var_os("RIMBA_DEBUG").is_some() {
-            let sp = ui.spacer.as_ref().map(|(s, _)| {
-                (
-                    s.bounds().width,
-                    s.preferred_size().width,
-                    s.is_visible(),
-                    s.is_attached(),
-                )
-            });
-            let pg = ui
-                .page
-                .as_ref()
-                .map(|p| p.bounds())
-                .map(|b| (b.x, b.y, b.width, b.height));
-            eprintln!("[layout] pushed={pushed} spacer={sp:?} page={pg:?}");
-        }
-        if let Some(ctl) = &ui.sidebar_ctl {
-            ctl.set_bounds(Some(&Rect {
-                x: sidebar_x(sw, ui.slide),
-                y: 0,
-                width: sw,
-                height: h,
-            }));
-            ctl.set_visible((ui.slide > 0.0 || ui.expanded || ui.pinned) as i32);
-        }
+        place_sidebar(ui);
         let zh = (h - 80).min(DROP_MAX_H);
-        if let Some(ctl) = &ui.drop_ctl {
-            ctl.set_bounds(Some(&Rect {
-                x: w - DROP_W - 8,
-                y: (h - zh) / 2,
+        if let Some(dw) = &ui.drop_win {
+            let rect = Rect {
+                x: b.x + w - DROP_W - 8,
+                y: b.y + (h - zh) / 2,
                 width: DROP_W,
                 height: zh,
-            }));
-            ctl.set_visible(ui.drop_visible as i32);
+            };
+            if ui.drop_visible && overlays_allowed(ui) {
+                show_overlay(dw, ui.window.as_ref());
+                dw.set_bounds(Some(&rect));
+                crate::platform::place_window(dw, &rect);
+                dw.bring_to_top();
+            } else {
+                dw.set_bounds(Some(&rect));
+                dw.hide();
+            }
         }
-        ui.sidebar.clone().map(|v| {
-            (
-                v,
-                format!(
-                    "{{\"sidebarWidth\":{sw},\"pinned\":{},\"expanded\":{}}}",
-                    ui.pinned, ui.expanded
-                ),
-            )
-        })
+        (
+            ui.sidebar.clone().map(|v| {
+                (
+                    v,
+                    crate::messages::to_json(&crate::messages::Layout {
+                        sidebar_width: sw,
+                        pinned: ui.pinned,
+                        expanded: ui.expanded,
+                    }),
+                )
+            }),
+            pushed,
+        )
     });
+    crate::tabs::apply_push(pushed);
     if let Some((view, json)) = sidebar_event {
         emit(&view, "layout", &json);
     }
@@ -258,24 +315,12 @@ fn slide_step(mine: u32) {
         };
         let t = ((anim.started.elapsed().as_secs_f32() * 1000.0) / dur).min(1.0);
         ui.slide = anim.from + (anim.to - anim.from) * ease_out(t);
-        let (w, h) = window_size(ui);
-        let sw = sidebar_width(w);
-        if let Some(ctl) = &ui.sidebar_ctl {
-            ctl.set_bounds(Some(&Rect {
-                x: sidebar_x(sw, ui.slide),
-                y: 0,
-                width: sw,
-                height: h,
-            }));
-        }
-        if let Some(ctl) = &ui.sidebar_ctl {
-            ctl.set_visible(1);
-        }
+        place_sidebar(ui);
         if t >= 1.0 {
             ui.anim = None;
             if ui.slide <= 0.0 && !ui.pinned {
-                if let Some(ctl) = &ui.sidebar_ctl {
-                    ctl.set_visible(0);
+                if let Some(sb) = &ui.sidebar_win {
+                    sb.hide();
                 }
             }
             return true;
@@ -301,6 +346,9 @@ fn slide_step(mine: u32) {
 pub fn set_sidebar_expanded(on: bool, pointer_ms: f64) {
     let started = with_ui(|ui| {
         if (ui.pinned || ui.hold) && !on {
+            return false;
+        }
+        if ui.fullscreen && on {
             return false;
         }
         if ui.expanded == on && ui.anim.is_none() {
@@ -341,6 +389,7 @@ pub fn set_pinned(on: bool) {
     });
     layout();
     start_edge_poll();
+    crate::tabs::mark_dirty();
 }
 
 /// The sidebar holds itself open while one of its inputs has focus.
@@ -362,22 +411,12 @@ pub fn set_drop_visible(on: bool) {
     });
     if changed {
         layout();
-        if std::env::var_os("RIMBA_DEBUG").is_some() {
-            if let Some(ctl) = with_ui(|ui| ui.drop_ctl.clone()) {
-                let b = ctl.bounds();
-                eprintln!(
-                    "[drop] zone visible={on} ctl visible={} drawn={} bounds {},{} {}x{}",
-                    ctl.is_visible(),
-                    ctl.is_drawn(),
-                    b.x,
-                    b.y,
-                    b.width,
-                    b.height
-                );
-            }
-        }
         if let Some(view) = with_ui(|ui| ui.drop.clone()) {
-            emit(&view, if on { "drop.show" } else { "drop.hide" }, "{}");
+            emit(
+                &view,
+                if on { "drop.show" } else { "drop.hide" },
+                &crate::messages::to_json(&crate::messages::Empty {}),
+            );
         }
     }
 }
@@ -385,6 +424,7 @@ pub fn set_drop_visible(on: bool) {
 pub fn sidebar_ready() {
     layout();
     start_edge_poll();
+    crate::tabs::sync_sidebar();
 }
 
 // The hidden sidebar shows nothing at the left edge (design rule). Its overlay is invisible
@@ -395,7 +435,7 @@ wrap_task! {
     impl Task {
         fn execute(&self) {
             let (state, bounds, sw) = with_ui(|ui| {
-                let idle = ui.anim.is_none() && !ui.pinned;
+                let idle = ui.anim.is_none() && !ui.pinned && !ui.fullscreen;
                 let state = if !idle { 0 } else if ui.expanded { 2 } else { 1 };
                 let b = ui.window.as_ref().map(|w| w.bounds_in_screen());
                 let sw = b.as_ref().map(|b| sidebar_width(b.width)).unwrap_or(0);
@@ -483,6 +523,63 @@ pub fn with_window(f: impl FnOnce(&mut Window)) {
     }
 }
 
+/// The tab whose page is in the window now.
+pub fn shown_tab() -> Option<u32> {
+    with_ui(|ui| ui.page_tab)
+}
+
+/// `window` is now the shown tab window (or the empty window) with `page` in it.
+pub fn set_active(window: Option<&Window>, page: Option<&BrowserView>, id: Option<u32>) {
+    with_ui(|ui| {
+        ui.window = window.cloned();
+        ui.page = page.cloned();
+        ui.page_tab = id;
+    });
+    layout();
+    start_edge_poll();
+}
+
+/// Expand the sidebar, hold it open, give it keyboard focus and tell it what to start
+/// (`tab.prompt`, `address.edit`, `find.open`).
+pub fn focus_sidebar_for(event: &str) {
+    set_hold(true);
+    set_sidebar_expanded(true, 0.0);
+    if let Some(sw) = with_ui(|ui| ui.sidebar_win.clone()) {
+        sw.show();
+        crate::platform::set_skip_taskbar(&sw, true);
+        crate::platform::set_above(&sw, true);
+        sw.activate();
+    }
+    if let Some(view) = with_ui(|ui| ui.sidebar.clone()) {
+        view.request_focus();
+        if let Some(h) = view.browser().and_then(|b| b.host()) {
+            h.set_focus(1);
+        }
+    }
+    emit_sidebar(event, "{}");
+}
+
+/// A page element went fullscreen or left it.
+pub fn set_fullscreen(on: bool) {
+    let changed = with_ui(|ui| {
+        let changed = ui.fullscreen != on;
+        ui.fullscreen = on;
+        changed
+    });
+    if !changed {
+        return;
+    }
+    with_window(|w| {
+        if (w.is_fullscreen() == 1) != on {
+            w.set_fullscreen(on as i32);
+        }
+    });
+    layout();
+    if !on {
+        start_edge_poll();
+    }
+}
+
 pub fn toggle_maximize() {
     with_window(|w| {
         if w.is_maximized() == 1 {
@@ -503,13 +600,10 @@ pub fn navigate(url: &str) {
 
 // ---------------------------------------------------------------- clients
 
-fn is_ctrl_s(event: &KeyEvent) -> bool {
-    // 0x53 = 'S'; modifier bit 4 = control.
-    event.windows_key_code == 0x53 && (event.modifiers & 4) != 0
-}
-
 wrap_load_handler! {
-    struct PageLoadHandler;
+    struct PageLoadHandler {
+        tab: u32,
+    }
 
     impl LoadHandler {
         fn on_load_error(
@@ -537,21 +631,24 @@ wrap_load_handler! {
             can_go_back: i32,
             can_go_forward: i32,
         ) {
-            emit_sidebar(
-                "page.loading",
-                &format!("{{\"loading\":{},\"back\":{},\"forward\":{}}}", is_loading == 1, can_go_back == 1, can_go_forward == 1),
-            );
+            crate::tabs::on_loading(self.tab, is_loading == 1, can_go_back == 1, can_go_forward == 1);
         }
     }
 }
 
 wrap_display_handler! {
-    struct PageDisplayHandler;
+    struct PageDisplayHandler {
+        tab: u32,
+    }
 
     impl DisplayHandler {
-        fn on_address_change(&self, _b: Option<&mut Browser>, _f: Option<&mut Frame>, url: Option<&CefString>) {
+        fn on_address_change(&self, _b: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
+            // Only the page's own address, not the frames inside it.
+            if frame.is_some_and(|f| f.is_main() != 1) {
+                return;
+            }
             let url = url.map(|u| u.to_string()).unwrap_or_default();
-            emit_sidebar("page.url", &format!("{{\"url\":{}}}", json_str(&url)));
+            crate::tabs::on_url(self.tab, url);
         }
 
         fn on_console_message(
@@ -563,7 +660,8 @@ wrap_display_handler! {
             _line: i32,
         ) -> i32 {
             // Drag start/end reported by the script injected into every page.
-            match message.map(|m| m.to_string()).as_deref() {
+            let text = message.map(|m| m.to_string()).unwrap_or_default();
+            match Some(text.as_str()) {
                 Some(crate::drop::MSG_DRAG_START) => { crate::drop::drag_started_in_page(); 1 }
                 Some(crate::drop::MSG_DRAG_EXTERNAL) => { crate::drop::drag_external_entered_page(); 1 }
                 Some(crate::drop::MSG_DRAG_END) => { crate::drop::drag_ended_in_page(); 1 }
@@ -571,14 +669,20 @@ wrap_display_handler! {
             }
         }
 
-        fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
+        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             let title = title.map(|t| t.to_string()).unwrap_or_default();
-            if let Some(view) = browser_view_get_for_browser(browser) {
-                if let Some(window) = view.window() {
-                    window.set_title(Some(&CefString::from(title.as_str())));
-                }
+            crate::tabs::on_title(self.tab, title);
+        }
+
+        fn on_favicon_urlchange(&self, browser: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
+            if let (Some(browser), Some(urls)) = (browser, icon_urls) {
+                crate::tabs::fetch_favicon(self.tab, browser, urls);
             }
-            emit_sidebar("page.title", &format!("{{\"title\":{}}}", json_str(&title)));
+        }
+
+        fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: i32) {
+            let on = fullscreen == 1;
+            crate::bridge::post_ui(move || set_fullscreen(on));
         }
     }
 }
@@ -610,7 +714,9 @@ wrap_resource_request_handler! {
             if blocker.check(&url, &source, kind_name) == rimba_adblock::Decision::Block {
                 let n = blocker.blocked();
                 eprintln!("[adblock] blocked #{n} {kind_name} {url}");
-                crate::bridge::post_ui(move || emit_sidebar("adblock.count", &format!("{{\"blocked\":{n}}}")));
+                crate::bridge::post_ui(move || {
+                    emit_sidebar("adblock.count", &crate::messages::to_json(&crate::messages::AdblockCount { blocked: n as u32 }))
+                });
                 return ReturnValue::CANCEL;
             }
             ReturnValue::CONTINUE
@@ -619,9 +725,40 @@ wrap_resource_request_handler! {
 }
 
 wrap_request_handler! {
-    struct PageRequestHandler;
+    struct PageRequestHandler {
+        tab: u32,
+    }
 
     impl RequestHandler {
+        // Middle-click and Ctrl+click on a link (the Chrome runtime has no tab strip, so it
+        // asks here). Only a real user gesture, only http(s), and never more than a few a
+        // second: a page cannot use this to get around the popup blocker or to reach chrome://
+        // and file:// pages.
+        fn on_open_urlfrom_tab(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            target_url: Option<&CefString>,
+            target_disposition: WindowOpenDisposition,
+            user_gesture: i32,
+        ) -> i32 {
+            let url = target_url.map(|u| u.to_string()).unwrap_or_default();
+            let foreground = match target_disposition {
+                WindowOpenDisposition::NEW_BACKGROUND_TAB => false,
+                WindowOpenDisposition::NEW_FOREGROUND_TAB | WindowOpenDisposition::NEW_WINDOW => true,
+                _ => return 0,
+            };
+            let tab = self.tab;
+            if user_gesture != 1 || !crate::tabs::linkable(&url) || !crate::tabs::page_open_allowed(tab) {
+                eprintln!("[popup] refused a page's request for a tab ({target_disposition:?}, gesture {user_gesture}, {url:?})");
+                return 1;
+            }
+            crate::bridge::post_ui(move || {
+                crate::tabs::open(&url, foreground, Some(tab));
+            });
+            1
+        }
+
         fn resource_request_handler(
             &self,
             _browser: Option<&mut Browser>,
@@ -638,9 +775,23 @@ wrap_request_handler! {
 }
 
 wrap_life_span_handler! {
-    struct PageLifeSpanHandler;
+    struct PageLifeSpanHandler {
+        tab: u32,
+    }
 
     impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            if let Some(b) = browser {
+                crate::tabs::on_browser_created(self.tab, b.identifier());
+            }
+        }
+
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            if let Some(b) = browser {
+                crate::tabs::on_browser_closed(b.identifier());
+            }
+        }
+
         fn on_before_popup(
             &self,
             _browser: Option<&mut Browser>,
@@ -648,20 +799,76 @@ wrap_life_span_handler! {
             _popup_id: i32,
             target_url: Option<&CefString>,
             _target_frame_name: Option<&CefString>,
-            _target_disposition: WindowOpenDisposition,
-            _user_gesture: i32,
-            _popup_features: Option<&PopupFeatures>,
+            target_disposition: WindowOpenDisposition,
+            user_gesture: i32,
+            popup_features: Option<&PopupFeatures>,
             _window_info: Option<&mut WindowInfo>,
-            _client: Option<&mut Option<Client>>,
+            client: Option<&mut Option<Client>>,
             _settings: Option<&mut BrowserSettings>,
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut i32>,
         ) -> i32 {
-            // One page in phase 1: links that open a new window load in this one.
-            eprintln!("[popup] on_before_popup target={:?}", target_url.map(|u| u.to_string()));
-            if let Some(url) = target_url {
-                navigate(&url.to_string());
+            let url = target_url.map(|u| u.to_string()).unwrap_or_default();
+            before_popup(self.tab, false, url, target_disposition, user_gesture, popup_features, client)
+        }
+    }
+}
+
+/// What a page's request for a new window turns into, for a tab's page and a popup's page alike
+/// (`tab` is the tab the page belongs to, or whose page opened the popup).
+fn before_popup(
+    tab: u32,
+    from_popup: bool,
+    url: String,
+    target_disposition: WindowOpenDisposition,
+    user_gesture: i32,
+    popup_features: Option<&PopupFeatures>,
+    client: Option<&mut Option<Client>>,
+) -> i32 {
+    eprintln!(
+        "[popup] {}on_before_popup disposition={:?} target={url:?}",
+        if from_popup { "(from a popup) " } else { "" },
+        target_disposition
+    );
+    match target_disposition {
+        // window.open with features (a sign-in popup): let CEF create it so the page keeps its
+        // link to the opener, and give it its own client so its events are not taken for the
+        // opener tab's. One per real gesture, like a tab.
+        WindowOpenDisposition::NEW_POPUP => {
+            if user_gesture == 1 && !crate::tabs::page_open_allowed(tab) {
+                eprintln!("[popup] refused a second popup for one gesture");
+                return 1;
             }
+            if let Some(f) = popup_features {
+                crate::window::remember_popup_size(f.width, f.height);
+            }
+            if let Some(client) = client {
+                *client = Some(PopupClient::new(tab));
+            }
+            0
+        }
+        // The tab opens only for a real user gesture, only for http(s) (or a blank page a script
+        // fills in), once per gesture. What is refused is dropped, the way the popup blocker
+        // drops it.
+        _ => {
+            let foreground = target_disposition != WindowOpenDisposition::NEW_BACKGROUND_TAB;
+            let url = if url.is_empty() {
+                "about:blank".to_string()
+            } else {
+                url
+            };
+            if user_gesture != 1
+                || !(url == "about:blank" || crate::tabs::linkable(&url))
+                || !crate::tabs::page_open_allowed(tab)
+            {
+                eprintln!(
+                    "[popup] refused a page's request for a tab (gesture {user_gesture}, {url:?})"
+                );
+                return 1;
+            }
+            crate::bridge::post_ui(move || {
+                crate::tabs::open(&url, foreground, Some(tab));
+            });
             1
         }
     }
@@ -676,15 +883,57 @@ wrap_keyboard_handler! {
             _browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
             _os_event: Option<&mut sys::XEvent>,
-            is_keyboard_shortcut: Option<&mut i32>,
+            _is_keyboard_shortcut: Option<&mut i32>,
         ) -> i32 {
             let Some(event) = event else { return 0 };
-            if event.type_ == KeyEventType::RAWKEYDOWN && is_ctrl_s(event) {
-                toggle_pin();
+            if event.type_ != KeyEventType::RAWKEYDOWN {
+                return 0;
+            }
+            if std::env::var_os("RIMBA_DEBUG_KEYS").is_some() {
+                eprintln!("[key] code={:#x} modifiers={:#x}", event.windows_key_code, event.modifiers);
+            }
+            if let Some(action) = crate::tabs::action_for_key(event) {
+                // Not inside the key event: it may remove the view that is handling it.
+                crate::bridge::post_ui(move || crate::tabs::dispatch(action));
                 return 1;
             }
-            let _ = is_keyboard_shortcut;
             0
+        }
+    }
+}
+
+// A popup takes only the shortcuts that make sense for it: Ctrl+Q quits Rimba, Ctrl+W closes
+// the popup itself. The tab shortcuts (Ctrl+T, Ctrl+Tab, ...) are not handled here; the popup
+// is not a tab.
+wrap_keyboard_handler! {
+    struct PopupKeyboardHandler;
+
+    impl KeyboardHandler {
+        fn on_pre_key_event(
+            &self,
+            browser: Option<&mut Browser>,
+            event: Option<&KeyEvent>,
+            _os_event: Option<&mut sys::XEvent>,
+            _is_keyboard_shortcut: Option<&mut i32>,
+        ) -> i32 {
+            let Some(event) = event else { return 0 };
+            if event.type_ != KeyEventType::RAWKEYDOWN {
+                return 0;
+            }
+            match crate::tabs::action_for_key(event) {
+                Some(crate::tabs::Action::Quit) => {
+                    crate::bridge::post_ui(crate::tabs::quit);
+                    1
+                }
+                Some(crate::tabs::Action::CloseTab) => {
+                    // Asynchronous in CEF: the close runs after this event returns.
+                    if let Some(host) = browser.and_then(|b| b.host()) {
+                        host.close_browser(0);
+                    }
+                    1
+                }
+                _ => 0,
+            }
         }
     }
 }
@@ -706,46 +955,79 @@ wrap_drag_handler! {
 }
 
 wrap_client! {
-    pub struct PageClient;
+    pub struct PageClient {
+        tab: u32,
+    }
 
     impl Client {
-        fn load_handler(&self) -> Option<LoadHandler> { Some(PageLoadHandler::new()) }
-        fn display_handler(&self) -> Option<DisplayHandler> { Some(PageDisplayHandler::new()) }
-        fn request_handler(&self) -> Option<RequestHandler> { Some(PageRequestHandler::new()) }
-        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(PageLifeSpanHandler::new()) }
+        fn load_handler(&self) -> Option<LoadHandler> { Some(PageLoadHandler::new(self.tab)) }
+        fn display_handler(&self) -> Option<DisplayHandler> { Some(PageDisplayHandler::new(self.tab)) }
+        fn request_handler(&self) -> Option<RequestHandler> { Some(PageRequestHandler::new(self.tab)) }
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(PageLifeSpanHandler::new(self.tab)) }
         fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(ShortcutKeyboardHandler::new()) }
         fn drag_handler(&self) -> Option<DragHandler> { Some(PageDragHandler::new()) }
+        fn download_handler(&self) -> Option<DownloadHandler> { Some(crate::downloads::PageDownloadHandler::new()) }
+        fn find_handler(&self) -> Option<FindHandler> { Some(crate::essentials::PageFindHandler::new(self.tab)) }
+    }
+}
+
+wrap_life_span_handler! {
+    struct PopupLifeSpanHandler {
+        tab: u32,
+    }
+
+    impl LifeSpanHandler {
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: i32,
+            target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            target_disposition: WindowOpenDisposition,
+            user_gesture: i32,
+            popup_features: Option<&PopupFeatures>,
+            _window_info: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut i32>,
+        ) -> i32 {
+            let url = target_url.map(|u| u.to_string()).unwrap_or_default();
+            before_popup(self.tab, true, url, target_disposition, user_gesture, popup_features, client)
+        }
+
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            // The page called window.close(): its window goes with it.
+            if let Some(view) = browser_view_get_for_browser(browser) {
+                if let Some(window) = view.window() {
+                    window.close();
+                }
+            }
+        }
     }
 }
 
 wrap_client! {
     pub struct PlainClient;
 
-    impl Client {
-        fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(ShortcutKeyboardHandler::new()) }
-    }
+    impl Client {}
 }
 
+// A popup (a sign-in window) is handled like a tab's page for what it opens and downloads:
+// popups and tabs from it, middle-clicks, downloads and ad blocking. It does not report its
+// address, title or loading state to the tab list; `tab` is the tab whose page opened it.
 wrap_client! {
-    pub struct BenchClient;
+    pub struct PopupClient {
+        tab: u32,
+    }
 
     impl Client {
-        fn request_handler(&self) -> Option<RequestHandler> { Some(PageRequestHandler::new()) }
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(PopupLifeSpanHandler::new(self.tab)) }
+        fn request_handler(&self) -> Option<RequestHandler> { Some(PageRequestHandler::new(self.tab)) }
+        fn download_handler(&self) -> Option<DownloadHandler> { Some(crate::downloads::PageDownloadHandler::new()) }
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(PopupKeyboardHandler::new()) }
     }
-}
-
-/// A Chrome-style view with ad blocking only: the extra pages of a benchmark run.
-pub fn create_bench_view(url: &str) -> Option<BrowserView> {
-    let mut client = BenchClient::new();
-    let mut delegate = ChromeBrowserViewDelegate::new(RuntimeStyle::CHROME);
-    browser_view_create(
-        Some(&mut client),
-        Some(&CefString::from(url)),
-        Some(&BrowserSettings::default()),
-        None,
-        None,
-        Some(&mut delegate),
-    )
 }
 
 wrap_life_span_handler! {
@@ -787,6 +1069,18 @@ wrap_browser_view_delegate! {
         fn chrome_toolbar_type(&self, _bv: Option<&mut BrowserView>) -> ChromeToolbarType {
             ChromeToolbarType::NONE
         }
+        // A popup's own view gets this delegate too, so a popup opened from a popup is hosted
+        // the same way (without it CEF gives the grandchild a Chrome window with a toolbar).
+        fn delegate_for_popup_browser_view(
+            &self,
+            _browser_view: Option<&mut BrowserView>,
+            _settings: Option<&BrowserSettings>,
+            _client: Option<&mut Client>,
+            _is_devtools: i32,
+        ) -> Option<BrowserViewDelegate> {
+            Some(ChromeBrowserViewDelegate::new(self.style))
+        }
+
         fn on_popup_browser_view_created(
             &self,
             _browser_view: Option<&mut BrowserView>,
@@ -804,21 +1098,6 @@ wrap_browser_view_delegate! {
 }
 
 // ---------------------------------------------------------------- creation
-
-pub fn json_str(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
 
 /// CEF resource type to the name `rimba_adblock::kind_for` expects.
 fn resource_type_name(rt: ResourceType) -> &'static str {
@@ -846,8 +1125,8 @@ fn resource_type_name(rt: ResourceType) -> &'static str {
         .unwrap_or("OTHER")
 }
 
-pub fn create_page_view(url: &str) -> Option<BrowserView> {
-    let mut client = PageClient::new();
+pub fn create_page_view(url: &str, tab: u32) -> Option<BrowserView> {
+    let mut client = PageClient::new(tab);
     let mut delegate = ChromeBrowserViewDelegate::new(RuntimeStyle::CHROME);
     browser_view_create(
         Some(&mut client),
@@ -873,7 +1152,7 @@ pub fn create_plain_view(url: &str) -> Option<BrowserView> {
     )
 }
 
-fn create_overlay_view(route: &str) -> Option<BrowserView> {
+pub(crate) fn create_overlay_view(route: &str) -> Option<BrowserView> {
     // Chrome style allows one BrowserView per window (the page); overlays use Alloy style.
     let mut client = OverlayClient::new();
     let mut delegate = ChromeBrowserViewDelegate::new(RuntimeStyle::ALLOY);
@@ -896,25 +1175,65 @@ fn create_overlay_view(route: &str) -> Option<BrowserView> {
     )
 }
 
-/// Add the sidebar and drop-zone overlays to the window.
-pub fn install_overlays(window: &mut Window) {
-    for route in ["sidebar", "dropzone"] {
-        let Some(mut view) = create_overlay_view(route) else {
-            continue;
-        };
-        let mut as_view = View::from(&view);
-        as_view.set_background_color(0);
-        let ctl = window.add_overlay_view(Some(&mut as_view), DockingMode::CUSTOM, 1);
-        with_ui(|ui| {
-            if route == "sidebar" {
-                ui.sidebar = Some(view.clone());
-                ui.sidebar_ctl = ctl;
-            } else {
-                ui.drop = Some(view.clone());
-                ui.drop_ctl = ctl;
-            }
-        });
-        let _ = &mut view;
+/// An overlay window exists: remember it and its page. (Called from its delegate.)
+pub fn overlay_window_ready(sidebar: bool, window: Window, view: Option<BrowserView>) {
+    with_ui(|ui| {
+        if sidebar {
+            ui.sidebar_win = Some(window);
+            ui.sidebar = view;
+        } else {
+            ui.drop_win = Some(window);
+            ui.drop = view;
+        }
+    });
+}
+
+/// Close the overlay windows (at quit).
+pub fn close_overlays() {
+    let (a, b) = with_ui(|ui| (ui.sidebar_win.take(), ui.drop_win.take()));
+    for w in [a, b].into_iter().flatten() {
+        w.close();
     }
-    layout();
+}
+
+/// The colour of the empty (new-tab) window: the Canopy desk.
+pub fn desk_color() -> u32 {
+    0xFF2A3A2E
+}
+
+thread_local! {
+    static FOLLOW: std::cell::Cell<Option<(i32, i32, i32, i32, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+static FOLLOW_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The tab window moved, was resized, mapped, unmapped, minimised or maximised (the X event
+/// thread says so; any thread may call this). The overlays follow, once for a burst of events
+/// and once more shortly after, when CEF has caught up with the window's new state.
+pub fn follow_event() {
+    if !FOLLOW_PENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        crate::bridge::post_ui(|| {
+            FOLLOW_PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
+            follow_now();
+            crate::bridge::post_ui_delayed(100, follow_now);
+        });
+    }
+}
+
+/// Lay out the overlays if the shown tab window changed since the last look.
+pub fn follow_now() {
+    let now = with_ui(|ui| {
+        let b = win_bounds(ui);
+        (
+            b.x,
+            b.y,
+            b.width,
+            b.height,
+            ui.window.as_ref().is_some_and(|w| w.is_minimized() == 1),
+        )
+    });
+    let changed = FOLLOW.with(|f| f.replace(Some(now)) != Some(now));
+    if changed {
+        layout();
+    }
 }

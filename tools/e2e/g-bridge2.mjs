@@ -1,0 +1,50 @@
+// G-08: the rimba:// trust check with many tabs: a page in a background tab, and in the active
+// one, calls the bridge with <img> and a no-cors fetch; all refused. The sidebar's own call works.
+import { sleep, cdp, sh, startRimba, stopRimba, logText, until, serve, webPages, bridge, check, sidebarTabs, targets } from './lib.mjs';
+const srv = serve(8130);
+const h = startRimba({ args: ['http://localhost:8130/spike3-page.html?name=A&attack=1'] });
+try {
+  await until(async () => (await webPages()).length === 1 && (await sidebarTabs()).length === 1, 'A');
+  await sleep(1500);
+  await bridge('tab.open', { url: 'http://localhost:8130/spike3-page.html?name=B&attack=1' }); await sleep(2000);
+  await bridge('tab.open', { url: 'http://localhost:8130/spike3-page.html?name=C' }); await sleep(2000);
+  await cdp('name=A', "fetch('rimba://ui/_bridge/window.min', {method:'POST', mode:'no-cors'}).catch(()=>1); fetch('rimba://ui/_bridge/nav.go?url=file%3A%2F%2F%2Fetc%2Fpasswd', {method:'POST', mode:'no-cors'}).catch(()=>1); 1");
+  await cdp('name=B', "new Image().src='rimba://ui/_bridge/tab.close?id=1'; 1");
+  await sleep(1500);
+  await bridge('log', { msg: 'FROM_SIDEBAR_OK' }); await sleep(500);
+  const l = logText(h);
+  check('the sidebar\'s own bridge call still works', l.includes('[ui] FROM_SIDEBAR_OK'));
+  check('web pages in a background tab and in the first tab: <img> and fetch calls are refused', !l.includes('ATTACK_FETCH') && !l.includes('[bridge] window.min') && !l.includes('tab.close id=1') && !/\[bridge\] nav\.go url=file/.test(l), '');
+  check('refusals are logged', (l.match(/refused a rimba:\/\//g) || []).length >= 4, (l.match(/refused a rimba:\/\//g) || []).length + ' refusals');
+  check('the tabs are all still there', (await sidebarTabs()).length === 3);
+
+  // ---- the other page-to-Rust channels (fix round 2, finding 10): the console messages and window.open
+  const before = (await sidebarTabs()).length;
+  const forge = "for (let i = 0; i < 25; i++) { console.debug('__rimba:openbg__chrome://version/?n=' + i); console.debug('__rimba:pageclose__'); } console.debug('__rimba:openbg__file:///etc/hostname'); console.debug('__rimba:openbg__http://localhost:8130/tab-page.html?name=FORGED'); 1";
+  const noGesture = "for (let i = 0; i < 10; i++) { window.open('http://localhost:8130/tab-page.html?name=NOGESTURE' + i, '_blank'); window.open('chrome://version/', '_blank'); window.open('file:///etc/hostname', 'p' + i, 'popup,width=300,height=300'); } 1";
+  await cdp('name=A', forge); await cdp('name=B', forge); await cdp('name=C', forge);
+  await cdp('name=A', noGesture); await cdp('name=C', noGesture);
+  // and from a frame inside a page
+  await cdp('name=A', "const f = document.createElement('iframe'); f.srcdoc = '<script>for (let i = 0; i < 10; i++) { console.debug(\\'__rimba:openbg__http://localhost:8130/tab-page.html?name=FRAMEFORGED\\' + i); window.open(\\'http://localhost:8130/tab-page.html?name=FRAMEOPEN\\' + i); }<\\/script>'; document.body.appendChild(f); 1");
+  await sleep(3000);
+  const after = await sidebarTabs();
+  const bad = (await targets()).filter((t) => /chrome:\/\/version|etc\/hostname|FORGED|NOGESTURE|FRAMEOPEN/.test(t.url));
+  check('forged console messages and window.open with no click, from a background tab, the active tab and a frame, open nothing', after.length === before && bad.length === 0, `${before} -> ${after.length} tabs; ${bad.map((t) => t.url).join(' ')}`);
+  check('...and the browser still runs with its tabs', (await sidebarTabs()).length === 3);
+  // from a popup the page opened with a real gesture: the same refusals
+  async function cdpG(match, expression) {
+    const t = (await targets()).find((x) => x.url.includes(match));
+    const ws = new WebSocket(t.webSocketDebuggerUrl);
+    return new Promise((res) => { ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, userGesture: true } })); ws.onmessage = (m) => { if (JSON.parse(m.data).id === 1) { ws.close(); res(1); } }; });
+  }
+  sh('xdotool key shift');
+  await cdpG('name=A', "window.open('http://localhost:8130/popup-test.html', 'signin', 'popup,width=420,height=360')"); await sleep(3000);
+  const popup = (await targets()).find((t) => t.type === 'page' && t.url.includes('popup-test.html'));
+  check('setup: a sign-in popup is open', !!popup);
+  const refusedBefore = (logText(h).match(/refused a rimba:\/\//g) || []).length;
+  await cdp('popup-test.html', "new Image().src = 'rimba://ui/_bridge/window.min'; fetch('rimba://ui/_bridge/tab.close?id=1', {method:'POST', mode:'no-cors'}).catch(()=>1); fetch('rimba://ui/_bridge/nav.go?url=file%3A%2F%2F%2Fetc%2Fpasswd', {method:'POST', mode:'no-cors'}).catch(()=>1); " + forge + "; " + noGesture);
+  await sleep(2500);
+  const l2 = logText(h);
+  check('a popup page: <img> and fetch calls to rimba:// are refused', (l2.match(/refused a rimba:\/\//g) || []).length >= refusedBefore + 3 && !l2.includes('[bridge] window.min') && !/tab\.close id=1/.test(l2), `${(l2.match(/refused a rimba:\/\//g) || []).length - refusedBefore} new refusals`);
+  check('a popup page: forged console messages and gestureless window.open open nothing', (await sidebarTabs()).length === before && !(await targets()).some((t) => /chrome:\/\/version|etc\/hostname|FORGED|NOGESTURE/.test(t.url)), `${(await sidebarTabs()).length} tabs`);
+} catch (e) { console.log('FAIL script error —', e.message); } finally { await stopRimba(h); srv.close(); }

@@ -10,14 +10,7 @@
 //! Rust to interface: `window.rimba.emit(name, data)` run in the target view's main frame
 //! (see `views::emit`).
 //!
-//! Commands (query values are percent-encoded):
-//!   nav.back | nav.forward | nav.reload | nav.stop | nav.go?url=
-//!   window.min | window.max | window.close | window.drag | window.dragmove | window.dragend (?x=&y= screen coordinates of the pointer)
-//!   sidebar.expand?ts=<epoch ms of the pointer event> | sidebar.collapse | sidebar.pin?on=0|1 | sidebar.hold?on=0|1 | sidebar.ready
-//!   drop.item?kind=&data= | drop.hide | drop.ready
-//!   ext.popup | log?msg=
-//! Events: page.url, page.title, page.loading, layout, pin, drop.show, drop.hide, toast,
-//!   adblock.count.
+//! The command list and the event payload types are in `messages.rs`.
 
 use cef::*;
 use std::sync::{Arc, Mutex};
@@ -85,6 +78,10 @@ pub fn handle(cmd: &str, query: &str) {
 
 fn dispatch(cmd: &str, query: &str) {
     use crate::views;
+    if std::env::var_os("RIMBA_DEBUG").is_some() && !cmd.starts_with("window.drag") && cmd != "log"
+    {
+        eprintln!("[bridge] {cmd} {query}");
+    }
     match cmd {
         "nav.back" => views::with_page_browser(|b| {
             b.go_back();
@@ -118,7 +115,7 @@ fn dispatch(cmd: &str, query: &str) {
                 _ => crate::platform::end_window_drag(),
             }
         }
-        "window.close" => views::with_window(|w| w.close()),
+        "window.close" => crate::tabs::quit(),
         "sidebar.expand" => views::set_sidebar_expanded(
             true,
             param(query, "ts")
@@ -135,6 +132,40 @@ fn dispatch(cmd: &str, query: &str) {
             &param(query, "kind").unwrap_or_default(),
             &param(query, "data").unwrap_or_default(),
         ),
+        "tab.new" => crate::tabs::run(crate::tabs::Action::NewTab),
+        "tab.open" => {
+            if let Some(url) = param(query, "url") {
+                crate::tabs::open(&normalize_url(&url), true, None);
+            }
+        }
+        "tab.close" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::tabs::close(id);
+            }
+        }
+        "tab.activate" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::tabs::activate(id);
+            }
+        }
+        "tab.move" => {
+            if let (Some(id), Some(to)) = (
+                param(query, "id").and_then(|v| v.parse().ok()),
+                param(query, "to").and_then(|v| v.parse().ok()),
+            ) {
+                crate::tabs::move_to(id, to);
+            }
+        }
+        "tab.reopen" => crate::tabs::reopen_closed(),
+        "find.start" => crate::essentials::find_start(&param(query, "text").unwrap_or_default()),
+        "find.next" => crate::essentials::find_step(true),
+        "find.prev" => crate::essentials::find_step(false),
+        "find.stop" => crate::essentials::find_stop(),
+        "download.show" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::downloads::show(id);
+            }
+        }
         "ext.popup" => crate::extensions::open_popup(),
         "log" => eprintln!("[ui] {}", param(query, "msg").unwrap_or_default()),
         other => eprintln!("[bridge] unknown command: {other}"),

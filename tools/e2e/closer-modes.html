@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>Closer modes</title>
+<body style="font:20px system-ui;margin:2rem">
+<p>A page that closes itself the way sign-in and payment callback pages do. The way is the query: ?mode=parse|dcl|load|zero|frame (fix round 2, finding 12).</p>
+<script>
+  const mode = new URLSearchParams(location.search).get('mode');
+  if (mode === 'parse') window.close();
+  if (mode === 'dcl') addEventListener('DOMContentLoaded', () => window.close());
+  if (mode === 'load') addEventListener('load', () => window.close());
+  if (mode === 'zero') setTimeout(() => window.close(), 0);
+  // The close function of a fresh same-origin frame, called on this window (it is not any override of this page's).
+  if (mode === 'frame') setTimeout(() => { const f = document.createElement('iframe'); document.body.appendChild(f); f.contentWindow.close.call(window); }, 800);
+</script>

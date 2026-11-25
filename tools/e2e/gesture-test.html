@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>Gestures</title>
+<body style="font:20px system-ui;margin:1.5rem">
+<p><button id="many" onclick="for (let i = 0; i < 10; i++) window.open('tab-page.html?name=MANY' + i, '_blank')">one click, ten window.open calls</button></p>
+<p id="links"></p>
+<script>
+  for (let i = 1; i <= 6; i++) { const a = document.createElement('a'); a.id = 'l' + i; a.href = 'tab-page.html?name=LINK' + i; a.textContent = 'link ' + i; a.style.cssText = 'display:inline-block;margin:6px 24px 6px 0;padding:6px'; document.getElementById('links').appendChild(a); }
+</script>

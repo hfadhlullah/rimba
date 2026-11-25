@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Test window manager config: no key or mouse bindings. Openbox's defaults grab Alt+Shift+Up/Down
+     (send to desktop) and Ctrl+Alt+arrows, which are Rimba shortcuts or common test keys. -->
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <keyboard></keyboard>
+  <mouse></mouse>
+</openbox_config>

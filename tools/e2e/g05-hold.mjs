@@ -23,7 +23,8 @@ check('typed text survives', val === 'example.org/typed-halfway', String(val));
 sh('xdotool key Escape'); await sleep(200);
 move(g.x + 900, g.y + 450); await sleep(1500);
 const w2 = await cdp('#sidebar', 'window.innerWidth');
-check('sidebar collapses after the edit ends and the pointer is away', w2 <= 8, `view width ${w2}`);
+const mapped = sh('xdotool search --onlyvisible --name "Rimba sidebar" 2>/dev/null || true').trim() !== '';
+check('sidebar collapses after the edit ends and the pointer is away (its window is withdrawn)', !mapped, `sidebar window mapped: ${mapped}, last view width ${w2}`);
 
 // pinned: the page is pushed by the sidebar width + 24 px (DESIGN.md)
 const sw = Math.min(320, Math.max(240, Math.floor(g.w / 5)));

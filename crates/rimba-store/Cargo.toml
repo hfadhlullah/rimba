@@ -1,0 +1,10 @@
+[package]
+name = "rimba-store"
+description = "Rimba's local SQLite storage: tabs and interface state, with numbered migrations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rusqlite = { workspace = true }

@@ -14,12 +14,12 @@ pub fn data_dir() -> PathBuf {
     base.join("rimba")
 }
 
-/// The URL the first page loads: the first non-switch command-line argument, or a default.
-pub fn start_url() -> String {
-    std::env::args()
-        .skip(1)
-        .find(|a| !a.starts_with("--"))
-        .unwrap_or_else(|| "https://en.wikipedia.org/wiki/Main_Page".to_string())
+/// What an empty session shows.
+pub const DEFAULT_URL: &str = "https://en.wikipedia.org/wiki/Main_Page";
+
+/// A URL given on the command line: the first non-switch argument.
+pub fn start_arg() -> Option<String> {
+    std::env::args().skip(1).find(|a| !a.starts_with("--"))
 }
 
 wrap_app! {
@@ -68,7 +68,7 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             crate::scheme::register();
-            crate::window::open_main_window(&start_url());
+            crate::window::open_main_window();
         }
     }
 }

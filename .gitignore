@@ -15,3 +15,6 @@ third_party/cef/
 bench/results/*.tmp
 bench/work/
 .preview/
+
+# screenshots written by the scripted checks
+tools/e2e/g[0-9]*.png

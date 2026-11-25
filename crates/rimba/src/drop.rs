@@ -61,10 +61,11 @@ pub fn received(kind: &str, data: &str) {
     eprintln!("[drop] RECEIVED kind={kind} data={data}");
     crate::views::emit_sidebar(
         "toast",
-        &format!(
-            "{{\"text\":\"Saved to Unsorted\",\"kind\":{}}}",
-            crate::views::json_str(kind)
-        ),
+        &crate::messages::to_json(&crate::messages::Toast {
+            text: "Saved to Unsorted".into(),
+            kind: Some(kind.into()),
+            action_id: None,
+        }),
     );
     crate::views::set_drop_visible(false);
 }

@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Essentials</title>
+<body style="font:20px system-ui;margin:2rem">
+<p>The quick brown fox jumps over the lazy dog. The fox is quick. A fox, a fox, a fox.</p>
+<p><a id="dl" href="/download.txt" download="hello.txt">download</a></p>
+<p><button id="fs" onclick="document.getElementById('vid').requestFullscreen()">fullscreen</button></p>
+<div id="vid" style="width:300px;height:200px;background:#246">video stand-in</div>
+<p id="state">windowed</p>
+<script>document.addEventListener('fullscreenchange', () => { document.getElementById('state').textContent = document.fullscreenElement ? 'fullscreen' : 'windowed'; });</script>

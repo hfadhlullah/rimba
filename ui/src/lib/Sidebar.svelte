@@ -10,7 +10,10 @@
   import LockOpen from '@lucide/svelte/icons/lock-open';
   import Puzzle from '@lucide/svelte/icons/puzzle';
   import ShieldCheck from '@lucide/svelte/icons/shield-check';
-  import { on, send, log } from './bridge';
+  import Search from '@lucide/svelte/icons/search';
+  import Tabs from './Tabs.svelte';
+  import { on, send } from './bridge';
+  import type { TabInfo } from './messages';
 
   // The sidebar is hidden until the pointer reaches the left edge (a 6 px hotspot view)
   // or Ctrl+S pins it. Rust owns the view's size; this component owns the animation.
@@ -26,8 +29,17 @@
   let canForward = $state(false);
   let blocked = $state(0);
   let toast = $state('');
+  let toastAction = $state<number | null>(null);
+  let tabs = $state<TabInfo[]>([]);
+  let activeTab = $state<number | null>(null);
   let editing = $state(false);
+  // What Enter does in the address row: go on in this tab, or open a new one (Ctrl+T).
+  let target = $state<'here' | 'new'>('here');
   let draft = $state('');
+  let finding = $state(false);
+  let findText = $state('');
+  let findCount = $state({ count: 0, active: 0 });
+  let findInput: HTMLInputElement | undefined = $state();
   let input: HTMLInputElement | undefined = $state();
   let side: HTMLElement | undefined = $state();
 
@@ -97,32 +109,52 @@
     }
   }
 
-  async function startEdit() {
+  async function startEdit(to: 'here' | 'new' = 'here') {
+    finding = false;
+    target = to;
     editing = true;
-    draft = url;
+    draft = to === 'new' ? '' : url;
     await tick();
     input?.focus();
     input?.select();
   }
 
-  // While the address is being edited Rust must not collapse the sidebar under the cursor.
+  // While the address or the find box is being edited Rust must not collapse the sidebar
+  // under the cursor.
   $effect(() => {
-    send('sidebar.hold', { on: editing ? '1' : '0' });
+    send('sidebar.hold', { on: editing || finding ? '1' : '0' });
   });
 
   function submit() {
     editing = false;
-    if (draft.trim()) send('nav.go', { url: draft.trim() });
+    const text = draft.trim();
+    if (text) send(target === 'new' ? 'tab.open' : 'nav.go', { url: text });
   }
 
   function cancel() {
     editing = false;
   }
 
-  function showToast(text: string) {
+  async function openFind() {
+    editing = false;
+    finding = true;
+    findCount = { count: 0, active: 0 };
+    await tick();
+    findInput?.focus();
+    findInput?.select();
+    if (findText) send('find.start', { text: findText });
+  }
+
+  function closeFind() {
+    finding = false;
+    send('find.stop');
+  }
+
+  function showToast(text: string, action: number | null = null) {
     toast = text;
+    toastAction = action;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (toast = ''), 3000);
+    toastTimer = setTimeout(() => (toast = ''), action === null ? 3000 : 6000);
   }
 
   onMount(() => {
@@ -138,8 +170,16 @@
         canBack = d.back;
         canForward = d.forward;
       }),
+      on('tabs.list', (d) => {
+        tabs = d.tabs;
+        activeTab = d.active;
+      }),
+      on('tab.prompt', () => startEdit('new')),
+      on('address.edit', () => startEdit('here')),
+      on('find.open', openFind),
+      on('find.result', (d) => (findCount = d)),
       on('adblock.count', (d) => (blocked = d.blocked)),
-      on('toast', (d) => showToast(d.text)),
+      on('toast', (d) => showToast(d.text, d.actionId)),
     ];
     send('sidebar.ready');
     return () => offs.forEach((off) => off());
@@ -189,12 +229,36 @@
     </div>
   </div>
 
+  {#if finding}
+    <div class="find" role="search">
+      <Search size={16} strokeWidth={1.8} />
+      <input
+        bind:this={findInput}
+        bind:value={findText}
+        class="find__in"
+        aria-label="Find in page"
+        placeholder="Find in page"
+        spellcheck="false"
+        oninput={() => send('find.start', { text: findText })}
+        onkeydown={(e) => {
+          if (e.key === 'Enter') send(e.shiftKey ? 'find.prev' : 'find.next');
+          else if (e.key === 'Escape') closeFind();
+        }}
+      />
+      <span class="find__n num" aria-live="polite">{findText ? `${findCount.active}/${findCount.count}` : ''}</span>
+      <button class="ib ib--sm" aria-label="Previous match" title="Previous (Shift+Enter)" onclick={() => send('find.prev')}><ChevronUp size={16} strokeWidth={1.8} /></button>
+      <button class="ib ib--sm" aria-label="Next match" title="Next (Enter)" onclick={() => send('find.next')}><ChevronDown size={16} strokeWidth={1.8} /></button>
+      <button class="ib ib--sm" aria-label="Close find" title="Close (Esc)" onclick={closeFind}><X size={16} strokeWidth={1.8} /></button>
+    </div>
+  {/if}
+
   {#if editing}
     <input
       bind:this={input}
       bind:value={draft}
       class="addr addr--edit"
-      aria-label="Address"
+      aria-label={target === 'new' ? 'Address for a new tab' : 'Address'}
+      placeholder={target === 'new' ? 'Search or enter address' : ''}
       spellcheck="false"
       onkeydown={(e) => {
         if (e.key === 'Enter') submit();
@@ -203,12 +267,19 @@
       onblur={cancel}
     />
   {:else}
-    <button class="addr" title="Edit address (Ctrl+L)" aria-label={`Address: ${url}`} onclick={startEdit}>
-      <span class="gl">{#if parts.secure}<Lock size={16} strokeWidth={1.8} />{:else}<LockOpen size={16} strokeWidth={1.8} />{/if}</span>
-      <span class="addr__host">{parts.host}</span>
-      <span class="addr__path">{parts.path}</span>
+    <button class="addr" title="Edit address (Ctrl+L)" aria-label={`Address: ${url}`} onclick={() => startEdit('here')}>
+      {#if url}
+        <span class="gl">{#if parts.secure}<Lock size={16} strokeWidth={1.8} />{:else}<LockOpen size={16} strokeWidth={1.8} />{/if}</span>
+        <span class="addr__host">{parts.host}</span>
+        <span class="addr__path">{parts.path}</span>
+      {:else}
+        <span class="gl"><Search size={16} strokeWidth={1.8} /></span>
+        <span class="addr__path">Search or enter address</span>
+      {/if}
     </button>
   {/if}
+
+  <Tabs {tabs} active={activeTab} />
 
   <div class="side__fill drag" aria-hidden="true" onpointerdown={dragStart} onpointermove={dragMove} onpointerup={dragEnd} onpointercancel={dragEnd} ondblclick={() => send('window.max')}></div>
 
@@ -220,7 +291,14 @@
     </button>
   </div>
 
-  {#if toast}<div class="toast" role="status">{toast}</div>{/if}
+  {#if toast}
+    <div class="toast" role="status">
+      <span class="toast__t">{toast}</span>
+      {#if toastAction !== null}
+        <button class="toast__act" onclick={() => { send('download.show', { id: String(toastAction) }); toast = ''; }}>Show</button>
+      {/if}
+    </div>
+  {/if}
 </aside>
 
 <style>
@@ -230,7 +308,10 @@
   :global(html), :global(body) { background: var(--desk); }
   .side {
     position: absolute;
-    inset: 0;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: var(--side-w, 280px);
     display: flex;
     flex-direction: column;
     gap: var(--s-3);
@@ -298,16 +379,37 @@
   .foot-meta { display: inline-flex; align-items: center; gap: 6px; }
   .num { font-variant-numeric: tabular-nums; }
 
+  .find {
+    display: flex;
+    align-items: center;
+    gap: var(--s-1);
+    min-height: var(--target);
+    padding-inline: var(--s-3) var(--s-1);
+    border-radius: var(--r-control);
+    background: var(--well);
+    color: var(--ink-3);
+    flex-shrink: 0;
+  }
+  .find__in { flex: 1; min-width: 0; border: 0; background: none; outline: none; user-select: text; -webkit-user-select: text; color: var(--ink); }
+  .find__in::placeholder { color: var(--ink-3); }
+  .find__n { color: var(--ink-3); font-size: var(--text-label); white-space: nowrap; }
+  .find:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; }
+
   .toast {
     position: absolute;
     left: var(--s-3);
     right: var(--s-3);
     bottom: 48px;
+    display: flex;
+    align-items: center;
+    gap: var(--s-3);
     padding: var(--s-2) var(--s-3);
     border-radius: var(--r-control);
     background: var(--toast-bg);
     color: var(--toast-ink, var(--ink));
     font-size: var(--text-label);
   }
+  .toast__t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toast__act { color: var(--toast-act); font-weight: var(--w-bold); }
 
 </style>

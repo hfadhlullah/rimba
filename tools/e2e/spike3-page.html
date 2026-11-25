@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>S3</title>
+<body style="margin:0;font:20px system-ui"><h1 id="h"></h1><p>ticks <b id="t">0</b></p><input id="field" placeholder="type here" style="font-size:20px">
+<script>
+  // spike3-page.html?name=A&bg=ff0000&busy=1 : title, favicon and loading state change constantly.
+  const q = new URLSearchParams(location.search), name = q.get('name') || 'x';
+  document.body.style.background = '#' + (q.get('bg') || 'cccccc');
+  document.getElementById('h').textContent = 'Tab ' + name;
+  const field = document.getElementById('field'); field.focus();
+  addEventListener('focus', () => field.focus());
+  if (q.get('attack')) { fetch('rimba://ui/_bridge/log?msg=ATTACK_FETCH', { method: 'POST', mode: 'no-cors' }).catch(() => {}); new Image().src = 'rimba://ui/_bridge/sidebar.pin?on=1'; }
+  let n = 0; window.__ticks = () => n;
+  window.__vis = [];
+  document.addEventListener('visibilitychange', () => { const t = performance.timeOrigin + performance.now(); window.__vis.push([document.visibilityState, t]); if (document.visibilityState === 'visible') field.focus(); if (document.visibilityState === 'visible') requestAnimationFrame(() => { window.__raf = performance.timeOrigin + performance.now(); }); });
+  setInterval(() => { n++; document.getElementById('t').textContent = n; }, 100);
+  if (q.get('busy')) {
+    setInterval(() => {
+      document.title = 'Tab ' + name + ' ' + Date.now();
+      const c = (Date.now() % 255).toString(16).padStart(2, '0');
+      let l = document.querySelector('link[rel=icon]') || document.head.appendChild(Object.assign(document.createElement('link'), { rel: 'icon' }));
+      l.href = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#${c}40a0"/></svg>`);
+    }, 250);
+    setTimeout(() => location.reload(), 2000 + Math.random() * 1500); // loading state changes
+  }
+</script>

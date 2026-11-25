@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tab page</title>
+<style>body{font:20px system-ui;margin:2rem}input{font-size:20px;width:20rem}</style>
+<h1 id="name"></h1>
+<p>ticks: <b id="ticks">0</b></p>
+<input id="field" autofocus placeholder="type here">
+<form id="login"><input id="user" type="text" name="username" autocomplete="username" placeholder="username"><input id="pass" type="password" name="password" autocomplete="current-password" placeholder="password"></form>
+<script>
+  // tab-page.html?name=A : a name for the page, a counter that keeps running while hidden.
+  const name = new URLSearchParams(location.search).get('name') || 'page';
+  document.title = 'Tab ' + name;
+  document.getElementById('name').textContent = 'Tab ' + name;
+  window.__keys = [];
+  addEventListener('keydown', e => window.__keys.push(e.key + (e.altKey ? '+alt' : '') + (e.shiftKey ? '+shift' : '') + (e.ctrlKey ? '+ctrl' : '')), true);
+  if (new URLSearchParams(location.search).get('flip')) setInterval(() => { document.title = 'Tab ' + name + ' ' + Date.now(); }, 300);
+  let n = 0;
+  window.__ticks = () => n;
+  setInterval(() => { n++; document.getElementById('ticks').textContent = n; }, 100);
+</script>

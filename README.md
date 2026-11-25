@@ -5,7 +5,7 @@ Rust and Chromium (CEF), with the interface written in Svelte. Linux first (deve
 Fedora Kinoite with KDE on Wayland, running through XWayland).
 
 Status: **phase 1, the test build.** It proves the risky parts of the engine choice and
-measures memory. It is not a daily browser yet (one page, no tabs, no Box).
+measures memory. It has tabs (each tab is its own frameless window, see `docs`/`03-impl` notes), session restore, find, zoom and downloads; no command bar, favorites or Box yet.
 
 The design is in `docs/design/DESIGN.md` and `docs/design/tokens.css`.
 
@@ -36,7 +36,8 @@ to show it.
 
 | Path | What |
 |---|---|
-| `crates/rimba` | the app: window, overlays, `rimba://` scheme, bridge, drop zone, extensions |
+| `crates/rimba` | the app: tab windows, overlay windows, `rimba://` scheme, bridge, drop zone, extensions |
+| `crates/rimba-store` | SQLite storage (tabs, interface state) |
 | `crates/rimba-adblock` | network ad blocking on Brave's adblock engine, with tests |
 | `crates/rimba-bench` | the benchmark harness |
 | `ui/` | Svelte interface (sidebar, drop zone), built to `ui/dist` and served from `rimba://ui/` |
@@ -54,7 +55,10 @@ Every dependency and why it is here. Licenses are the crate or package licenses.
 | adblock (Brave) | 0.13.6 | MPL-2.0 | EasyList-compatible request matching |
 | serde_json | 1.0.154 (lockfile) | MIT or Apache-2.0 | bridge messages, extension manifest |
 | sha2 | 0.10.8 | MIT or Apache-2.0 | Chrome's extension id from the folder path |
-| x11-dl | 2.21.0 | MIT | read the pointer position for the hidden sidebar's edge |
+| x11-dl | 2.21.0 | MIT | the pointer position for the hidden sidebar's edge, resize strips on the window edges, taskbar and pager flags, window moves and state changes for the overlays to follow, and real button and key presses (XInput2) so a page opens one tab per click |
+| libc | 0.2.191 | MIT or Apache-2.0 | `poll(2)`: the X event thread sleeps until the server or the UI thread wakes it, instead of a timer |
+| rusqlite (bundled SQLite) | 0.37 | MIT (SQLite: public domain) | local storage: tabs and the pinned sidebar (`crates/rimba-store`), numbered migrations |
+| ts-rs | 11 | MIT | the interface message types are written once in Rust (`messages.rs`) and generated as TypeScript (`just types`); CI fails when `ui/src/lib/messages.ts` is stale |
 | tungstenite (benchmark only) | 0.24.0 | MIT or Apache-2.0 | DevTools websocket for load times |
 | svelte | 5.59.1 | MIT | interface framework |
 | vite, @sveltejs/vite-plugin-svelte | 8.3.8, 7.3.1 | MIT | build the interface |

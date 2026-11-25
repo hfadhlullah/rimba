@@ -14,8 +14,10 @@ samples for `sample` seconds.
 - Load time: `loadEventEnd` of each page from the DevTools protocol (Chromium family only).
 - First window: time from launch to a mapped window of at least 500 px.
 
-Rimba has one page in phase 1. For the benchmark, `--bench-sites` opens every site after the
-first in its own plain window, one Chrome-style browser each, standing in for tabs.
+Since phase 2 Rimba has real tabs, each tab its own frameless Chrome-style window. For the
+benchmark, `--bench-sites` opens every site after the first as a background tab (a hidden tab
+window), so `rimba` and `rimba-noblock` are ten tabs in one browser, like `chrome`. The phase-1
+rows (ten separate plain windows) are kept in `results/2026-11-24.*` for comparison.
 `rimba-noblock` is Rimba with an empty ad-block engine (Chrome and Firefox block nothing).
 
 `RIMBA_FILTERS` is required for the `rimba` configuration (ad blocking on). Fetch the lists with
@@ -25,5 +27,4 @@ with an error before starting anything, and after startup it checks that Rimba's
 loaded, so a run with blocking silently off cannot be recorded as "on": it stops that run, cleans
 up its browser and display, keeps the runs already written to the results file, and exits 3.
 
-`chrome-windows` is Chrome with each of the ten sites in its own window, the same arrangement as
-Rimba's ten windows. `chrome` is the usual ten tabs in one window. Both run by default; compare Rimba with both.
+`chrome-windows` is Chrome with each of the ten sites in its own window (the phase-1 comparison, kept for reference). `chrome` is the usual ten tabs in one window; compare Rimba with that. Run with `--only rimba,rimba-noblock,chrome`.

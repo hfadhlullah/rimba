@@ -1,0 +1,145 @@
+<script lang="ts">
+  import X from '@lucide/svelte/icons/x';
+  import type { TabInfo } from './messages';
+
+  // One row of the tab list: DESIGN.md "Tab row". 40 px tall; 12 px inset, 16 px icon slot,
+  // 12 px gap, title, 28 px close, 6 px inset. The grip replaces the icon on hover.
+  let {
+    tab,
+    active,
+    lifted = false,
+    onactivate,
+    onclose,
+  }: { tab: TabInfo; active: boolean; lifted?: boolean; onactivate: () => void; onclose: () => void } = $props();
+
+  const host = $derived.by(() => {
+    try {
+      return new URL(tab.url).host.replace(/^www\./, '');
+    } catch {
+      return '';
+    }
+  });
+  const title = $derived(tab.title || host || tab.url || 'New tab');
+  const letter = $derived((host || title).replace(/^[^a-z0-9]+/i, '').charAt(0).toUpperCase() || '·');
+
+  // Middle-click closes. The browser's own auxclick fires on button release.
+  function aux(e: MouseEvent) {
+    if (e.button === 1) {
+      e.preventDefault();
+      onclose();
+    }
+  }
+</script>
+
+<div class="tab" class:is-active={active} class:is-lifted={lifted} class:is-sleeping={!tab.loaded} data-tab={tab.id} onauxclick={aux} role="presentation">
+  <span class="tab__grip" aria-hidden="true">
+    <svg viewBox="0 0 8 14"><circle cx="2" cy="2" r="1.2" /><circle cx="6" cy="2" r="1.2" /><circle cx="2" cy="7" r="1.2" /><circle cx="6" cy="7" r="1.2" /><circle cx="2" cy="12" r="1.2" /><circle cx="6" cy="12" r="1.2" /></svg>
+  </span>
+  <button class="tab__main" aria-current={active ? 'page' : undefined} aria-busy={tab.loading || undefined} title={title} onclick={onactivate}>
+    {#if tab.loading}
+      <span class="tab__spin" role="img" aria-label="Loading"></span>
+    {:else if tab.favicon}
+      <img class="tab__fav" src={tab.favicon} alt="" width="16" height="16" draggable="false" />
+    {:else}
+      <span class="gl" aria-hidden="true">{letter}</span>
+    {/if}
+    <span class="tab__t">{title}</span>
+  </button>
+  <button class="tab__x" aria-label="Close tab" title="Close tab (Ctrl+W)" onclick={onclose}>
+    <X size={12} strokeWidth={1.8} />
+  </button>
+</div>
+
+<style>
+  .tab {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: 40px;
+    padding-inline: 0 6px;
+    border-radius: var(--r-control);
+    color: var(--ink-2);
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+    flex-shrink: 0;
+  }
+  .tab.is-active { background: var(--chip); color: var(--ink); box-shadow: var(--sh-small); }
+  .tab.is-lifted { display: none; }
+  .tab:active { transform: scale(0.985); transition: transform var(--t-press) var(--ease-out); }
+  .tab__grip {
+    position: absolute;
+    left: 16px;
+    top: 50%;
+    margin-top: -7px;
+    width: 8px;
+    height: 14px;
+    opacity: 0;
+    color: var(--ink-3);
+    pointer-events: none;
+    transition: opacity var(--t-hover) var(--ease-out);
+  }
+  .tab__grip svg { width: 8px; height: 14px; fill: currentColor; display: block; }
+  .tab__main {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: 1;
+    min-width: 0;
+    min-height: 40px;
+    padding-inline: 12px 8px;
+    text-align: start;
+    border-radius: var(--r-control);
+    color: inherit;
+  }
+  .tab__main > :global(.gl), .tab__main > .tab__fav, .tab__main > .tab__spin {
+    flex: 0 0 16px;
+    width: 16px;
+    height: 16px;
+    transition: opacity var(--t-hover) var(--ease-out);
+  }
+  .gl {
+    display: grid;
+    place-items: center;
+    border-radius: 5px;
+    background: var(--well-2);
+    color: var(--ink-2);
+    font-size: 10px;
+    font-weight: var(--w-bold);
+    line-height: 1;
+  }
+  .tab__fav { border-radius: 3px; object-fit: contain; }
+  .tab__t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .is-sleeping .tab__t { color: var(--ink-3); }
+  .is-sleeping.is-active .tab__t { color: var(--ink); }
+  .tab__spin {
+    border-radius: var(--r-pill);
+    border: 2px solid var(--line);
+    border-top-color: var(--ink-2);
+    animation: spin 800ms linear infinite; /* linear: a progress indicator */
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .tab__x {
+    width: 28px;
+    height: 28px;
+    flex: 0 0 28px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    color: var(--ink-3);
+    opacity: 0;
+  }
+  .tab.is-active .tab__x, .tab:focus-within .tab__x { opacity: 1; }
+  .tab:focus-within:not(:hover) .tab__grip { opacity: 0; }
+  @media (hover: hover) and (pointer: fine) {
+    .tab:not(.is-active):hover { background: var(--well); color: var(--ink); transition: background-color var(--t-hover) var(--ease-out), color var(--t-hover) var(--ease-out); }
+    .tab:hover .tab__x { opacity: 1; }
+    .tab__x:hover { background: var(--well-2); color: var(--ink); }
+    .tab:hover .tab__grip { opacity: 1; }
+    .tab:hover .tab__main > :global(.gl), .tab:hover .tab__main > .tab__fav, .tab:hover .tab__main > .tab__spin { opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tab__spin { animation: none; }
+    .tab:active { transform: none; }
+  }
+</style>

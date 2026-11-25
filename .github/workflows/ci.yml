@@ -20,8 +20,8 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy -p rimba-adblock -p rimba-bench --all-targets -- -D warnings
-      - run: cargo test -p rimba-adblock
+      - run: cargo clippy -p rimba-adblock -p rimba-bench -p rimba-store --all-targets -- -D warnings
+      - run: cargo test -p rimba-adblock -p rimba-store
 
   app:
     name: the app compiles against CEF
@@ -49,6 +49,9 @@ jobs:
           cargo install export-cef-dir --version "$CEF_VERSION" --locked
           export-cef-dir --force third_party/cef
       - run: CEF_PATH=$PWD/third_party/cef cargo clippy -p rimba --all-targets -- -D warnings
+      - name: Generated TypeScript message types are current (G-17)
+        run: CEF_PATH=$PWD/third_party/cef LD_LIBRARY_PATH=$PWD/third_party/cef cargo test -p rimba
+
 
   ui:
     name: ui check and build

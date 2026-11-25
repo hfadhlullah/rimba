@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Run scripted checks on a private virtual display (never your screen), inside the rimba-dev
+# toolbox after `just build`:
+#   toolbox run -c rimba-dev env E2E_DISPLAY=:94 tools/e2e/run.sh g10-tabs.mjs [more checks...]
+# Each check starts and stops its own Rimba (see lib.mjs). Needs Xvfb, openbox, xdotool,
+# ImageMagick and node. BITWARDEN_DIR=<unpacked extension> enables the --bitwarden checks.
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+disp="${E2E_DISPLAY:-:94}"; num="${disp#:}"
+unset WAYLAND_DISPLAY
+export DISPLAY="$disp" E2E_DISPLAY="$disp"
+size="${E2E_SIZE:-1440x900}"
+Xvfb "$disp" -screen 0 "${size}x24" -nolisten tcp >/dev/null 2>&1 & xvfb=$!
+for _ in $(seq 60); do [ -S "/tmp/.X11-unix/X$num" ] && break; sleep 0.2; done
+sleep 1
+openbox --config-file "$here/openbox-rc.xml" >/dev/null 2>&1 & wm=$!
+sleep 1
+rc=0
+for check in "$@"; do
+  echo "### $check"
+  (cd "$here" && node "$check") || rc=1
+done
+kill "$wm" "$xvfb" 2>/dev/null
+wait 2>/dev/null
+echo "leftover: $(pgrep -c -x Xvfb) Xvfb, $(pgrep -c -x rimba) rimba"
+exit $rc

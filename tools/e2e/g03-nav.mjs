@@ -66,7 +66,7 @@ sh(`xdotool windowmap ${wid} windowactivate ${wid} || true`); await sleep(1000);
 
 // close
 b = await sidebarButton('Close window', wid).catch(() => null);
-if (b) { await click(b.x, b.y); await sleep(2000); }
+if (b) { console.log('   close button at', JSON.stringify(b), 'window', JSON.stringify(geometry(wid)), 'sidebar window', sh('xwininfo -id $(xdotool search --onlyvisible --name "Rimba sidebar" | head -1) | grep -E "Absolute|Width|Height" | tr -s " " | tr "\\n" ";"'), 'sidebar mapped', sh('xdotool search --onlyvisible --name "Rimba sidebar" 2>/dev/null || true').trim() !== ''); await click(b.x, b.y); }
 let alive = true;
-try { sh('pgrep -x rimba'); } catch { alive = false; }
+for (let i = 0; i < 30 && alive; i++) { await sleep(200); try { sh('pgrep -x rimba'); } catch { alive = false; } } // quit saves the session and closes every window
 check('close window ends the app', !alive);

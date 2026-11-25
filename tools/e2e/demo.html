@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8">
+<title>Demo</title>
+<style>body{font:18px/1.5 system-ui;margin:0;padding:3rem 4rem;background:#fbfcf8;color:#1d2a20}h1{font-weight:600}p{max-width:42rem;color:#43524a}</style>
+<h1 id="h"></h1><p>A calm page for the screenshots: the sidebar's tab list, address row and new-tab state are what matter here.</p><p>Moss grows on stones, logs and soil, and holds water like a sponge.</p>
+<script>
+  // demo.html?t=Title&c=2f7d4f  : sets the title and a letter favicon in colour c
+  const q = new URLSearchParams(location.search), t = q.get('t') || 'Demo', c = '#' + (q.get('c') || '2f7d4f');
+  document.title = t; document.getElementById('h').textContent = t;
+  const l = document.createElement('link'); l.rel = 'icon';
+  l.href = '/icons/' + c.slice(1) + '.png';
+  document.head.appendChild(l);
+</script>

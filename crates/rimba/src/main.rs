@@ -5,10 +5,14 @@
 
 mod app;
 mod bridge;
+mod downloads;
 mod drop;
+mod essentials;
 mod extensions;
+mod messages;
 mod platform;
 mod scheme;
+mod tabs;
 mod views;
 mod window;
 

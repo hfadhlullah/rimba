@@ -1,4 +1,7 @@
-// The contract with Rust. See crates/rimba/src/bridge.rs for the command list.
+// The contract with Rust. Event types are generated from crates/rimba/src/messages.rs
+// (messages.ts); the commands are listed there too.
+
+import type { Events } from './messages';
 
 type Handler = (data: any) => void;
 const handlers = new Map<string, Set<Handler>>();
@@ -16,10 +19,10 @@ window.rimba = {
   },
 };
 
-export function on(name: string, handler: Handler): () => void {
+export function on<K extends keyof Events>(name: K, handler: (data: Events[K]) => void): () => void {
   if (!handlers.has(name)) handlers.set(name, new Set());
-  handlers.get(name)!.add(handler);
-  return () => handlers.get(name)?.delete(handler);
+  handlers.get(name)!.add(handler as Handler);
+  return () => handlers.get(name)?.delete(handler as Handler);
 }
 
 export function send(cmd: string, params: Record<string, string> = {}): void {

@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Links</title>
+<body style="font:20px system-ui;margin:2rem">
+<p><a id="blank" href="tab-page.html?name=BLANK" target="_blank">target blank</a></p>
+<p><a id="plain" href="tab-page.html?name=PLAIN">plain link</a></p>
+<p><button id="open" onclick="window.open('tab-page.html?name=WOPEN')">window.open</button></p>
+<p><button id="popup" onclick="window.open('popup-test.html', 'signin', 'popup,width=420,height=360')">window.open popup</button></p>
+<p id="msg">no message</p>
+<script>addEventListener('message', (e) => { document.getElementById('msg').textContent = 'got: ' + e.data; });</script>

@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Dialogs</title>
+<body style="font:20px system-ui;margin:2rem">
+<p><button id="alert" onclick="document.getElementById('out').textContent='alert returned'; alert('Hello from the page')">alert</button></p>
+<p><button id="confirm" onclick="document.getElementById('out').textContent='confirm: ' + confirm('Really?')">confirm</button></p>
+<p><input id="file" type="file"></p>
+<p><button id="geo" onclick="navigator.geolocation.getCurrentPosition(() => out.textContent = 'geo: allowed', (e) => out.textContent = 'geo: ' + e.message, {timeout: 6000})">geolocation</button></p>
+<p><button id="notif" onclick="Notification.requestPermission().then((p) => out.textContent = 'notifications: ' + p)">notifications</button></p>
+<p id="out">-</p>

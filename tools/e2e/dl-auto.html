@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>Automatic downloads</title>
+<body style="font:20px system-ui;margin:2rem">
+<p>Three downloads started by the page itself, with no click.</p>
+<script>
+  for (let i = 1; i <= 3; i++) { const a = document.createElement('a'); a.href = '/slow.bin?n=' + i; a.download = ''; document.body.appendChild(a); a.click(); }
+</script>

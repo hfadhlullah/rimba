@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><title>Abuse</title>
+<body style="font:20px system-ui;margin:2rem">
+<p>A hostile page: it speaks to Rimba's console channel directly, with no click (G-08, fix round 1).</p>
+<script>
+  // Run once, at load. None of these may open a tab: no user gesture, and most are not http(s).
+  if (!sessionStorage.abused) {
+    sessionStorage.abused = 1;
+    for (let i = 0; i < 25; i++) console.debug('__rimba:openbg__chrome://version/?n=' + i);
+    console.debug('__rimba:openbg__file:///etc/hostname');
+    console.debug('__rimba:openbg__javascript:alert(1)');
+    for (let i = 0; i < 5; i++) console.debug('__rimba:openbg__http://localhost:8130/tab-page.html?name=FORGED' + i);
+    // also from a frame inside the page
+    const f = document.createElement('iframe');
+    f.srcdoc = "<script>console.debug('__rimba:openbg__http://localhost:8130/tab-page.html?name=FRAMEFORGED')<\/script>";
+    document.body.appendChild(f);
+  }
+</script>

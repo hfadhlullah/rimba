@@ -1,4 +1,10 @@
-//! The frameless top-level window.
+//! The windows: one frameless Chrome-style window per tab, the overlay windows (sidebar,
+//! drop zone) that follow the active tab window, and popup windows.
+//!
+//! Why a window per tab: a Chrome-style `BrowserView` is welded to its own Chrome browser
+//! window, and moving one between windows (or leaving it detached) crashes Chromium (spike
+//! rounds 1 and 2 in 03-impl.md). So a tab's page is created in its own window and never
+//! moved; a switch shows that window at the active window's geometry and withdraws the old one.
 
 use cef::*;
 use std::cell::{Cell, RefCell};
@@ -6,7 +12,7 @@ use std::rc::Rc;
 
 use crate::views;
 
-// A left spacer whose width is the pinned sidebar's width. The window lays out
+// A left spacer whose width is the pinned sidebar's width. The tab window lays out
 // [spacer | page] in a horizontal box, so pinning pushes the page instead of covering it.
 wrap_panel_delegate! {
     struct SpacerDelegate {
@@ -23,13 +29,18 @@ wrap_panel_delegate! {
 }
 
 wrap_window_delegate! {
-    struct RimbaWindowDelegate {
-        page: RefCell<Option<BrowserView>>,
+    struct TabWindowDelegate {
+        view: RefCell<Option<BrowserView>>,
+        tab: u32,
+        show: bool,
     }
 
     impl ViewDelegate {
         fn preferred_size(&self, _view: Option<&mut View>) -> Size {
             Size { width: 1280, height: 800 }
+        }
+        fn minimum_size(&self, _view: Option<&mut View>) -> Size {
+            Size { width: 640, height: 480 }
         }
     }
 
@@ -44,51 +55,50 @@ wrap_window_delegate! {
                 ..Default::default()
             };
             let layout = window.set_to_box_layout(Some(&settings));
-            let width = Rc::new(Cell::new(0));
+            let width = Rc::new(Cell::new(views::with_ui(|ui| ui.push)));
             let mut spacer_delegate = SpacerDelegate::new(width.clone());
             let spacer = panel_create(Some(&mut spacer_delegate));
             if let Some(spacer) = &spacer {
                 window.add_child_view(Some(&mut View::from(spacer)));
             }
-            if let Some(page) = self.page.borrow().as_ref() {
+            if let Some(page) = self.view.borrow().as_ref() {
                 let mut view = View::from(page);
                 window.add_child_view(Some(&mut view));
                 if let Some(layout) = &layout {
                     layout.set_flex_for_view(Some(&mut view), 1);
                 }
             }
-            views::with_ui(|ui| {
-                ui.window = Some(window.clone());
-                ui.page = self.page.borrow().clone();
-                ui.spacer = spacer.map(|s| (s, width));
-            });
             window.set_title(Some(&CefString::from("Rimba")));
-            window.set_accelerator(views::CMD_PIN, 0x53, 0, 1, 0, 1);
-            views::install_overlays(window);
-            window.show();
-            window.center_window(Some(&Size { width: 1280, height: 800 }));
+            // Left out of the taskbar and pager until it is the active window.
+            crate::platform::set_skip_taskbar(window, true);
+            crate::platform::install_resize_edges(window);
+            crate::platform::no_background(window);
+            let page = self.view.borrow().clone();
+            crate::tabs::on_window_created(self.tab, window.clone(), page, spacer.map(|s| (s, width)), self.show);
         }
 
-        fn on_window_bounds_changed(&self, _window: Option<&mut Window>, _bounds: Option<&Rect>) {
-            views::layout();
-        }
-
-        fn on_accelerator(&self, _window: Option<&mut Window>, command_id: i32) -> i32 {
-            if command_id == views::CMD_PIN {
-                views::toggle_pin();
-                return 1;
+        fn on_window_bounds_changed(&self, window: Option<&mut Window>, _bounds: Option<&Rect>) {
+            if let Some(w) = window {
+                if crate::tabs::is_active_window(w) {
+                    views::layout();
+                    crate::platform::update_resize_edges(w);
+                }
             }
-            0
         }
 
-        fn on_window_destroyed(&self, _window: Option<&mut Window>) {
-            views::with_ui(|ui| *ui = views::Ui::default());
-            *self.page.borrow_mut() = None;
-            quit_message_loop();
+        fn on_window_destroyed(&self, window: Option<&mut Window>) {
+            if let Some(w) = window {
+                crate::platform::forget_window(w.window_handle());
+            }
+            *self.view.borrow_mut() = None;
+            crate::tabs::on_window_destroyed(self.tab);
         }
 
         fn can_close(&self, _window: Option<&mut Window>) -> i32 {
-            match self.page.borrow().as_ref().and_then(|p| p.browser()) {
+            // A tab closed from the sidebar closes plainly; anything else (the window manager's
+            // close request) is a quit: save the session, then close every other window.
+            crate::tabs::on_close_request(self.tab);
+            match self.view.borrow().as_ref().and_then(|p| p.browser()) {
                 Some(b) => b.host().map(|h| h.try_close_browser()).unwrap_or(1),
                 None => 1,
             }
@@ -102,8 +112,137 @@ wrap_window_delegate! {
     }
 }
 
+/// Create a tab's window with its page in it. `show` makes it the active, visible window.
+pub fn create_tab_window(tab: u32, url: &str, show: bool) {
+    let view = views::create_page_view(url, tab);
+    let mut delegate = TabWindowDelegate::new(RefCell::new(view), tab, show);
+    window_create_top_level(Some(&mut delegate));
+}
+
+wrap_window_delegate! {
+    struct EmptyWindowDelegate {
+        _unused: (),
+    }
+
+    impl ViewDelegate {
+        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
+            Size { width: 1280, height: 800 }
+        }
+        fn minimum_size(&self, _view: Option<&mut View>) -> Size {
+            Size { width: 640, height: 480 }
+        }
+    }
+
+    impl PanelDelegate {}
+
+    impl WindowDelegate {
+        fn on_window_created(&self, window: Option<&mut Window>) {
+            let Some(window) = window else { return };
+            window.set_to_fill_layout();
+            window.set_background_color(views::desk_color());
+            crate::platform::set_skip_taskbar(window, true);
+            crate::platform::install_resize_edges(window);
+            crate::tabs::on_empty_window_created(window.clone());
+        }
+
+        fn on_window_bounds_changed(&self, window: Option<&mut Window>, _bounds: Option<&Rect>) {
+            if let Some(w) = window {
+                if crate::tabs::is_active_window(w) {
+                    views::layout();
+                    crate::platform::update_resize_edges(w);
+                }
+            }
+        }
+
+        fn on_window_destroyed(&self, window: Option<&mut Window>) {
+            if let Some(w) = window {
+                crate::platform::forget_window(w.window_handle());
+            }
+            crate::tabs::on_empty_window_destroyed();
+        }
+
+        fn can_close(&self, _window: Option<&mut Window>) -> i32 {
+            crate::tabs::on_close_request(0);
+            1
+        }
+
+        fn is_frameless(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn can_resize(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn can_maximize(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn can_minimize(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn window_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::CHROME }
+    }
+}
+
+/// The window of the new-tab state: no page, just the desk colour.
+pub fn create_empty_window() {
+    let mut delegate = EmptyWindowDelegate::new(());
+    window_create_top_level(Some(&mut delegate));
+}
+
+wrap_window_delegate! {
+    struct OverlayWindowDelegate {
+        view: RefCell<Option<BrowserView>>,
+        sidebar: bool,
+    }
+
+    impl ViewDelegate {
+        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
+            if self.sidebar { Size { width: 280, height: 800 } } else { Size { width: views::DROP_W, height: 360 } }
+        }
+    }
+
+    impl PanelDelegate {}
+
+    impl WindowDelegate {
+        fn on_window_created(&self, window: Option<&mut Window>) {
+            let Some(window) = window else { return };
+            window.set_to_fill_layout();
+            if let Some(v) = self.view.borrow().as_ref() {
+                window.add_child_view(Some(&mut View::from(v)));
+            }
+            window.set_always_on_top(1);
+            if self.sidebar {
+                crate::platform::install_left_resize_edges(window);
+            }
+            window.set_title(Some(&CefString::from(if self.sidebar { "Rimba sidebar" } else { "Rimba drop zone" })));
+            // Never listed: not in the taskbar, not in the pager.
+            crate::platform::set_skip_taskbar(window, true);
+            let view = self.view.borrow().clone();
+            views::overlay_window_ready(self.sidebar, window.clone(), view);
+            // Hidden until the pointer reaches the active window's left edge, or pinned.
+        }
+
+        fn on_window_destroyed(&self, window: Option<&mut Window>) {
+            if let Some(w) = window {
+                crate::platform::forget_window(w.window_handle());
+            }
+            *self.view.borrow_mut() = None;
+        }
+
+        fn is_frameless(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        // Rust sets the size (a wipe-in slide for the sidebar); a window that cannot resize
+        // ignores set_bounds. There is no frame to grab, so the user cannot resize it anyway.
+        fn can_resize(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn window_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::CHROME }
+    }
+}
+
+/// Create the sidebar and drop-zone windows (not shown).
+pub fn create_overlay_windows() {
+    for sidebar in [true, false] {
+        let route = if sidebar { "sidebar" } else { "dropzone" };
+        let Some(view) = views::create_overlay_view(route) else {
+            continue;
+        };
+        let mut d = OverlayWindowDelegate::new(RefCell::new(Some(view)), sidebar);
+        window_create_top_level(Some(&mut d));
+    }
+}
+
 wrap_task! {
     struct EnsureLoaded {
+        tab: u32,
         url: String,
     }
 
@@ -115,7 +254,7 @@ wrap_task! {
             // once the extension system has settled. Nothing in CEF tells this apart from a page
             // whose server is slow to answer, so such a page is requested twice; only with an
             // extension installed (see `open_main_window`).
-            views::with_page_browser(|b| {
+            crate::tabs::with_tab_browser(self.tab, |b| {
                 let current = b.main_frame().map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
                 if current.is_empty() || current == "about:blank" {
                     eprintln!("[window] first navigation did not start; loading {}", self.url);
@@ -129,8 +268,8 @@ wrap_task! {
 }
 
 /// Benchmark support: `--bench-sites=<file>` (one URL per line) opens every site after the
-/// first in its own plain window, standing in for tabs until phase 2 adds them.
-fn open_bench_windows() {
+/// first (the start page) as a background tab window, so the benchmark has ten real tabs.
+fn open_bench_tabs() {
     let Some(cl) = command_line_get_global() else {
         return;
     };
@@ -147,25 +286,42 @@ fn open_bench_windows() {
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .skip(1)
     {
-        if let Some(view) = views::create_bench_view(url) {
-            let mut delegate = PopupPageDelegate::new(RefCell::new(Some(view)), false);
-            window_create_top_level(Some(&mut delegate));
-        }
+        crate::tabs::open(url, false, None);
     }
 }
 
-/// Create the page view and the window around it.
-pub fn open_main_window(url: &str) {
-    open_bench_windows();
+/// Restore the session, then open the overlay windows and the active tab's window.
+pub fn open_main_window() {
     views::init_blocker();
-    let page = views::create_page_view(url);
-    // The workaround is for the extension case only; without one the first navigation is fine.
-    if crate::extensions::load_extension_arg().is_some() {
-        let mut task = EnsureLoaded::new(url.to_string());
-        post_delayed_task(ThreadId::UI, Some(&mut task), 2500);
+    crate::platform::start_input_watch();
+    let startup = crate::tabs::init(
+        &crate::app::data_dir().join("rimba.db"),
+        crate::app::start_arg(),
+        crate::app::DEFAULT_URL,
+    );
+    views::with_ui(|ui| ui.pinned = startup.pinned);
+    create_overlay_windows();
+    match &startup.active {
+        Some((id, url)) => {
+            create_tab_window(*id, url, true);
+            // The workaround is for the extension case only; without one the first navigation is fine.
+            if crate::extensions::load_extension_arg().is_some() {
+                let mut task = EnsureLoaded::new(*id, url.clone());
+                post_delayed_task(ThreadId::UI, Some(&mut task), 2500);
+            }
+        }
+        None => create_empty_window(),
     }
-    let mut delegate = RimbaWindowDelegate::new(RefCell::new(page));
-    window_create_top_level(Some(&mut delegate));
+    open_bench_tabs();
+}
+
+thread_local! {
+    /// Size a page asked for with `window.open(url, name, "width=..,height=..")`.
+    static POPUP_SIZE: std::cell::Cell<(i32, i32)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+pub fn remember_popup_size(width: i32, height: i32) {
+    POPUP_SIZE.with(|s| s.set((width, height)));
 }
 
 wrap_window_delegate! {
@@ -176,6 +332,10 @@ wrap_window_delegate! {
 
     impl ViewDelegate {
         fn preferred_size(&self, _view: Option<&mut View>) -> Size {
+            let (w, h) = POPUP_SIZE.with(|s| s.replace((0, 0)));
+            if w >= 200 && h >= 150 {
+                return Size { width: w.min(1600), height: h.min(1200) };
+            }
             Size { width: if self.devtools { 1000 } else { 900 }, height: 700 }
         }
     }
@@ -190,10 +350,14 @@ wrap_window_delegate! {
                 window.add_child_view(Some(&mut View::from(view)));
             }
             window.show();
+            crate::tabs::on_popup_created(window.clone());
         }
 
-        fn on_window_destroyed(&self, _window: Option<&mut Window>) {
+        fn on_window_destroyed(&self, window: Option<&mut Window>) {
             *self.view.borrow_mut() = None;
+            if let Some(w) = window {
+                crate::tabs::on_popup_destroyed(w);
+            }
         }
 
         fn can_close(&self, _window: Option<&mut Window>) -> i32 {
