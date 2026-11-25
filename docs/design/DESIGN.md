@@ -7,7 +7,7 @@ Everything inside the prototype window is sample data; none of it ships.
 ## The brand on one page
 
 Rimba is a calm Linux browser where **the page is everything** and **the Box is a shelf at your hand**.
-Soft green glass chrome that disappears when you browse, a Shelf of your last saves under your tabs,
+Soft green chrome that disappears when you browse, a Shelf of your last saves under your tabs,
 and a right edge you can throw anything into. Light and dark are both first-class.
 
 ### Five principles
@@ -15,7 +15,7 @@ and a right edge you can throw anything into. Light and dark are both first-clas
 2. **One accent with one job.** Moss green means *saved / thrown / active*. Nothing else is coloured, except site glyphs.
 3. **Quiet until touched.** Controls rest at muted ink; hover and focus bring them to full ink. No visible scrollbars; soft fade masks hint at more.
 4. **Motion explains where things went.** Lift on drag, throw arc into the Shelf, catch bounce. Transform and opacity only; reduced motion = fades.
-5. **Both modes designed.** Light = pale sage glass; dark = soft deep green (never black). Same tokens, separate values.
+5. **Both modes designed.** Light = pale sage; dark = soft deep green (never black). Same tokens, separate values.
 
 ## Layers
 - **Chrome** (sidebar, command bar, Box, Settings, toasts): Rimba's look, Figtree + Instrument Serif.
@@ -25,7 +25,8 @@ One layer per surface; Rimba chrome never imitates a web page and vice versa.
 ## Colour tokens (job of each)
 | Token | Job | Light | Dark |
 |---|---|---|---|
-| `--glass` | sidebar surface (blurred) | oklch(94.5% .022 135 / .8) | oklch(31% .04 150 / .88) |
+| `--sidebar-solid` | sidebar surface: solid, no blur or see-through (decided 2026-11-24) | oklch(94.5% .022 135) | oklch(31% .04 150) |
+| `--glass` | translucent surfaces (not the sidebar) | oklch(94.5% .022 135 / .8) | oklch(31% .04 150 / .88) |
 | `--glass-strong` | floating panels: Shelf peek, menus, picker | 96% .016 135 / .96 | 29% .03 150 / .97 |
 | `--desk` | area behind the window / Box page tint | 88% .035 145 | 33% .045 152 |
 | `--ink`, `--ink-2`, `--ink-3` | text: primary, secondary, muted/icons | 23 / 42 / 54% | 94 / 79 / 69% |
@@ -48,14 +49,14 @@ Contrast: all text pairs ≥ 4.5:1 and control borders ≥ 3:1 in both modes (co
 Rules: max two faces in chrome; no Instrument Serif on controls; tabular numbers for counts; no all-caps labels.
 
 ## Shape, surface, depth
-- Radii: window 10, sidebar 16, control 10, card 12, thumb 8, pill 999.
-- Sidebar: floating glass panel, 8px inset from the window edge, blur + 1px inner edge highlight + soft edge shadow (`--sh-edge`).
+- Radii: window 10, sidebar 0 (flush), control 10, card 12, thumb 8, pill 999.
+- Sidebar: solid soft-green surface (`--sidebar-solid`), no blur or see-through, flush to the window's left edge with a 1px inner edge line. Decided 2026-11-24 after the test build: CEF overlay views paint opaque, so the earlier floating glass panel (8px inset, 16px radius, blur) is dropped for good.
 - Shadows are green-tinted, never black. Lifted items use `--lift-shadow`.
 - No leaf/dapple imagery (removed at the user's request in v2). Soft green only.
 - No visible scrollbars anywhere in chrome; top/bottom fade masks only when content overflows.
 
 ## Components (exact)
-- **Sidebar**: width `clamp(240px, 20vw, 320px)`. Hidden by default with no visible edge mark; hover the left edge to slide it over the page (a faint edge line appears only while dragging a Box card, as a drop target) (`--t-reveal` 320ms in, 240ms out). Ctrl+S pins it (page pushed by sidebar + 24px gutter).
+- **Sidebar**: width `clamp(240px, 20vw, 320px)`. Hidden by default with no visible edge mark; hover the left edge to slide it over the page (a faint edge line appears only while dragging a Box card, as a drop target) (`--t-reveal` 320ms in, 240ms out; the slide must start moving within 100 ms of the pointer reaching the edge). Ctrl+S pins it (page pushed by sidebar + 24px gutter).
 - **Top row**: back, forward, reload (becomes Stop while loading) on the left; window controls (minimise ˅, maximise ˄, close ×) on the right. Empty area = window drag; double-click = maximise.
 - **Address row**: lock + host (bold) + path (muted); click to edit; Enter goes, Esc cancels.
 - **Favorites grid**: `repeat(auto-fill, minmax(48px, 1fr))`, square tiles, glass, site glyph only, tooltip = name. Max 2 rows, then a `+N` tile. A favorite is its own tab (essentials model): clicking shows its page with **no tab row**; active tile = moss tint + ring; loaded-in-background dot; Ctrl+W unloads. Hover × in the corner (inert while hidden), Undo toast. Drag a tab onto the grid to add.
@@ -90,7 +91,7 @@ Rules: max two faces in chrome; no Instrument Serif on controls; tabular numbers
 - Images in the prototype are public domain / CC0 from Wikimedia Commons (`assets/SOURCES.md`); sample only.
 
 ## Prompts for another AI tool
-- *Screen*: "Build a Rimba screen using `tokens/rimba-tokens.css`. Frameless window, soft green glass sidebar (clamp(240px,20vw,320px)) that overlays on hover, Figtree UI 14px, Instrument Serif only for the Shelf title and quotes, one moss accent meaning saved/active, Lucide icons, no scrollbars, light and dark both designed."
+- *Screen*: "Build a Rimba screen using `tokens/rimba-tokens.css`. Frameless window, solid soft-green sidebar (clamp(240px,20vw,320px), no blur) that overlays on hover, Figtree UI 14px, Instrument Serif only for the Shelf title and quotes, one moss accent meaning saved/active, Lucide icons, no scrollbars, light and dark both designed."
 - *Component*: "Add a <component> to Rimba's sidebar following DESIGN.md: 12px inset, 16px icon slot, 12px gap, 40px rows, muted ink at rest, full ink on hover/focus, transform/opacity motion with --ease-out."
 
 ## Forbidden

@@ -8,7 +8,14 @@
 //! Load times come from the page's navigation timing over the DevTools protocol, so they
 //! exist for Chromium-based browsers only. Results go to `bench/results/<name>.json`.
 //!
-//! Usage: rimba-bench [--only rimba,rimba-noblock,chrome,firefox] [--reps 3] [--settle 60]
+//! `chrome-windows` is Chrome with each site in its own window (the same arrangement as
+//! Rimba's ten windows); `chrome` is the usual ten tabs in one window.
+//! The `rimba` configuration needs ad-block filter lists: set `RIMBA_FILTERS` to a folder
+//! holding `easylist.txt` and so on (`tools/fetch-filterlists.sh`). The harness refuses to
+//! run it without, and stops (exit 3, keeping the runs already written) if Rimba's log
+//! shows no list loaded.
+//!
+//! Usage: rimba-bench [--only rimba,rimba-noblock,chrome,chrome-windows,firefox] [--reps 3] [--settle 60]
 //!        [--sample 30] [--out bench/results/run] [--rimba target/bundle] [--chrome PATH]
 //!        [--firefox PATH] [--sites bench/sites.txt]
 
@@ -40,6 +47,7 @@ fn parse() -> Opts {
             "rimba".into(),
             "rimba-noblock".into(),
             "chrome".into(),
+            "chrome-windows".into(),
             "firefox".into(),
         ],
         reps: 3,
@@ -278,6 +286,36 @@ fn wait_window(display: &str, t0: Instant) -> Option<u128> {
     None
 }
 
+/// The blocking configuration without filter lists would silently measure "blocker empty".
+fn require_filters() {
+    let dir = std::env::var_os("RIMBA_FILTERS").map(PathBuf::from);
+    let has_lists = dir.as_ref().is_some_and(|d| {
+        fs::read_dir(d).is_ok_and(|rd| {
+            rd.flatten()
+                .any(|e| e.path().extension().is_some_and(|x| x == "txt"))
+        })
+    });
+    if !has_lists {
+        eprintln!(
+            "[bench] the `rimba` configuration (ad blocking on) needs RIMBA_FILTERS=<folder with the filter lists>; got {dir:?}. Run tools/fetch-filterlists.sh and set it, or leave `rimba` out of --only."
+        );
+        std::process::exit(2);
+    }
+}
+
+/// After startup: the Rimba log must show a filter list loaded, else the run is invalid.
+fn filters_loaded(kind: &str) -> bool {
+    let log = fs::read_to_string(std::env::temp_dir().join(format!("rimba-bench-{kind}.log")))
+        .unwrap_or_default();
+    let ok = log.contains("[adblock] loaded ");
+    if !ok {
+        eprintln!(
+            "[bench] {kind}: Rimba's log shows no filter list loaded, so blocking was off; stopping (results so far are kept)."
+        );
+    }
+    ok
+}
+
 fn launch(kind: &str, o: &Opts, n: usize, port: u16) -> (Run, Instant) {
     let display = format!(":{}", 90 + n % 5);
     let xvfb = start_xvfb(&display);
@@ -307,13 +345,17 @@ fn launch(kind: &str, o: &Opts, n: usize, port: u16) -> (Run, Instant) {
             }
             c
         }
-        "chrome" => {
+        "chrome" | "chrome-windows" => {
             let mut c = Command::new(&o.chrome);
             c.env("DISPLAY", &display)
                 .arg(format!("--user-data-dir={}", profile.display()))
                 .args(["--no-first-run", "--no-default-browser-check", "--no-sandbox", "--disable-gpu", "--ozone-platform=x11", "--password-store=basic", "--use-mock-keychain"])
-                .arg(format!("--remote-debugging-port={port}"))
-                .args(&urls);
+                .arg(format!("--remote-debugging-port={port}"));
+            if kind == "chrome-windows" {
+                c.arg("--new-window").arg(&urls[0]);
+            } else {
+                c.args(&urls);
+            }
             c
         }
         "firefox" => {
@@ -353,13 +395,34 @@ fn launch(kind: &str, o: &Opts, n: usize, port: u16) -> (Run, Instant) {
     )
 }
 
+/// Chrome with the sites after the first in their own windows: a second `chrome` command on
+/// the same profile hands `--new-window <url>` to the running instance and exits.
+fn open_chrome_windows(o: &Opts, run: &Run) {
+    sleep(Duration::from_secs(4));
+    for url in sites(&o.sites).iter().skip(1) {
+        let _ = Command::new(&o.chrome)
+            .env("DISPLAY", &run.display)
+            .env_remove("WAYLAND_DISPLAY")
+            .arg(format!("--user-data-dir={}", run.profile.display()))
+            .args(["--no-sandbox", "--new-window", url])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        sleep(Duration::from_millis(500));
+    }
+}
+
 fn main() {
     let o = parse();
+    if o.only.iter().any(|k| k == "rimba") {
+        require_filters(); // before any Xvfb or browser starts
+    }
     fs::create_dir_all(o.out.parent().unwrap_or(Path::new("."))).ok();
     let hz = 100.0; // clock ticks per second on Linux
     let mut results = vec![];
     let mut n = 0;
-    for kind in &o.only {
+    let mut invalid = false;
+    'all: for kind in &o.only {
         for rep in 1..=o.reps {
             n += 1;
             let port = 9400 + n as u16;
@@ -367,7 +430,15 @@ fn main() {
             let (run, t0) = launch(kind, &o, n, port);
             let first_window_ms = wait_window(&run.display, t0);
             let root = run.browser.id();
+            if kind == "chrome-windows" {
+                open_chrome_windows(&o, &run);
+            }
             sleep(Duration::from_secs(o.settle));
+            if kind == "rimba" && !filters_loaded(kind) {
+                drop(run); // stops the browser and Xvfb, removes the profile
+                invalid = true;
+                break 'all;
+            }
             let pids0 = tree(root);
             let (ticks0, t_start) = (cpu_ticks(&pids0), Instant::now());
             let mut pss_samples = vec![];
@@ -413,5 +484,9 @@ fn main() {
             )
             .unwrap();
         }
+    }
+    if invalid {
+        // Completed runs are already in the results file; the invalid one is not.
+        std::process::exit(3);
     }
 }

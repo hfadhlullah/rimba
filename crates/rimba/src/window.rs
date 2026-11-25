@@ -110,8 +110,11 @@ wrap_task! {
     impl Task {
         fn execute(&self) {
             // Workaround: with an extension loaded at startup the page view's first
-            // navigation stays pending (blank page, no load callbacks) until something
-            // else navigates. Load it again once the extension system has settled.
+            // navigation stays pending (blank page; Chromium reports it loading and hands the request
+            // on, but it never reaches the network) until something else navigates. Load it again
+            // once the extension system has settled. Nothing in CEF tells this apart from a page
+            // whose server is slow to answer, so such a page is requested twice; only with an
+            // extension installed (see `open_main_window`).
             views::with_page_browser(|b| {
                 let current = b.main_frame().map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
                 if current.is_empty() || current == "about:blank" {
@@ -156,8 +159,11 @@ pub fn open_main_window(url: &str) {
     open_bench_windows();
     views::init_blocker();
     let page = views::create_page_view(url);
-    let mut task = EnsureLoaded::new(url.to_string());
-    post_delayed_task(ThreadId::UI, Some(&mut task), 2500);
+    // The workaround is for the extension case only; without one the first navigation is fine.
+    if crate::extensions::load_extension_arg().is_some() {
+        let mut task = EnsureLoaded::new(url.to_string());
+        post_delayed_task(ThreadId::UI, Some(&mut task), 2500);
+    }
     let mut delegate = RimbaWindowDelegate::new(RefCell::new(page));
     window_create_top_level(Some(&mut delegate));
 }

@@ -4,6 +4,7 @@
 use cef::wrapper::stream_resource_handler::StreamResourceHandler;
 use cef::*;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 pub const SCHEME: &str = "rimba";
 pub const HOST: &str = "ui";
@@ -48,7 +49,11 @@ fn respond(status: i32, mime: &str, body: Vec<u8>) -> Option<ResourceHandler> {
 }
 
 fn status_handler(status: i32, mime: &str, stream: StreamReader) -> ResourceHandler {
-    let text = if status == 200 { "OK" } else { "Not Found" };
+    let text = match status {
+        200 => "OK",
+        403 => "Forbidden",
+        _ => "Not Found",
+    };
     let mut headers = CefStringMultimap::new();
     let _ = headers.append("Cache-Control", "no-store");
     StreamResourceHandler::new(
@@ -60,19 +65,53 @@ fn status_handler(status: i32, mime: &str, stream: StreamReader) -> ResourceHand
     )
 }
 
+/// Browser ids of Rimba's own views (sidebar, drop zone). Only these may use `rimba://`:
+/// a web page can request any `rimba://` URL with an `<img>` or a `no-cors` fetch, so the
+/// check is on the calling browser, never on the URL.
+static TRUSTED_BROWSERS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+
+pub fn trust_browser(id: i32) {
+    if let Ok(mut v) = TRUSTED_BROWSERS.lock() {
+        if !v.contains(&id) {
+            v.push(id);
+        }
+    }
+}
+
+pub fn untrust_browser(id: i32) {
+    if let Ok(mut v) = TRUSTED_BROWSERS.lock() {
+        v.retain(|x| *x != id);
+    }
+}
+
+fn is_trusted(id: i32) -> bool {
+    TRUSTED_BROWSERS.lock().is_ok_and(|v| v.contains(&id))
+}
+
+/// What a page (or a typed `rimba://` address) gets instead of the interface. Phase 6 will
+/// add settings pages; those need their own trusted view, not a hole in this check.
+const FORBIDDEN_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Not available</title>\
+<p style=\"font:16px system-ui;margin:3rem\">rimba:// pages belong to Rimba's own interface and cannot be opened in a tab.</p>";
+
 wrap_scheme_handler_factory! {
     struct RimbaSchemeFactory;
 
     impl SchemeHandlerFactory {
         fn create(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
             _scheme_name: Option<&CefString>,
             request: Option<&mut Request>,
         ) -> Option<ResourceHandler> {
             let url = CefString::from(&request?.url()).to_string();
             let (path, query) = path_and_query(&url);
+
+            // Web content gets nothing: neither the bridge nor the interface files.
+            if !browser.is_some_and(|b| is_trusted(b.identifier())) {
+                eprintln!("[bridge] refused a rimba:// request from an untrusted browser: {path}");
+                return respond(403, "text/html", FORBIDDEN_PAGE.as_bytes().to_vec());
+            }
 
             if let Some(cmd) = path.strip_prefix("_bridge/") {
                 crate::bridge::handle(cmd, &query);

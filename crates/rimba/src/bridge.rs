@@ -1,5 +1,8 @@
 //! The contract between the Svelte interface and Rust.
 //!
+//! Only Rimba's own views (sidebar, drop zone) may call it: the scheme handler refuses
+//! any other browser (see `scheme.rs`).
+//!
 //! Interface to Rust: `fetch("rimba://ui/_bridge/<cmd>?<query>", { method: "POST" })`.
 //! The scheme handler runs on a CEF IO thread, so the command is posted to the UI thread
 //! before it touches any view.
@@ -10,7 +13,7 @@
 //! Commands (query values are percent-encoded):
 //!   nav.back | nav.forward | nav.reload | nav.stop | nav.go?url=
 //!   window.min | window.max | window.close | window.drag | window.dragmove | window.dragend (?x=&y= screen coordinates of the pointer)
-//!   sidebar.expand?ts=<epoch ms of the pointer event> | sidebar.collapse | sidebar.pin?on=0|1 | sidebar.ready
+//!   sidebar.expand?ts=<epoch ms of the pointer event> | sidebar.collapse | sidebar.pin?on=0|1 | sidebar.hold?on=0|1 | sidebar.ready
 //!   drop.item?kind=&data= | drop.hide | drop.ready
 //!   ext.popup | log?msg=
 //! Events: page.url, page.title, page.loading, layout, pin, drop.show, drop.hide, toast,
@@ -124,6 +127,7 @@ fn dispatch(cmd: &str, query: &str) {
         ),
         "sidebar.collapse" => views::set_sidebar_expanded(false, 0.0),
         "sidebar.pin" => views::set_pinned(param(query, "on").as_deref() == Some("1")),
+        "sidebar.hold" => views::set_hold(param(query, "on").as_deref() == Some("1")),
         "sidebar.ready" => views::sidebar_ready(),
         "drop.ready" => views::drop_ready(),
         "drop.hide" => views::set_drop_visible(false),

@@ -105,6 +105,11 @@
     input?.select();
   }
 
+  // While the address is being edited Rust must not collapse the sidebar under the cursor.
+  $effect(() => {
+    send('sidebar.hold', { on: editing ? '1' : '0' });
+  });
+
   function submit() {
     editing = false;
     if (draft.trim()) send('nav.go', { url: draft.trim() });
@@ -219,9 +224,9 @@
 </aside>
 
 <style>
-  /* The overlay view cannot be transparent (CEF Views paints it opaque), so the panel
-     fills the whole view and Rust slides the view itself. Square, opaque and flush to the
-     window edge instead of the prototype's floating translucent glass; see 03-impl.md. */
+  /* The overlay view cannot be transparent (CEF Views paints it opaque), so the panel is a
+     solid soft-green surface (DESIGN.md: "solid soft-green surface, no blur or see-through")
+     that fills the view; Rust slides the view itself. */
   :global(html), :global(body) { background: var(--desk); }
   .side {
     position: absolute;
@@ -231,7 +236,7 @@
     gap: var(--s-3);
     padding: var(--s-2) var(--s-2) var(--s-2) var(--s-2);
     padding-right: calc(var(--s-2) + 6px);
-    background: linear-gradient(to bottom, var(--glass-sheen), transparent 160px), var(--glass-strong);
+    background: var(--sidebar-solid);
     box-shadow: inset -1px 0 0 var(--glass-line);
     overflow: hidden;
   }

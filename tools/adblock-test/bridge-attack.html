@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Bridge attack test page</title>
+<p>Web content trying to call Rimba's command bridge. Every request here must be refused.</p>
+<script>
+  const b = 'rimba://ui/_bridge/';
+  new Image().src = b + 'log?msg=BRIDGE_FROM_WEB_IMG';
+  fetch(b + 'log?msg=BRIDGE_FROM_WEB_FETCH', { mode: 'no-cors', method: 'POST' }).catch(() => {});
+  new Image().src = b + 'nav.go?url=' + encodeURIComponent('file:///etc/os-release');
+  new Image().src = b + 'window.min';
+  new Image().src = b + 'sidebar.pin?on=1';
+</script>

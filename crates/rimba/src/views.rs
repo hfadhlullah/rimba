@@ -19,6 +19,9 @@ pub const HOTSPOT: i32 = 6;
 pub const DROP_W: i32 = 240;
 const DROP_MAX_H: i32 = 360;
 
+/// Gap between a pinned sidebar and the page (DESIGN.md: sidebar + 24px gutter).
+pub const PINNED_GUTTER: i32 = 24;
+
 pub const CMD_PIN: i32 = 1001;
 
 #[derive(Default)]
@@ -36,6 +39,8 @@ pub struct Ui {
     pub slide: f32,
     pub anim: Option<Anim>,
     pub pointer_ts: f64,
+    /// The sidebar has an input being edited: it must not collapse (`sidebar.hold`).
+    pub hold: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -123,7 +128,7 @@ pub fn layout() {
     let sidebar_event = with_ui(|ui| {
         let (w, h) = window_size(ui);
         let sw = sidebar_width(w);
-        let pushed = if ui.pinned { sw + 8 } else { 0 };
+        let pushed = if ui.pinned { sw + PINNED_GUTTER } else { 0 };
         if let Some((spacer, width)) = &ui.spacer {
             if width.get() != pushed {
                 width.set(pushed);
@@ -282,7 +287,7 @@ fn slide_step(mine: u32) {
         let (expanded, pointer_ms) = with_ui(|ui| (ui.expanded, ui.pointer_ts));
         if expanded && pointer_ms > 0.0 {
             eprintln!(
-                "[timing] sidebar reveal: pointer arrival to fully shown {:.0} ms",
+                "[timing] sidebar reveal: pointer detected to fully shown {:.0} ms",
                 now_ms() - pointer_ms
             );
         }
@@ -295,7 +300,7 @@ fn slide_step(mine: u32) {
 /// asked for it (0 if unknown), used for the reveal timing log.
 pub fn set_sidebar_expanded(on: bool, pointer_ms: f64) {
     let started = with_ui(|ui| {
-        if ui.pinned && !on {
+        if (ui.pinned || ui.hold) && !on {
             return false;
         }
         if ui.expanded == on && ui.anim.is_none() {
@@ -313,7 +318,7 @@ pub fn set_sidebar_expanded(on: bool, pointer_ms: f64) {
     if started {
         if pointer_ms > 0.0 && on {
             eprintln!(
-                "[timing] sidebar reveal: pointer arrival to first movement {:.0} ms",
+                "[timing] sidebar reveal: pointer detected to first movement {:.0} ms (detection = the 30 ms edge poll, or the DOM event time when the pointer entered the view)",
                 now_ms() - pointer_ms
             );
         }
@@ -335,6 +340,12 @@ pub fn set_pinned(on: bool) {
         }
     });
     layout();
+    start_edge_poll();
+}
+
+/// The sidebar holds itself open while one of its inputs has focus.
+pub fn set_hold(on: bool) {
+    with_ui(|ui| ui.hold = on);
     start_edge_poll();
 }
 
@@ -402,7 +413,8 @@ wrap_task! {
                     OUTSIDE_POLLS.with(|c| c.set(0));
                 } else if state == 2 {
                     // Open: collapse once the pointer has been outside the panel for ~300 ms.
-                    let inside = in_rows && x >= b.x && x < b.x + sw;
+                    let held = with_ui(|ui| ui.hold);
+                    let inside = held || (in_rows && x >= b.x && x < b.x + sw);
                     let n = OUTSIDE_POLLS.with(|c| {
                         c.set(if inside { 0 } else { c.get() + 1 });
                         c.get()
@@ -736,10 +748,29 @@ pub fn create_bench_view(url: &str) -> Option<BrowserView> {
     )
 }
 
+wrap_life_span_handler! {
+    struct OverlayLifeSpanHandler;
+
+    impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            if let Some(b) = browser {
+                crate::scheme::trust_browser(b.identifier());
+            }
+        }
+
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            if let Some(b) = browser {
+                crate::scheme::untrust_browser(b.identifier());
+            }
+        }
+    }
+}
+
 wrap_client! {
     pub struct OverlayClient;
 
     impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(OverlayLifeSpanHandler::new()) }
         fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(ShortcutKeyboardHandler::new()) }
     }
 }

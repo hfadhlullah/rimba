@@ -81,6 +81,7 @@
   --on-wc-close: oklch(98.5% 0.005 27);
 
   --glass: oklch(94.5% 0.022 135 / 0.80);
+  --sidebar-solid: oklch(94.5% 0.022 135);       /* sidebar: the glass colour, opaque */
   --glass-sheen: oklch(100% 0 0 / 0.30);
   --glass-strong: oklch(96% 0.016 135 / 0.96);
   --drop-over: oklch(92% 0.05 135 / 0.72);       /* glass with a moss wash, only under the pointer */
@@ -160,6 +161,7 @@
     --frame: oklch(25% 0.022 152); --frame-ink: oklch(88% 0.014 140); --frame-line: oklch(32% 0.022 152);
     --wc-hover: oklch(33% 0.024 150); --wc-close: oklch(60% 0.17 27); --on-wc-close: oklch(98% 0.005 27);
     --glass: oklch(31% 0.04 150 / 0.88);
+    --sidebar-solid: oklch(31% 0.04 150);
     --glass-sheen: oklch(100% 0 0 / 0.05);
     --glass-strong: oklch(29% 0.03 150 / 0.97);
     --drop-over: oklch(35% 0.06 140 / 0.82);
@@ -199,6 +201,7 @@
   --frame: oklch(25% 0.022 152); --frame-ink: oklch(88% 0.014 140); --frame-line: oklch(32% 0.022 152);
   --wc-hover: oklch(33% 0.024 150); --wc-close: oklch(60% 0.17 27); --on-wc-close: oklch(98% 0.005 27);
   --glass: oklch(31% 0.04 150 / 0.88);
+  --sidebar-solid: oklch(31% 0.04 150);
   --glass-sheen: oklch(100% 0 0 / 0.05);
   --glass-strong: oklch(29% 0.03 150 / 0.97);
   --drop-over: oklch(35% 0.06 140 / 0.82);
