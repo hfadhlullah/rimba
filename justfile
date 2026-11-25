@@ -27,6 +27,28 @@ build profile="debug": ui
     cp -r ui/dist target/bundle/ui
     echo "bundle ready: target/bundle/rimba"
 
+# Install a release build for daily use in ~/.local/opt/rimba-dev and add Rimba to the app
+# launcher. Re-run at the end of each phase; your data in ~/.local/share/rimba is kept. The
+# Flatpak install replaces this in phase 8.
+install-dev: (build "release")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dest="$HOME/.local/opt/rimba-dev"
+    mkdir -p "$HOME/.local/opt" "$HOME/.local/share/applications"
+    rm -rf "$dest.new" && cp -a target/bundle "$dest.new"
+    if [ -d "$dest" ]; then mv "$dest" "$dest.old"; fi
+    mv "$dest.new" "$dest" && rm -rf "$dest.old"
+    printf '%s\n' \
+      '[Desktop Entry]' 'Type=Application' 'Name=Rimba (dev)' \
+      'GenericName=Web Browser' 'Comment=Rimba development build' \
+      "Exec=$dest/rimba --ozone-platform=x11 %U" "Path=$dest" \
+      'Icon=web-browser' 'Terminal=false' 'StartupNotify=true' \
+      'Categories=Network;WebBrowser;' \
+      'MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;' \
+      > "$HOME/.local/share/applications/rimba-dev.desktop"
+    update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+    echo "installed: $dest (launcher: Rimba (dev))"
+
 # Run Rimba (X11 through XWayland). Extra args go to the app, e.g. `just run https://example.com`.
 run *args: build
     cd target/bundle && ./rimba --ozone-platform=x11 {{args}}
