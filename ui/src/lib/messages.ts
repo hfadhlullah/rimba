@@ -38,6 +38,40 @@ export type FavsList = { favs: Array<FavInfo>, };
 
 export type ToastShow = { text: string, undo: boolean, };
 
+export type BoxItemInfo = { id: number, 
+/**
+ * `image`, `link`, `quote`, `page` or `file`.
+ */
+kind: string, title: string, url: string, 
+/**
+ * A quote's text (the first 240 characters).
+ */
+text: string, host: string, 
+/**
+ * Name of the stored picture, served at `rimba://ui/_box/<name>` to Rimba's own views; or empty.
+ */
+image: string, fileSize: number, 
+/**
+ * The collection it is in; none is Unsorted.
+ */
+collection: number | null, 
+/**
+ * The stored picture's size in pixels (the Box lays cards out before they load), or 0.
+ */
+imageW: number, imageH: number, };
+
+export type BoxChanged = { count: number, recent: Array<BoxItemInfo>, added: number | null, shelfCollapsed: boolean, };
+
+export type CollectionInfo = { id: number, name: string, count: number, };
+
+export type BoxOpen = { focus: number | null, };
+
+export type BoxPage = { seq: number, cat: string, items: Array<BoxItemInfo>, more: boolean, all: number, unsorted: number, collections: Array<CollectionInfo>, focus: number | null, };
+
+export type CmdBox = { seq: number, items: Array<BoxItemInfo>, };
+
+export type HintShow = { kind: string, };
+
 export type Empty = Record<string, never>;
 
 export type CmdOpen = { mode: string, prefill: string, pinned: boolean, 
@@ -69,6 +103,12 @@ export interface Events {
   'favs.list': FavsList;
   'toast.show': ToastShow;
   'toast.hide': Empty;
+  'box.changed': BoxChanged;
+  'box.open': BoxOpen;
+  'box.page': BoxPage;
+  'box.closed': Empty;
+  'cmd.box': CmdBox;
+  'hint.show': HintShow;
   'find.open': Empty;
   'find.result': FindResult;
   'toast': Toast;

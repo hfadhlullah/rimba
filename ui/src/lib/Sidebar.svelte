@@ -13,6 +13,7 @@
   import Search from '@lucide/svelte/icons/search';
   import Tabs from './Tabs.svelte';
   import Favorites from './Favorites.svelte';
+  import Shelf from './Shelf.svelte';
   import { on, send } from './bridge';
   import type { FavInfo, TabInfo } from './messages';
 
@@ -243,6 +244,8 @@
   <Tabs {tabs} active={activeTab} {grid} />
 
   <div class="side__fill drag" aria-hidden="true" onpointerdown={dragStart} onpointermove={dragMove} onpointerup={dragEnd} onpointercancel={dragEnd} ondblclick={() => send('window.max')}></div>
+
+  <Shelf />
 
   <!-- Phase 1 test controls. They give way to Settings in phase 6. -->
   <div class="side__foot">

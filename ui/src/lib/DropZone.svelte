@@ -4,25 +4,38 @@
   import { on, send } from './bridge';
 
   // The right-edge zone. Rust shows this view when a drag reaches the page; the browser's
-  // own `drop` event delivers the item. Phase 1 only logs what it gets (the Box is phase 5).
+  // own `drop` event delivers the item and Rust saves it in the Box. On a drop the panel plays a
+  // catch (a squash and a ring pulse) and Rust keeps the zone a moment so it can finish.
   let shown = $state(false);
   let over = $state(false);
+  let caught = $state(false);
+  let caughtTimer: ReturnType<typeof setTimeout> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   type Kind = 'image' | 'link' | 'text' | 'file';
+  type Item = { kind: Kind; data: string; title: string; names: string };
 
-  function classify(dt: DataTransfer): { kind: Kind; data: string } {
+  // What the bridge accepts per kind: a picture can be a data: address with its pixels inside.
+  const LIMIT: Record<Kind, number> = { image: 2_000_000, link: 8192, text: 20_000, file: 0 };
+
+  function classify(dt: DataTransfer): Item {
     // A dragged image carries its pixels as a File as well as an <img> tag: the tag says
-    // what it is, so check it before files.
+    // what it is, so check it before files. The page's own text for it (alt) is the title.
     const html = dt.getData('text/html');
-    const img = /<img[^>]+src=["']([^"']+)["']/i.exec(html);
-    if (img) return { kind: 'image', data: img[1] };
+    const doc = html ? new DOMParser().parseFromString(html, 'text/html') : null;
+    const img = doc?.querySelector('img');
+    const src = img?.getAttribute('src');
+    if (img && src) return { kind: 'image', data: src, title: img.getAttribute('alt') ?? '', names: '' };
     if (dt.files && dt.files.length > 0) {
-      return { kind: 'file', data: Array.from(dt.files).map((f) => `${f.name} (${f.size} bytes, ${f.type || 'unknown'})`).join('; ') };
+      // The names only cross-check what Rust read from the drag itself; the paths never come from here.
+      return { kind: 'file', data: '', title: '', names: Array.from(dt.files).map((f) => f.name).join('\n') };
     }
     const uri = dt.getData('text/uri-list').split('\n').find((l) => l && !l.startsWith('#'));
-    if (uri) return { kind: 'link', data: uri.trim() };
-    return { kind: 'text', data: dt.getData('text/plain') };
+    if (uri) {
+      const text = doc?.querySelector('a')?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+      return { kind: 'link', data: uri.trim(), title: text, names: '' };
+    }
+    return { kind: 'text', data: dt.getData('text/plain'), title: '', names: '' };
   }
 
   function arm() {
@@ -36,8 +49,17 @@
     over = false;
     clearTimeout(timer);
     if (!e.dataTransfer) return;
-    const { kind, data } = classify(e.dataTransfer);
-    send('drop.item', { kind, data: data.slice(0, 2000) });
+    const { kind, data, title, names } = classify(e.dataTransfer);
+    if (kind !== 'file' && data.length > LIMIT[kind]) {
+      send('log', { msg: `drop refused: ${kind} of ${data.length} characters` });
+      return;
+    }
+    send('drop.item', { kind, data, title: title.slice(0, 300), names });
+    // The catch: the zone stays for it (Rust hides the window after ~500 ms).
+    caught = false;
+    requestAnimationFrame(() => (caught = true));
+    clearTimeout(caughtTimer);
+    caughtTimer = setTimeout(() => (caught = false), 700);
   }
 
   onMount(() => {
@@ -60,6 +82,7 @@
   class="drop"
   class:is-on={shown}
   class:is-over={over}
+  class:is-caught={caught}
   role="region"
   aria-label="Drop to save"
   ondragenter={(e) => { e.preventDefault(); over = true; }}
@@ -68,6 +91,7 @@
   ondrop={ondrop}
 >
   <div class="drop__panel">
+    <span class="drop__ring" aria-hidden="true"></span>
     <Inbox size={28} strokeWidth={1.5} />
     <span class="drop__t">Save</span>
     <span class="drop__s">Drop anything here</span>
@@ -97,6 +121,18 @@
     text-align: center;
     color: var(--ink-2);
     transition: background-color var(--t-hover) var(--ease-out), color var(--t-hover) var(--ease-out), box-shadow var(--t-hover) var(--ease-out);
+  }
+  .drop__panel { position: relative; transform-origin: 100% 50%; }
+  .drop__ring { position: absolute; inset: 0; box-shadow: inset 0 0 0 3px var(--moss); opacity: 0; pointer-events: none; }
+  /* The catch: a squash and a ring pulse (transform and opacity only). */
+  .drop.is-caught .drop__panel { animation: catchSquash 420ms var(--ease-out) 1; }
+  .drop.is-caught .drop__ring { animation: catchRing 560ms var(--ease-out) 1; }
+  @keyframes catchSquash { 0% { transform: none; } 30% { transform: scale(0.94, 1.03); } 100% { transform: none; } }
+  @keyframes catchRing { 0% { opacity: 0.9; transform: scale(0.9); } 100% { opacity: 0; transform: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    .drop.is-caught .drop__panel { animation: none; }
+    .drop.is-caught .drop__ring { animation: catchFade 560ms var(--ease-out) 1; }
+    @keyframes catchFade { 0% { opacity: 0.9; } 100% { opacity: 0; } }
   }
   .drop__t { font-size: var(--text-ui); font-weight: var(--w-bold); color: var(--ink); }
   .drop__s { font-size: var(--text-label); }

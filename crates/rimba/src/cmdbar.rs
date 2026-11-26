@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use crate::messages::{self, CmdHit, CmdOpen, CmdResults, Empty};
+use crate::messages::{self, CmdBox, CmdHit, CmdOpen, CmdResults, Empty};
 use crate::views;
 
 /// How many history rows the bar can show.
@@ -214,6 +214,7 @@ pub fn open(mode: Mode) {
     views::with_ui(|ui| ui.cmd_open = true);
     crate::tabs::emit_list();
     crate::favorites::emit(true);
+    crate::box_store::emit_cmd();
     let pinned = views::with_ui(|ui| ui.pinned);
     // "Add to Favorites" is for a normal web page (not a favorite's own tab, not a new-tab state).
     let can_fav = crate::tabs::active_normal()
@@ -342,12 +343,28 @@ pub fn fav(id: u32) {
     crate::favorites::open(id);
 }
 
+/// A saved thing was chosen: it opens the way it opens from the Box (a link or page as a tab, a
+/// picture, quote or file in the Box on that card).
+pub fn box_item(id: u32) {
+    close(false);
+    crate::box_store::open(id);
+}
+
 /// An action row: the same actions the shortcuts run.
 pub fn action(name: &str) {
     use crate::tabs::Action;
     if name == "favorite" {
         close(true);
         return crate::favorites::add_current();
+    }
+    if name == "save" {
+        close(true);
+        return crate::box_store::save_page();
+    }
+    if name == "box" {
+        // The Box takes the keyboard itself.
+        close(false);
+        return crate::boxview::open(None);
     }
     let action = match name {
         "reopen" => Action::Reopen,
@@ -363,8 +380,33 @@ pub fn action(name: &str) {
     crate::tabs::run(action);
 }
 
-/// A search for what was typed: the bar asks, the worker answers with `cmd.results`.
+/// How many saved things the bar can show.
+const BOX_ROWS: usize = 4;
+
+/// A search for what was typed: the bar asks, the worker answers with `cmd.results`, and the Box
+/// (searched here: a few hundred rows at most, a LIKE on them takes well under a millisecond
+/// per thousand) with `cmd.box`.
 pub fn query(q: &str, seq: u32) {
+    let started = Instant::now();
+    let items = crate::tabs::with_store(|s| {
+        s.box_search(rimba_store::Shelf::All, q, BOX_ROWS)
+            .unwrap_or_default()
+    })
+    .unwrap_or_default();
+    if debug() {
+        eprintln!(
+            "[box] search seq={seq} {q:?}: {} row(s) in {:.2} ms",
+            items.len(),
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    views::emit_cmd(
+        "cmd.box",
+        &messages::to_json(&CmdBox {
+            seq,
+            items: items.iter().map(crate::box_store::info).collect(),
+        }),
+    );
     if let Some(tx) = READER.lock().unwrap().as_ref() {
         let _ = tx.send(Query {
             q: q.to_string(),

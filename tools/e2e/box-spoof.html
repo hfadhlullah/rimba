@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Box spoof page</title></head>
+<body style="font:20px system-ui;margin:2rem">
+<h1>A page that only claims things</h1>
+<p>It sends hover reports for things that are not under the pointer. Nothing here saves anything.</p>
+<script>
+  // What a hostile page could do: call the same console channel the real script uses.
+  window.fake = (k, u) => console.debug('__rimba:hover__' + JSON.stringify({ k, u, t: 'claimed' }));
+  window.fakeEnd = () => console.debug('__rimba:hoverend__');
+</script>
+</body></html>

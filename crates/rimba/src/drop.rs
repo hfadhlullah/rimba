@@ -1,11 +1,17 @@
-//! Right-edge drop zone logic: show the zone when a drag reaches the page, log what the
-//! zone receives. Items are logged, not stored (storage is the Box, phase 5).
+//! Right-edge drop zone logic: show the zone when a drag reaches the page, and hand what the
+//! zone receives to the Box (`box_store.rs`): a picture, a link, text as a quote, or files.
 
 use cef::*;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 pub const MSG_DRAG_START: &str = "__rimba:dragstart__";
 pub const MSG_DRAG_EXTERNAL: &str = "__rimba:dragexternal__";
 pub const MSG_DRAG_END: &str = "__rimba:dragend__";
+
+/// How long the zone stays after a drop so the catch (a squash and a ring pulse) plays out.
+const CATCH_MS: i64 = 520;
 
 /// Injected into every page when it starts loading.
 ///
@@ -38,13 +44,54 @@ pub fn drag_started_in_page() {
 /// The page's drag ended (dropped on the page or cancelled). Moving onto the zone is not an
 /// end: the page sees `dragleave`, but the drag goes on.
 pub fn drag_ended_in_page() {
-    // The zone's own drop handler hides it after delivery; give a drop on it a moment.
-    crate::bridge::post_ui_delayed(250, || crate::views::set_drop_visible(false));
+    // The zone's own drop handler hides it after delivery; give a drop on it a moment. A drop
+    // that was just caught hides the zone itself, once the catch has played.
+    crate::bridge::post_ui_delayed(250, || {
+        if !catching() {
+            crate::views::set_drop_visible(false);
+        }
+    });
+}
+
+thread_local! {
+    static CAUGHT_AT: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+fn catching() -> bool {
+    CAUGHT_AT.with(|c| {
+        c.get()
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(CATCH_MS as u64 + 200))
+    })
+}
+
+/// The paths of the files in the drag now over the window, as CEF's drag data gives them (the
+/// web layer never supplies a path). Replaced by every new drag, taken by the drop.
+static DRAG_FILES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// A drag entered the page or the zone: remember the files in it (none for a drag of page content).
+pub fn remember_files(data: &DragData) {
+    let mut files = Vec::new();
+    if data.is_file() == 1 {
+        let mut list = CefStringList::new();
+        data.file_paths(Some(&mut list));
+        files = list.into_iter().map(PathBuf::from).collect();
+    }
+    if let Ok(mut v) = DRAG_FILES.lock() {
+        *v = files;
+    }
+}
+
+fn take_files() -> Vec<PathBuf> {
+    DRAG_FILES
+        .lock()
+        .map(|mut v| std::mem::take(&mut *v))
+        .unwrap_or_default()
 }
 
 /// A drag entered the page view (a drag from page content or from the desktop).
 pub fn drag_entered_page(data: Option<&DragData>) {
     if let Some(d) = data {
+        remember_files(d);
         let link = CefString::from(&d.link_url()).to_string();
         let frag = CefString::from(&d.fragment_text()).to_string();
         let file = d.is_file() == 1;
@@ -56,16 +103,24 @@ pub fn drag_entered_page(data: Option<&DragData>) {
     crate::bridge::post_ui(|| crate::views::set_drop_visible(true));
 }
 
-/// The zone received an item. `kind` is link, image, text or file.
-pub fn received(kind: &str, data: &str) {
-    eprintln!("[drop] RECEIVED kind={kind} data={data}");
-    crate::views::emit_sidebar(
-        "toast",
-        &crate::messages::to_json(&crate::messages::Toast {
-            text: "Saved to Unsorted".into(),
-            kind: Some(kind.into()),
-            action_id: None,
-        }),
+/// The zone received an item. `kind` is link, image, text or file; `title` is the link's text or
+/// the picture's alt text; `names` are the dropped files' names as the zone's page saw them.
+pub fn received(kind: &str, data: &str, title: &str, names: &str) {
+    eprintln!(
+        "[drop] RECEIVED kind={kind} data={}",
+        data.chars().take(200).collect::<String>()
     );
-    crate::views::set_drop_visible(false);
+    CAUGHT_AT.with(|c| c.set(Some(Instant::now())));
+    // The zone stays for the catch, then goes.
+    crate::bridge::post_ui_delayed(CATCH_MS, || crate::views::set_drop_visible(false));
+    match kind {
+        "image" => match crate::views::shown_tab() {
+            Some(tab) => crate::box_store::save_image(tab, data, title),
+            None => eprintln!("[drop] a picture was dropped with no page shown"),
+        },
+        "link" => crate::box_store::save_link(data, title),
+        "text" => crate::box_store::save_quote(data),
+        "file" => crate::box_store::save_files(take_files(), names),
+        other => eprintln!("[drop] unknown kind {other}"),
+    }
 }

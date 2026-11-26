@@ -5,7 +5,7 @@ Rust and Chromium (CEF), with the interface written in Svelte. Linux first (deve
 Fedora Kinoite with KDE on Wayland, running through XWayland).
 
 Status: **phase 1, the test build.** It proves the risky parts of the engine choice and
-measures memory. It has tabs (each tab is its own frameless window, see `docs`/`03-impl` notes), session restore, find, zoom and downloads, a command bar with history and a Favorites grid; no Box yet.
+measures memory. It has tabs (each tab is its own frameless window, see `docs`/`03-impl` notes), session restore, find, zoom and downloads, a command bar with history, a Favorites grid, and the Box (saved pictures, links, quotes, pages and files) with the Shelf.
 
 The design is in `docs/design/DESIGN.md` and `docs/design/tokens.css`.
 
@@ -41,15 +41,30 @@ tile to show it (a dot marks one loaded in the background), `Ctrl+W` unloads it,
 x or `Delete` removes it (Undo for 6 s). Drag tiles to reorder. The command bar shows them as
 tiles when empty. They are kept in the same database and come back after a restart.
 
+The Box and the Shelf: throw a picture, a link, selected text or a file from your desktop onto the
+right edge, hover a picture or link and click the quiet "Save" tab at the right edge, press `Ctrl+D`
+to save the page you are on, or choose "Save this page" in the command bar. Each save says "Saved to
+Unsorted" with Undo (6 s) and lands in the Shelf at the bottom of the sidebar: the last six saves, a
+"Shelf" toggle that folds it to a slim grip (hover the grip to peek, click to keep it open) and
+"Box N" which opens the Box. `Ctrl+B` (or "Box N", or "Open the Box" in the command bar) opens the Box over the
+tab you are on; Esc, `Ctrl+W` or `Ctrl+B` go back to the page. In the Box the saves are cards in
+categories (All, Unsorted and your own collections: "+ New"): click a card to open it (a link or
+page as a tab, a picture or quote large, a file with your system's app), `M` or a right-click moves it to
+a collection (or drag it onto a collection's name), x or `Delete` removes it (Undo for 6 s), `/` searches,
+and a card dragged onto the sidebar's tab list opens as a tab. The command bar finds saves too.
+Pictures and copies of dropped files (up to 200 MB each) are kept in `~/.local/share/rimba/box/`, a
+private folder next to the database; they work offline and web pages can never read them. Nothing is
+synced or sent anywhere.
+
 ## Layout
 
 | Path | What |
 |---|---|
-| `crates/rimba` | the app: tab windows, overlay windows, `rimba://` scheme, bridge, drop zone, extensions |
-| `crates/rimba-store` | SQLite storage (tabs, interface state, favorites, history with a full-text index) |
+| `crates/rimba` | the app: tab windows, overlay windows (sidebar, drop zone, command bar, toast, Save hint, Box), `rimba://` scheme, bridge, drop zone, saving into the Box, extensions |
+| `crates/rimba-store` | SQLite storage (tabs, interface state, favorites, history with a full-text index, the Box's items and collections) |
 | `crates/rimba-adblock` | network ad blocking on Brave's adblock engine, with tests |
 | `crates/rimba-bench` | the benchmark harness |
-| `ui/` | Svelte interface (sidebar, drop zone, command bar, toast), built to `ui/dist` and served from `rimba://ui/` |
+| `ui/` | Svelte interface (sidebar with the Shelf, drop zone, command bar, toast, Save hint, Box), built to `ui/dist` and served from `rimba://ui/` |
 | `docs/design/` | the approved design guide and tokens |
 | `tools/` | toolbox setup, bundling, filter lists, scripted checks (`tools/e2e`) |
 | `bench/` | sites, results, how the numbers are measured |

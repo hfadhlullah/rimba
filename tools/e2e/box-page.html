@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Box test page</title>
+<meta property="og:image" content="/og.png">
+<style>
+  body { font: 20px system-ui, sans-serif; margin: 2rem; background: #fbfcf8; color: #1d2a20; }
+  .row { display: flex; gap: 3rem; align-items: center; margin: 1.5rem 0; }
+  #pic { width: 320px; height: 200px; }
+  #lnk { font-size: 22px; }
+  #txt { max-width: 26rem; }
+</style></head>
+<body>
+<h1>Box test page</h1>
+<div class="row"><img id="pic" alt="A green gradient" src="/pic.png"></div>
+<div class="row"><a id="lnk" href="/other.html">Link text here</a></div>
+<p id="txt">Moss grows where the light is soft.</p>
+<input id="field" placeholder="type here">
+<script>
+  window.__keys = [];
+  addEventListener('keydown', e => window.__keys.push(e.key), true);
+</script>
+</body></html>

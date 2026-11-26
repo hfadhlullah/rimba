@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # G-13: the phase-1 scripted checks, against the current build, on a private display.
 #   toolbox run -c rimba-dev env BITWARDEN_DIR=<unpacked extension> E2E_TMP=<dir> tools/e2e/phase1.sh
-# Runs g03-nav, g05-hold (unpinned), g-bridge, the typed rimba:// check, g07-drop, g07-file and the
+# Runs g03-nav, g05-hold (unpinned), g-bridge, the typed rimba:// check, g07-drop, g07-file (both also
+# check that the drop was really saved into the Box: RIMBA_DATA is the profile) and the
 # Bitwarden fresh start three times with the slow-start page. Everything runs on :95 with Openbox.
 set -u
 R="$(cd "$(dirname "$0")/../.." && pwd)"; T="${E2E_TMP:-$R/target/e2e-tmp}"; mkdir -p "$T"; OUT="${OUT:-$T/phase1-out}"; mkdir -p "$OUT"
@@ -25,8 +26,8 @@ echo "### g03-nav";   EXT=0 start http://localhost:8124/index.html; node g03-nav
 echo "### g05-hold (sidebar not pinned)"; EXT=0 start http://localhost:8124/index.html; node g05-hold.mjs "$OUT"; stop
 echo "### g-bridge";  EXT=0 start http://localhost:8124/bridge-attack.html; RIMBA_LOG="$LOG" node g-bridge.mjs; stop
 echo "### typed rimba://"; EXT=0 start http://localhost:8124/index.html; node g-typed-rimba.mjs; stop
-echo "### g07-drop";  EXT=0 start http://localhost:8124/drag.html; RIMBA_LOG="$LOG" node g07-drop.mjs "$OUT"; stop
-echo "### g07-file";  EXT=0 start http://localhost:8124/drag.html; RIMBA_LOG="$LOG" node g07-file.mjs "$OUT"; stop
+echo "### g07-drop";  EXT=0 start http://localhost:8124/drag.html; RIMBA_LOG="$LOG" RIMBA_DATA="$D" node g07-drop.mjs "$OUT"; stop
+echo "### g07-file";  EXT=0 start http://localhost:8124/drag.html; RIMBA_LOG="$LOG" RIMBA_DATA="$D" node g07-file.mjs "$OUT"; stop
 if [ -n "${BITWARDEN_DIR:-}" ]; then
   for k in 1 2 3; do EXT=1 WAIT=12 start http://localhost:8124/index.html
     echo "bitwarden fresh start $k: page title: $(title localhost:8124) | workaround fired: $(grep -a -c 'first navigation did not start' "$LOG")"; stop; done

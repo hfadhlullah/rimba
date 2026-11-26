@@ -212,3 +212,110 @@ export async function visibility() {
   }
   return out;
 }
+
+// ---- helpers added for the Box checks (g25, g26, shots-box) ----
+import { execFileSync } from 'node:child_process';
+
+/** First visible window with this name (an overlay's title, e.g. "Rimba toast"), or ''. */
+export const named = (name) => sh(`xdotool search --onlyvisible --name "${name}" 2>/dev/null || true`).split('\n').filter(Boolean)[0] || '';
+
+/** The visible tab window (not one of the overlays). */
+export function mainWin() {
+  for (const id of sh('xdotool search --onlyvisible --name .').split('\n').filter(Boolean)) {
+    if (/^Rimba (command bar|sidebar|drop zone|toast|hint|Box)$/.test(sh(`xdotool getwindowname ${id} 2>/dev/null || true`))) continue;
+    const m = /Geometry: (\d+)x(\d+)/.exec(sh(`xdotool getwindowgeometry ${id}`));
+    if (m && +m[1] > 400 && +m[2] > 300 && /IsViewable/.test(sh(`xwininfo -id ${id} 2>&1 || true`))) return id;
+  }
+  throw new Error('no Rimba window');
+}
+
+/** Rows of `sql` from the database under XDG_DATA_HOME `data` (read only, safe while Rimba runs). */
+export function dbRows(data, sql) {
+  const code = "import sqlite3,sys,json;c=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True);print(json.dumps([list(r) for r in c.execute(sys.argv[2])]))";
+  return JSON.parse(execFileSync('python3', ['-I', '-c', code, join(data, 'rimba/rimba.db'), sql], { encoding: 'utf8' }));
+}
+
+/** A DevTools session kept open on a view (emulation lasts as long as it does). */
+export async function attach(match) {
+  const t = (await targets()).find((x) => x.url.includes(match));
+  if (!t) throw new Error(`no target matching ${match}`);
+  const ws = new globalThis.WebSocket(t.webSocketDebuggerUrl);
+  await new Promise((r) => (ws.onopen = r));
+  let n = 0;
+  const call = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = ++n;
+      const on = (m) => {
+        const d = JSON.parse(m.data);
+        if (d.id === id) { ws.removeEventListener('message', on); resolve(d.result); }
+      };
+      ws.addEventListener('message', on);
+      ws.send(JSON.stringify({ id, method, params }));
+      setTimeout(() => reject(new Error(`cdp timeout: ${method}`)), 8000);
+    });
+  return {
+    call,
+    eval: async (expression) => (await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }))?.result?.value,
+    emulate: (features) => call('Emulation.setEmulatedMedia', { features }),
+    close: () => ws.close(),
+  };
+}
+
+/** Make a PNG with ImageMagick. */
+export function makePng(path, size, from, to) {
+  execFileSync('magick', ['-size', size, `gradient:${from}-${to}`, path]);
+}
+
+// ---- helpers added for the Box page checks (g27, g28, shots-box) ----
+import { writeFileSync, copyFileSync, chmodSync } from 'node:fs';
+
+/** The Box's window (visible only while the Box is open), or ''. */
+export const boxWin = () => named('Rimba Box');
+
+/** Screen position of an element of a view: the view's window origin plus its box. */
+export async function screenOfEl(s, win, selector, nth = 0) {
+  const r = await s.eval(`(() => { const r = document.querySelectorAll(${JSON.stringify(selector)})[${nth}].getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()`);
+  const g = geometry(win);
+  return { x: Math.round(g.x + r[0] + r[2] / 2), y: Math.round(g.y + r[1] + r[3] / 2), w: r[2], h: r[3] };
+}
+
+/** A real drag between two screen points, in small steps (XDND needs real motion). */
+export async function dragBetween(from, to, steps = 14) {
+  move(from.x, from.y); await sleep(200);
+  sh('xdotool mousedown 1'); await sleep(150);
+  for (let i = 1; i <= 5; i++) { move(from.x + i * 3, from.y + i * 2); await sleep(30); }
+  for (let i = 1; i <= steps; i++) { move(from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps); await sleep(45); }
+  // Let the target answer the last position before the button goes up (XDND is a handshake).
+  move(to.x + 1, to.y); await sleep(150); move(to.x, to.y); await sleep(700);
+  sh('xdotool mouseup 1');
+}
+
+/** Insert rows into a running or stopped Rimba's database (python's sqlite3, a write connection). */
+export function seedRows(data, rows) {
+  const code = "import sqlite3,sys,json;c=sqlite3.connect(sys.argv[1],timeout=20);c.executemany('INSERT INTO box_items (kind,title,url,text,source_host,image,file_name,file_size,collection_id,added_ms) VALUES (?,?,?,?,?,?,?,?,?,?)',[tuple(r) for r in json.load(sys.stdin)]);c.commit()";
+  execFileSync('python3', ['-I', '-c', code, join(data, 'rimba/rimba.db')], { input: JSON.stringify(rows), encoding: 'utf8' });
+}
+
+/** Run any SQL (statements, no result) on the database. */
+export function dbExec(data, sql) {
+  const code = "import sqlite3,sys;c=sqlite3.connect(sys.argv[1],timeout=20);c.executescript(sys.argv[2]);c.commit()";
+  execFileSync('python3', ['-I', '-c', code, join(data, 'rimba/rimba.db'), sql], { encoding: 'utf8' });
+}
+
+/** A fake xdg-open that writes what it was given to `log`; returns the directory to put first in PATH. */
+export function fakeXdgOpen(dir, log) {
+  mkdirSync(dir, { recursive: true });
+  const bin = join(dir, 'xdg-open');
+  writeFileSync(bin, `#!/bin/sh\necho "$@" >> ${log}\n`);
+  chmodSync(bin, 0o755);
+  return dir;
+}
+
+/** Copy `from` into the box folder under a stored-looking name and return the name. */
+export function storeCopy(data, from, name) {
+  const dir = join(data, 'rimba/box');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  copyFileSync(from, join(dir, name));
+  chmodSync(join(dir, name), 0o600);
+  return name;
+}

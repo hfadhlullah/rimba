@@ -25,6 +25,7 @@ fn mime_for(path: &str) -> &'static str {
         "svg" => "image/svg+xml",
         "woff2" => "font/woff2",
         "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
         _ => "application/octet-stream",
     }
 }
@@ -65,7 +66,7 @@ fn status_handler(status: i32, mime: &str, stream: StreamReader) -> ResourceHand
     )
 }
 
-/// Browser ids of Rimba's own views (sidebar, drop zone). Only these may use `rimba://`:
+/// Browser ids of Rimba's own views (sidebar, drop zone, command bar, toast, hint, Box). Only these may use `rimba://`:
 /// a web page can request any `rimba://` URL with an `<img>` or a `no-cors` fetch, so the
 /// check is on the calling browser, never on the URL.
 static TRUSTED_BROWSERS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
@@ -116,6 +117,15 @@ wrap_scheme_handler_factory! {
             if let Some(cmd) = path.strip_prefix("_bridge/") {
                 crate::bridge::handle(cmd, &query);
                 return respond(200, "application/json", b"{\"ok\":true}".to_vec());
+            }
+
+            // A picture saved in the Box: only a stored file's own name, only for Rimba's views
+            // (the check above), never a path.
+            if let Some(name) = path.strip_prefix("_box/") {
+                return match crate::box_store::resolve(name).and_then(|p| std::fs::read(p).ok()) {
+                    Some(bytes) => respond(200, mime_for(name), bytes),
+                    None => respond(404, "text/plain", b"not found".to_vec()),
+                };
             }
 
             let rel = if path.is_empty() { "index.html" } else { path.as_str() };

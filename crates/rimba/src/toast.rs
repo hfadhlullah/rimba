@@ -55,6 +55,10 @@ pub fn undo() {
     if let Some(run) = action {
         run();
     }
+    // Clicking Undo gave the toast the keyboard: with the Box open it goes back to the Box.
+    if crate::boxview::is_open() {
+        crate::tabs::refocus();
+    }
 }
 
 /// Hide the toast; what it could undo stays done.

@@ -1,4 +1,4 @@
-//! The page view, the overlay views (sidebar, drop zone, command bar), and their geometry.
+//! The page view, the overlay views (sidebar, drop zone, command bar, toast, Save hint, Box), and their geometry.
 //!
 //! Everything here runs on the CEF UI thread; the state lives in a thread-local.
 //!
@@ -24,6 +24,8 @@ const DROP_MAX_H: i32 = 360;
 const TOAST_W: i32 = 380;
 const TOAST_H: i32 = 52;
 const TOAST_BOTTOM: i32 = 32;
+pub const HINT_W: i32 = 52;
+const HINT_H: i32 = 72;
 
 /// Gap between a pinned sidebar and the page (DESIGN.md: sidebar + 24px gutter).
 pub const PINNED_GUTTER: i32 = 24;
@@ -50,6 +52,16 @@ pub struct Ui {
     pub toast: Option<BrowserView>,
     pub toast_win: Option<Window>,
     pub toast_open: bool,
+    /// The Save hint's window and page; `hint_open` while it is shown, `hint_y` where the
+    /// pointer was (screen y) when it was last placed.
+    pub hint: Option<BrowserView>,
+    pub hint_win: Option<Window>,
+    pub hint_open: bool,
+    pub hint_y: Option<i32>,
+    /// The Box's window and page; `box_open` while it is shown over the tab window.
+    pub box_view: Option<BrowserView>,
+    pub box_win: Option<Window>,
+    pub box_open: bool,
     pub expanded: bool,
     pub pinned: bool,
     pub drop_visible: bool,
@@ -347,6 +359,167 @@ pub fn hide_toast_window() {
     }
 }
 
+/// The hint's window: flush with the right edge of the tab window, level with the pointer
+/// (kept inside the window).
+fn hint_rect(ui: &Ui) -> Rect {
+    let b = win_bounds(ui);
+    let mid = ui.hint_y.unwrap_or(b.y + b.height / 2) - b.y;
+    let top = (mid - HINT_H / 2).clamp(8, (b.height - HINT_H - 8).max(8));
+    Rect {
+        x: b.x + b.width - HINT_W,
+        y: b.y + top,
+        width: HINT_W,
+        height: HINT_H,
+    }
+}
+
+/// Whether the hint may show now: not in fullscreen or minimised, not during a drag, not with the
+/// command bar open.
+fn hint_allowed(ui: &Ui) -> bool {
+    overlays_allowed(ui) && !ui.drop_visible && !ui.cmd_open && !ui.box_open
+}
+
+/// Keep a shown hint on the tab window; one that may not show any more is withdrawn.
+fn place_hint(ui: &mut Ui) {
+    if !ui.hint_open {
+        return;
+    }
+    let Some(hw) = ui.hint_win.clone() else {
+        return;
+    };
+    if !hint_allowed(ui) {
+        hw.hide();
+        ui.hint_open = false;
+        return;
+    }
+    let rect = hint_rect(ui);
+    hw.set_bounds(Some(&rect));
+    crate::platform::place_window(&hw, &rect);
+}
+
+/// Show the hint level with the pointer (`pointer_y` is its screen y). False when it may not show.
+pub fn show_hint_window(pointer_y: Option<i32>) -> bool {
+    let shown = with_ui(|ui| {
+        if !hint_allowed(ui) {
+            return None;
+        }
+        let hw = ui.hint_win.clone()?;
+        let newly = !ui.hint_open;
+        ui.hint_open = true;
+        ui.hint_y = pointer_y;
+        Some((hw, hint_rect(ui), ui.window.clone(), newly))
+    });
+    let Some((hw, rect, active, newly)) = shown else {
+        return false;
+    };
+    hw.set_bounds(Some(&rect));
+    show_overlay(&hw, active.as_ref());
+    crate::platform::place_window(&hw, &rect);
+    hw.bring_to_top();
+    if newly {
+        // Mapping a window can move the keyboard to it: give it back to the page.
+        crate::tabs::refocus();
+        crate::bridge::post_ui_delayed(80, crate::tabs::refocus);
+    }
+    true
+}
+
+pub fn hide_hint_window() {
+    let hw = with_ui(|ui| {
+        ui.hint_open = false;
+        ui.hint_win.clone()
+    });
+    if let Some(w) = hw {
+        w.hide();
+    }
+}
+
+/// The Box's window: the whole shown tab window, less the pinned sidebar's strip.
+fn box_rect(ui: &Ui) -> Rect {
+    let b = win_bounds(ui);
+    Rect {
+        x: b.x + ui.push,
+        y: b.y,
+        width: (b.width - ui.push).max(1),
+        height: b.height,
+    }
+}
+
+/// Keep an open Box on the tab window; one whose tab window went fullscreen or minimised closes.
+fn place_box(ui: &Ui) {
+    if !ui.box_open {
+        return;
+    }
+    let Some(bw) = &ui.box_win else { return };
+    if !overlays_allowed(ui) {
+        crate::bridge::post_ui(|| crate::boxview::close(false));
+        return;
+    }
+    let rect = box_rect(ui);
+    bw.set_bounds(Some(&rect));
+    crate::platform::place_window(bw, &rect);
+}
+
+/// Map the Box over the tab window and give it the keyboard. False when it cannot be shown (no
+/// window yet, or the tab window is fullscreen or minimised).
+pub fn show_box() -> bool {
+    let shown = with_ui(|ui| {
+        if !overlays_allowed(ui) {
+            return None;
+        }
+        let win = ui.box_win.clone()?;
+        ui.box_open = true;
+        Some((win, ui.box_view.clone(), box_rect(ui)))
+    });
+    let Some((win, view, rect)) = shown else {
+        return false;
+    };
+    win.show();
+    crate::platform::set_skip_taskbar(&win, true);
+    crate::platform::set_above(&win, true);
+    win.set_bounds(Some(&rect));
+    crate::platform::place_window(&win, &rect);
+    win.bring_to_top();
+    win.activate();
+    if let Some(view) = view {
+        view.request_focus();
+        if let Some(h) = view.browser().and_then(|b| b.host()) {
+            h.set_focus(1);
+        }
+    }
+    layout();
+    raise_above_box();
+    true
+}
+
+/// What belongs above the Box: the sidebar while it is out, a toast on screen. Called whenever
+/// the Box has been raised (it is shown, or given the keyboard).
+pub fn raise_above_box() {
+    let (sb, tw) = with_ui(|ui| {
+        let sidebar_out = (ui.slide > 0.0 || ui.expanded || ui.pinned) && overlays_allowed(ui);
+        (
+            sidebar_out.then(|| ui.sidebar_win.clone()).flatten(),
+            ui.toast_open.then(|| ui.toast_win.clone()).flatten(),
+        )
+    });
+    if let Some(w) = sb {
+        w.bring_to_top();
+    }
+    if let Some(w) = tw {
+        w.bring_to_top();
+    }
+}
+
+pub fn hide_box_window() {
+    let bw = with_ui(|ui| {
+        ui.box_open = false;
+        ui.box_win.clone()
+    });
+    if let Some(w) = bw {
+        w.hide();
+    }
+}
+
 /// Recompute and apply every window's bounds. Called on resize, pin and drop-zone changes.
 pub fn layout() {
     let (sidebar_event, pushed) = with_ui(|ui| {
@@ -383,6 +556,8 @@ pub fn layout() {
         }
         place_cmd(ui);
         place_toast(ui);
+        place_hint(ui);
+        place_box(ui);
         (
             ui.sidebar.clone().map(|v| {
                 (
@@ -565,6 +740,9 @@ pub fn set_drop_visible(on: bool) {
         changed
     });
     if changed {
+        if on {
+            crate::hint::hide();
+        }
         layout();
         if let Some(view) = with_ui(|ui| ui.drop.clone()) {
             emit(
@@ -670,6 +848,18 @@ pub fn emit_cmd(name: &str, json: &str) {
     }
 }
 
+pub fn emit_box(name: &str, json: &str) {
+    if let Some(view) = with_ui(|ui| ui.box_view.clone()) {
+        emit(&view, name, json);
+    }
+}
+
+pub fn emit_hint(name: &str, json: &str) {
+    if let Some(view) = with_ui(|ui| ui.hint.clone()) {
+        emit(&view, name, json);
+    }
+}
+
 pub fn emit_toast(name: &str, json: &str) {
     if let Some(view) = with_ui(|ui| ui.toast.clone()) {
         emit(&view, name, json);
@@ -697,6 +887,9 @@ pub fn shown_tab() -> Option<u32> {
 
 /// `window` is now the shown tab window (or the empty window) with `page` in it.
 pub fn set_active(window: Option<&Window>, page: Option<&BrowserView>, id: Option<u32>) {
+    crate::hint::hide();
+    // Another tab is shown: the Box leaves (the tab's own refocus gives the keyboard back).
+    crate::boxview::dismiss();
     with_ui(|ui| {
         ui.window = window.cloned();
         ui.page = page.cloned();
@@ -794,6 +987,9 @@ wrap_load_handler! {
                     crate::tabs::on_load_start(self.tab, transition.get_raw());
                 }
                 f.execute_java_script(Some(&CefString::from(crate::drop::DRAG_SCRIPT)), None, 0);
+                if f.is_main() == 1 {
+                    f.execute_java_script(Some(&CefString::from(crate::hint::HINT_SCRIPT)), None, 0);
+                }
             }
         }
 
@@ -841,14 +1037,27 @@ wrap_display_handler! {
             _source: Option<&CefString>,
             _line: i32,
         ) -> i32 {
-            // Drag start/end reported by the script injected into every page.
+            // What the scripts injected into every page report: drag start and end, what is
+            // hovered, and the answer to Ctrl+D's og:image question.
             let text = message.map(|m| m.to_string()).unwrap_or_default();
-            match Some(text.as_str()) {
-                Some(crate::drop::MSG_DRAG_START) => { crate::drop::drag_started_in_page(); 1 }
-                Some(crate::drop::MSG_DRAG_EXTERNAL) => { crate::drop::drag_external_entered_page(); 1 }
-                Some(crate::drop::MSG_DRAG_END) => { crate::drop::drag_ended_in_page(); 1 }
-                _ => 0,
+            let tab = self.tab;
+            if text == crate::drop::MSG_DRAG_START { crate::drop::drag_started_in_page(); return 1; }
+            if text == crate::drop::MSG_DRAG_EXTERNAL { crate::drop::drag_external_entered_page(); return 1; }
+            if text == crate::drop::MSG_DRAG_END { crate::drop::drag_ended_in_page(); return 1; }
+            if let Some(json) = text.strip_prefix(crate::hint::MSG_HOVER) {
+                let json = json.to_string();
+                crate::bridge::post_ui(move || crate::hint::reported(tab, &json));
+                return 1;
             }
+            if text == crate::hint::MSG_HOVER_END {
+                crate::bridge::post_ui(move || crate::hint::ended(tab));
+                return 1;
+            }
+            if text.starts_with(crate::box_store::MSG_OG) {
+                crate::bridge::post_ui(move || crate::box_store::og_reported(tab, &text));
+                return 1;
+            }
+            0
         }
 
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
@@ -1136,6 +1345,25 @@ wrap_drag_handler! {
     }
 }
 
+// The drop zone sees a drag of desktop files enter it: that is where their real paths come from.
+wrap_drag_handler! {
+    struct ZoneDragHandler;
+
+    impl DragHandler {
+        fn on_drag_enter(
+            &self,
+            _browser: Option<&mut Browser>,
+            drag_data: Option<&mut DragData>,
+            _mask: DragOperationsMask,
+        ) -> i32 {
+            if let Some(d) = drag_data {
+                crate::drop::remember_files(d);
+            }
+            0
+        }
+    }
+}
+
 wrap_client! {
     pub struct PageClient {
         tab: u32,
@@ -1231,6 +1459,16 @@ wrap_life_span_handler! {
 }
 
 wrap_client! {
+    pub struct DropClient;
+
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(OverlayLifeSpanHandler::new()) }
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(ShortcutKeyboardHandler::new()) }
+        fn drag_handler(&self) -> Option<DragHandler> { Some(ZoneDragHandler::new()) }
+    }
+}
+
+wrap_client! {
     pub struct OverlayClient;
 
     impl Client {
@@ -1264,6 +1502,49 @@ wrap_keyboard_handler! {
                 _ => 0,
             }
         }
+    }
+}
+
+// The Box takes the shortcuts that make sense over a page it covers: Ctrl+B and Ctrl+W leave it,
+// Ctrl+T, Ctrl+L, Ctrl+Tab and Ctrl+1..9 do what they do anywhere (the tab that is shown then
+// replaces the Box), Ctrl+Q quits. Ctrl+D, Ctrl+F, Ctrl+S and the zoom keys are for the page.
+wrap_keyboard_handler! {
+    struct BoxKeyboardHandler;
+
+    impl KeyboardHandler {
+        fn on_pre_key_event(
+            &self,
+            _browser: Option<&mut Browser>,
+            event: Option<&KeyEvent>,
+            _os_event: Option<&mut sys::XEvent>,
+            _is_keyboard_shortcut: Option<&mut i32>,
+        ) -> i32 {
+            let Some(event) = event else { return 0 };
+            if event.type_ != KeyEventType::RAWKEYDOWN {
+                return 0;
+            }
+            use crate::tabs::Action;
+            match crate::tabs::action_for_key(event) {
+                Some(Action::CloseTab | Action::Box) => {
+                    crate::bridge::post_ui(|| crate::boxview::close(true));
+                    1
+                }
+                Some(a @ (Action::NewTab | Action::EditAddress | Action::Quit | Action::Next | Action::Prev | Action::Nth(_))) => {
+                    crate::bridge::post_ui(move || crate::tabs::dispatch(a));
+                    1
+                }
+                _ => 0,
+            }
+        }
+    }
+}
+
+wrap_client! {
+    pub struct BoxClient;
+
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(OverlayLifeSpanHandler::new()) }
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(BoxKeyboardHandler::new()) }
     }
 }
 
@@ -1374,10 +1655,11 @@ pub fn create_plain_view(url: &str) -> Option<BrowserView> {
 pub(crate) fn create_overlay_view(kind: Overlay) -> Option<BrowserView> {
     // Chrome style allows one BrowserView per window (the page); overlays use Alloy style.
     let route = kind.route();
-    let mut client = if kind == Overlay::Cmd {
-        CmdClient::new()
-    } else {
-        OverlayClient::new()
+    let mut client = match kind {
+        Overlay::Cmd => CmdClient::new(),
+        Overlay::Drop => DropClient::new(),
+        Overlay::Box => BoxClient::new(),
+        _ => OverlayClient::new(),
     };
     let mut delegate = ChromeBrowserViewDelegate::new(RuntimeStyle::ALLOY);
     let settings = BrowserSettings {
@@ -1418,6 +1700,14 @@ pub fn overlay_window_ready(kind: Overlay, window: Window, view: Option<BrowserV
             ui.toast_win = Some(window);
             ui.toast = view;
         }
+        Overlay::Hint => {
+            ui.hint_win = Some(window);
+            ui.hint = view;
+        }
+        Overlay::Box => {
+            ui.box_win = Some(window);
+            ui.box_view = view;
+        }
     });
 }
 
@@ -1428,6 +1718,8 @@ pub enum Overlay {
     Drop,
     Cmd,
     Toast,
+    Hint,
+    Box,
 }
 
 impl Overlay {
@@ -1437,21 +1729,25 @@ impl Overlay {
             Overlay::Drop => "dropzone",
             Overlay::Cmd => "cmdbar",
             Overlay::Toast => "toast",
+            Overlay::Hint => "hint",
+            Overlay::Box => "box",
         }
     }
 }
 
 /// Close the overlay windows (at quit).
 pub fn close_overlays() {
-    let (a, b, c, d) = with_ui(|ui| {
+    let (a, b, c, d, e, f) = with_ui(|ui| {
         (
             ui.sidebar_win.take(),
             ui.drop_win.take(),
             ui.cmd_win.take(),
             ui.toast_win.take(),
+            ui.hint_win.take(),
+            ui.box_win.take(),
         )
     });
-    for w in [a, b, c, d].into_iter().flatten() {
+    for w in [a, b, c, d, e, f].into_iter().flatten() {
         w.close();
     }
 }

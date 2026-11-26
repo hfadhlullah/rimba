@@ -4,6 +4,8 @@
 #![allow(clippy::collapsible_if, clippy::type_complexity)]
 
 mod app;
+mod box_store;
+mod boxview;
 mod bridge;
 mod cmdbar;
 mod downloads;
@@ -11,6 +13,7 @@ mod drop;
 mod essentials;
 mod extensions;
 mod favorites;
+mod hint;
 mod messages;
 mod platform;
 mod scheme;

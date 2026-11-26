@@ -210,6 +210,8 @@ wrap_window_delegate! {
                 views::Overlay::Drop => Size { width: views::DROP_W, height: 360 },
                 views::Overlay::Cmd => Size { width: 640, height: 120 },
                 views::Overlay::Toast => Size { width: 380, height: 52 },
+                views::Overlay::Hint => Size { width: views::HINT_W, height: 72 },
+                views::Overlay::Box => Size { width: 1280, height: 800 },
             }
         }
     }
@@ -232,6 +234,8 @@ wrap_window_delegate! {
                 views::Overlay::Drop => "Rimba drop zone",
                 views::Overlay::Cmd => "Rimba command bar",
                 views::Overlay::Toast => "Rimba toast",
+                views::Overlay::Hint => "Rimba hint",
+                views::Overlay::Box => "Rimba Box",
             })));
             // Never listed: not in the taskbar, not in the pager.
             crate::platform::set_skip_taskbar(window, true);
@@ -255,13 +259,15 @@ wrap_window_delegate! {
     }
 }
 
-/// Create the sidebar, drop-zone, command-bar and toast windows (not shown).
+/// Create the sidebar, drop-zone, command-bar, toast, hint and Box windows (not shown).
 pub fn create_overlay_windows() {
     for kind in [
         views::Overlay::Sidebar,
         views::Overlay::Drop,
         views::Overlay::Cmd,
         views::Overlay::Toast,
+        views::Overlay::Hint,
+        views::Overlay::Box,
     ] {
         let Some(view) = views::create_overlay_view(kind) else {
             continue;
@@ -330,6 +336,7 @@ pub fn open_main_window() {
         crate::app::start_arg(),
         crate::app::DEFAULT_URL,
     );
+    crate::box_store::init();
     views::with_ui(|ui| ui.pinned = startup.pinned);
     create_overlay_windows();
     match &startup.active {

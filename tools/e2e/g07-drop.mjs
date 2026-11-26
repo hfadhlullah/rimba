@@ -1,7 +1,10 @@
-// G-07: drag an image, a link and selected text from the page onto the right-edge zone.
+// G-07: drag an image, a link and selected text from the page onto the right-edge zone, and
+// (phase 5) check each was really saved into the Box: a row in the database and, for the picture,
+// its stored file. RIMBA_DATA is the profile the app runs on (phase1.sh sets it).
 // Usage: node g07-drop.mjs <outdir>   (the app must show http://localhost:8123/drag.html)
-import { sh, sleep, cdp, windowId, geometry, move, shot, check } from './lib.mjs';
-import { readFileSync } from 'node:fs';
+import { sh, sleep, cdp, windowId, geometry, move, shot, check, dbRows } from './lib.mjs';
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 const out = process.argv[2] || '.';
 const wid = windowId();
@@ -34,6 +37,8 @@ async function dragTo(from, label, snap) {
   return got;
 }
 
+const data = process.env.RIMBA_DATA;
+const items = () => (data ? dbRows(data, 'SELECT kind, title, url, text, source_host, image FROM box_items ORDER BY id') : []);
 const img = await rect('#pic');
 const lnk = await rect('#lnk');
 await dragTo(img, 'image', 'g07-zone-image.png');
@@ -44,3 +49,16 @@ const txt = await rect('#txt');
 move(g.x + txt[0], g.y + txt[1]); await sleep(200);
 sh('xdotool click --repeat 3 --delay 80 1'); await sleep(400);
 await dragTo(txt, 'selected text', 'g07-zone-text.png');
+
+if (data) {
+  await sleep(1500);
+  const rows = items();
+  const pic = rows.find((r) => r[0] === 'image');
+  check('the dropped picture is saved into the Box (a row, titled with its alt text)', !!pic && pic[1] === 'sample', JSON.stringify(pic));
+  check('...with its picture stored in box/', !!pic && pic[5] !== '' && existsSync(join(data, 'rimba/box', pic[5])), pic?.[5] ?? '');
+  const lnk = rows.find((r) => r[0] === 'link');
+  check('the dropped link is saved with its text as the title', !!lnk && lnk[1] === 'A link to example.com' && lnk[2] === 'https://example.com/some/page', JSON.stringify(lnk));
+  const quote = rows.find((r) => r[0] === 'quote');
+  check('the dropped text is saved as a quote with the source host', !!quote && quote[3] === 'Moss grows where the light is soft.' && quote[4] === 'localhost', JSON.stringify(quote));
+  check('nothing else was saved', rows.length === 3, `${rows.length} rows`);
+}

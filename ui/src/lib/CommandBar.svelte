@@ -10,16 +10,24 @@
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import Clock from '@lucide/svelte/icons/clock';
   import Star from '@lucide/svelte/icons/star';
+  import Inbox from '@lucide/svelte/icons/inbox';
+  import Box from '@lucide/svelte/icons/box';
+  import ImageIcon from '@lucide/svelte/icons/image';
+  import LinkIcon from '@lucide/svelte/icons/link';
+  import Quote from '@lucide/svelte/icons/quote';
+  import Bookmark from '@lucide/svelte/icons/bookmark';
+  import File from '@lucide/svelte/icons/file';
   import { on, send } from './bridge';
-  import type { CmdHit, FavInfo, TabInfo } from './messages';
+  import type { BoxItemInfo, CmdHit, FavInfo, TabInfo } from './messages';
   import { glyphColor, hostOf, letterOf } from './glyph';
+  import { itemTitle, kindLabel } from './box';
 
   // The command bar (DESIGN.md "Command bar"): Ctrl+T opens it for a new tab, Ctrl+L for this
   // tab. It is a window of its own, created hidden; Rust shows it once this page has rendered
   // the open and reported its height. Open tabs are matched here from `tabs.list`, history rows
   // come from Rust (`cmd.results`), and only the answer to the newest question is shown.
 
-  type Kind = 'go' | 'fav' | 'tab' | 'history' | 'action' | 'search';
+  type Kind = 'go' | 'fav' | 'tab' | 'box' | 'history' | 'action' | 'search';
   type Row = {
     key: string;
     kind: Kind;
@@ -42,15 +50,20 @@
     { name: 'find', title: 'Find in page', meta: 'Ctrl+F', icon: Search },
     { name: 'zoom-in', title: 'Zoom in', meta: 'Ctrl+Plus', icon: ZoomIn },
     { name: 'zoom-out', title: 'Zoom out', meta: 'Ctrl+Minus', icon: ZoomOut },
-    { name: 'zoom-reset', title: 'Reset zoom', meta: 'Ctrl+0', icon: RotateCcw }
+    { name: 'zoom-reset', title: 'Reset zoom', meta: 'Ctrl+0', icon: RotateCcw },
+    // The last two, so the empty bar (which shows the first few) is as it was: found by typing "box" or "save".
+    { name: 'box', title: 'Open the Box', meta: 'Ctrl+B', icon: Box },
+    { name: 'save', title: 'Save this page', meta: 'Ctrl+D', icon: Inbox }
   ];
 
-  // Tabs and actions the empty bar shows (4 and 3 fit the 60% cap of an 800 px window); typing shows up to 4 tabs.
-  // With the Favorites tile row on top it shows 3 tabs and 2 actions, which still fit.
-  const EMPTY_ACTIONS = 3;
-  const TAB_ROWS = 4;
+  // Typing shows up to 4 tabs and 4 saved things; the empty bar's lists are capped by CAPS below.
+  const TAB_ROWS = 4; // tabs listed while typing
   const TILE_ROWS = 10; // tiles in the row (52 px and a gap each, in 640 px)
   const FAV_ROWS = 3; // favorites listed while typing
+  // What the empty bar lists, [tabs, saves, actions], so it still fits at 800 px without
+  // scrolling. With no saves it is as it was; with saves it makes room for the newest of them.
+  const CAPS = { tiles: [3, 0, 2], tilesSaves: [2, 1, 1], plain: [4, 0, 3], plainSaves: [3, 2, 1] };
+  const BOX_TYPING = 4; // saved things listed while typing
 
   let mode = $state<'new' | 'here'>('new');
   let query = $state('');
@@ -62,6 +75,8 @@
   let favs = $state<FavInfo[]>([]);
   let canFav = $state(false);
   let history = $state<CmdHit[]>([]);
+  let recent = $state<BoxItemInfo[]>([]); // the newest saves (the empty bar)
+  let boxHits = $state<BoxItemInfo[]>([]); // what the Box found for the text
   let sel = $state(0);
   let seq = 0;
   let armed = false;
@@ -130,7 +145,9 @@
       .sort((a, b) => a.r - b.r || a.i - b.i)
       .map(({ t }) => t);
     // The empty bar keeps this tab in its few rows (it replaces the last one).
-    const tabLimit = tiles ? TAB_ROWS - 1 : TAB_ROWS;
+    const saves = !typing && recent.length > 0;
+    const [tabCap, boxCap, actionCap] = CAPS[`${tiles ? 'tiles' : 'plain'}${saves ? 'Saves' : ''}` as keyof typeof CAPS];
+    const tabLimit = typing ? TAB_ROWS : tabCap;
     const head = found.slice(0, tabLimit);
     const here = found.find((t) => t.id === activeTab);
     if (!typing && here && !head.includes(here)) head[tabLimit - 1] = here;
@@ -148,6 +165,22 @@
         })
       );
     out.push(...tabRows);
+    // Saved things: the newest while the field is empty, what the Box found while typing.
+    const boxIcon = { image: ImageIcon, link: LinkIcon, quote: Quote, page: Bookmark, file: File } as Record<string, typeof Globe>;
+    (typing ? boxHits : recent)
+      .slice(0, typing ? BOX_TYPING : boxCap)
+      .forEach((b) =>
+        out.push({
+          key: `b${b.id}`,
+          kind: 'box',
+          group: 'Box',
+          title: itemTitle(b),
+          meta: b.host || kindLabel(b),
+          favicon: b.image ? `rimba://ui/_box/${b.image}` : undefined,
+          icon: boxIcon[b.kind] ?? Inbox,
+          run: () => send('cmd.box', { id: String(b.id) })
+        })
+      );
     if (typing) {
       // Rows from an older question that no longer match the text are dropped at once.
       history
@@ -169,7 +202,7 @@
     let shownActions = 0;
     for (const a of ACTIONS) {
       if (a.name === 'favorite' && !canFav) continue;
-      if (!typing && shownActions >= (tiles ? EMPTY_ACTIONS - 1 : EMPTY_ACTIONS)) break;
+      if (!typing && shownActions >= actionCap) break;
       shownActions += 1;
       const title = a.name === 'pin' && pinned ? 'Unpin sidebar' : a.title;
       if (typing && !matches(words, title)) continue;
@@ -226,7 +259,10 @@
   function ask() {
     seq += 1;
     if (typing) send('cmd.query', { q: query.trim(), seq: String(seq) });
-    else history = [];
+    else {
+      history = [];
+      boxHits = [];
+    }
     sel = firstRow();
   }
 
@@ -323,6 +359,7 @@
     canFav = d.canFav;
     query = d.prefill;
     history = [];
+    boxHits = [];
     sel = firstRow();
     seq += 1;
     shown = true;
@@ -354,6 +391,13 @@
       on('cmd.open', (d) => void opened(d)),
       on('cmd.closed', closed),
       on('favs.list', (d) => (favs = d.favs)),
+      on('box.changed', (d) => (recent = d.recent)),
+      on('cmd.box', (d) => {
+        if (d.seq === seq && typing) {
+          boxHits = d.items;
+          requestAnimationFrame(() => (marks.__cmdBoxPaintedAt = stamp()));
+        }
+      }),
       on('tabs.list', (d) => {
         tabs = d.tabs;
         activeTab = d.active;

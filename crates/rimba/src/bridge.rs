@@ -1,6 +1,6 @@
 //! The contract between the Svelte interface and Rust.
 //!
-//! Only Rimba's own views (sidebar, drop zone, command bar, toast) may call it: the scheme handler refuses
+//! Only Rimba's own views (sidebar, drop zone, command bar, toast, hint, Box) may call it: the scheme handler refuses
 //! any other browser (see `scheme.rs`).
 //!
 //! Interface to Rust: `fetch("rimba://ui/_bridge/<cmd>?<query>", { method: "POST" })`.
@@ -80,7 +80,11 @@ fn dispatch(cmd: &str, query: &str) {
     use crate::views;
     if std::env::var_os("RIMBA_DEBUG").is_some() && !cmd.starts_with("window.drag") && cmd != "log"
     {
-        eprintln!("[bridge] {cmd} {query}");
+        // A dropped data: picture is in the query: log the start of it only.
+        eprintln!(
+            "[bridge] {cmd} {}",
+            query.chars().take(200).collect::<String>()
+        );
     }
     match cmd {
         "nav.back" => views::with_page_browser(|b| {
@@ -131,7 +135,72 @@ fn dispatch(cmd: &str, query: &str) {
         "drop.item" => crate::drop::received(
             &param(query, "kind").unwrap_or_default(),
             &param(query, "data").unwrap_or_default(),
+            &param(query, "title").unwrap_or_default(),
+            &param(query, "names").unwrap_or_default(),
         ),
+        "box.open" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::box_store::open(id);
+            }
+        }
+        "box.show" => crate::box_store::show(),
+        "box.close" => crate::boxview::close(param(query, "back").as_deref() != Some("0")),
+        "box.query" => crate::boxview::query(
+            &param(query, "cat").unwrap_or_default(),
+            &param(query, "q").unwrap_or_default(),
+            param(query, "limit")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(crate::boxview::PAGE),
+            param(query, "seq")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
+            param(query, "focus").and_then(|v| v.parse().ok()),
+        ),
+        "box.move" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                // 0 is Unsorted.
+                let to = param(query, "to")
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .filter(|c| *c != 0);
+                crate::box_store::move_item(id, to);
+            }
+        }
+        "box.remove" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::box_store::remove(id);
+            }
+        }
+        "box.file" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::box_store::open_file(id);
+            }
+        }
+        "box.tab" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::box_store::open_as_tab(id);
+            }
+        }
+        "box.newcol" => crate::box_store::create_collection(
+            &param(query, "name").unwrap_or_default(),
+            param(query, "item").and_then(|v| v.parse().ok()),
+        ),
+        "box.rename" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::box_store::rename_collection(id, &param(query, "name").unwrap_or_default());
+            }
+        }
+        "box.delcol" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::box_store::delete_collection(id);
+            }
+        }
+        "shelf.collapse" => {
+            crate::box_store::set_shelf_collapsed(param(query, "on").as_deref() == Some("1"))
+        }
+        "hint.save" => crate::hint::save(),
+        "hint.hold" => crate::hint::hold(),
+        "hint.leave" => crate::hint::leave(),
+        "hint.ready" => {}
         "tab.new" => crate::tabs::run(crate::tabs::Action::NewTab),
         "tab.open" => {
             if let Some(url) = param(query, "url") {
@@ -180,6 +249,11 @@ fn dispatch(cmd: &str, query: &str) {
         "cmd.fav" => {
             if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
                 crate::cmdbar::fav(id);
+            }
+        }
+        "cmd.box" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::cmdbar::box_item(id);
             }
         }
         "cmd.action" => crate::cmdbar::action(&param(query, "name").unwrap_or_default()),

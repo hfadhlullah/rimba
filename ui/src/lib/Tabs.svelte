@@ -30,6 +30,7 @@
   let drag = $state<Drag | null>(null);
   let fadeTop = $state(false);
   let fadeBottom = $state(false);
+  let cardOver = $state(false); // a card dragged from the Box is over the list
 
   type Row = { kind: 'tab'; tab: TabInfo } | { kind: 'slot' };
 
@@ -126,6 +127,24 @@
     drag = null;
   }
 
+  // A card dragged here from the Box opens as a tab (`box.tab`); a drag of anything else is not accepted.
+  const isCard = (e: DragEvent) => !!e.dataTransfer?.types.includes('application/x-rimba-box');
+
+  function cardDragOver(e: DragEvent) {
+    if (!isCard(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    cardOver = true;
+  }
+
+  function cardDrop(e: DragEvent) {
+    if (!isCard(e)) return;
+    e.preventDefault();
+    cardOver = false;
+    const id = e.dataTransfer?.getData('application/x-rimba-box');
+    if (id) send('box.tab', { id });
+  }
+
   function activate(id: number) {
     if (!suppressClick) send('tab.activate', { id: String(id) });
   }
@@ -143,7 +162,14 @@
   });
 </script>
 
-<div class="tabgroup">
+<div
+  class="tabgroup"
+  class:is-card-over={cardOver}
+  role="presentation"
+  ondragover={cardDragOver}
+  ondragleave={() => (cardOver = false)}
+  ondrop={cardDrop}
+>
   <nav
     bind:this={list}
     class="tabs"
@@ -193,6 +219,7 @@
   }
   .tabs.fade-top { --fade-a: 20px; }
   .tabs.fade-bottom { --fade-b: 24px; }
+  .tabgroup.is-card-over { background: var(--drop-over); box-shadow: inset 0 0 0 1px var(--moss); }
   .tab-slot { flex-shrink: 0; border-radius: var(--r-control); background: var(--well); box-shadow: inset 0 0 0 1px var(--control-line); }
   .tab-new {
     display: flex;

@@ -1,0 +1,7 @@
+seeded 1000 items (500 with a picture) in rimba-g28-Hsn1lS
+cold open: 60 cards drawn, first screen painted 51 ms after the key (xdotool start included), its pictures loaded 66 ms
+open (Ctrl+B started to the first screen of cards painted): n=15 median 22.5 ms, p95 28.8 ms, max 28.8 ms, min 16.0 ms
+open (Ctrl+B started to the first screen's pictures loaded): n=15 median 30.2 ms, p95 31.2 ms, max 31.2 ms, min 29.8 ms
+scroll trace over 18.1 s, 1000 cards loaded: 1095 frames, interval median 16.7 ms, p95 16.8 ms, max 33.4 ms, 0 over 50 ms
+search typing (key event to the filtered cards painted), 59 keystrokes over 8 queries in 1000 items: n=59 median 16.5 ms, p95 55.3 ms, max 77.5 ms, min 5.7 ms
+command bar, key event to the Box rows painted, 65 keystrokes with 1000 items in the Box: n=65 median 10.8 ms, p95 17.4 ms, max 18.5 ms, min 5.1 ms

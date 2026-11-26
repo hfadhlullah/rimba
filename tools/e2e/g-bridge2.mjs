@@ -1,6 +1,6 @@
 // G-08: the rimba:// trust check with many tabs: a page in a background tab, and in the active
 // one, calls the bridge with <img> and a no-cors fetch; all refused. The sidebar's own call works.
-import { sleep, cdp, sh, startRimba, stopRimba, logText, until, serve, webPages, bridge, check, sidebarTabs, targets } from './lib.mjs';
+import { sleep, cdp, sh, startRimba, stopRimba, logText, until, serve, webPages, bridge, check, sidebarTabs, targets, dbRows, boxWin } from './lib.mjs';
 const srv = serve(8130);
 const h = startRimba({ args: ['http://localhost:8130/spike3-page.html?name=A&attack=1'] });
 try {
@@ -91,4 +91,33 @@ try {
   // a trusted view still can
   await cdp('#sidebar', `fetch('rimba://ui/_bridge/fav.remove?id=${favId}', {method:'POST'}); 1`); await sleep(900);
   check('G-11 the sidebar\'s own call still works (it removes the favorite)', (await favCount()) === 0, `${await favCount()} favorites`);
+
+  // ---- phase 5 (G-11): web pages cannot reach the Box, its commands or its stored pictures
+  const tiny = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  await cdp('#sidebar', `fetch('rimba://ui/_bridge/drop.item?kind=image&title=Boxed&data=' + encodeURIComponent(${JSON.stringify(tiny)}), {method:'POST'}); 1`); await sleep(1500);
+  await cdp('#sidebar', "fetch('rimba://ui/_bridge/drop.item?kind=link&title=Linked&data=' + encodeURIComponent('https://example.com/boxed'), {method:'POST'}); 1"); await sleep(1200);
+  const boxRows = () => dbRows(h.data, 'SELECT id, kind, title, image, collection_id FROM box_items ORDER BY id');
+  const stored = boxRows();
+  const pic = stored.find((r) => r[1] === 'image');
+  check('G-11 setup: the sidebar saved a picture and a link into the Box', stored.length === 2 && !!pic?.[3], JSON.stringify(stored));
+  await bridge('toast.hide'); await sleep(300);
+  const tabsB = (await sidebarTabs()).length;
+  const refusedC = (logText(h).match(/refused a rimba:\/\//g) || []).length;
+  const markC = logText(h).length;
+  const boxCalls = ['box.show', 'box.open?id=1', 'box.close', 'box.query?cat=all&q=&limit=60&seq=1', 'box.move?id=1&to=0', 'box.remove?id=1', 'box.remove?id=2', 'box.file?id=1', 'box.tab?id=2', 'box.newcol?name=Forged&item=1', 'box.rename?id=1&name=Forged', 'box.delcol?id=1', 'shelf.collapse?on=1', 'hint.save', 'hint.hold', 'drop.item?kind=link&data=https%3A%2F%2Fexample.com%2Fforged&title=Forged', 'cmd.box?id=2', `_box/${pic?.[3]}`];
+  const forgeBox = '(() => { ' + boxCalls.map((c) => `fetch('rimba://ui/_bridge/${c}', {method:'POST', mode:'no-cors'}).catch(()=>1); new Image().src='rimba://ui/_bridge/${c}';`).join(' ')
+    + ` fetch('rimba://ui/_box/${pic?.[3]}', {mode:'no-cors'}).catch(()=>1); const im = new Image(); im.onload = () => console.debug('BOX_PICTURE_LOADED'); im.src = 'rimba://ui/_box/${pic?.[3]}'; document.body.appendChild(im);`
+    + " const f = document.createElement('iframe'); f.src = 'rimba://ui/index.html#box'; document.body.appendChild(f); const g2 = document.createElement('iframe'); g2.src = 'rimba://ui/_bridge/box.remove?id=1'; document.body.appendChild(g2); })(); 1";
+  await cdp('name=B', forgeBox);
+  await cdp('name=A', forgeBox);
+  await sleep(2200);
+  const l5 = logText(h).slice(markC);
+  check('G-11 box.*, shelf.*, hint.*, drop.item and _box/ calls (fetch, <img>, iframe) from web pages are refused', (logText(h).match(/refused a rimba:\/\//g) || []).length >= refusedC + 2 * boxCalls.length && !/\[bridge\] (box|shelf|hint|drop|cmd\.box)/.test(l5), `${(logText(h).match(/refused a rimba:\/\//g) || []).length - refusedC} new refusals`);
+  check('G-11 ...the Box is unchanged (same rows, no collection), not shown, and no tab changed', JSON.stringify(boxRows()) === JSON.stringify(stored) && dbRows(h.data, 'SELECT count(*) FROM collections')[0][0] === 0 && !boxWin() && (await sidebarTabs()).length === tabsB, `${boxRows().length} rows; box window ${boxWin() || 'not shown'}`);
+  const loaded = await cdp('name=B', "document.querySelector('img[src^=\"rimba://ui/_box\"]') ? [document.querySelector('img[src^=\"rimba://ui/_box\"]').naturalWidth] : 'none'");
+  check('G-11 a web page cannot load a stored picture (the <img> has no pixels)', JSON.stringify(loaded) === '[0]', JSON.stringify(loaded));
+  // the Box's own view can use them
+  await cdp('#sidebar', "fetch('rimba://ui/_bridge/box.show', {method:'POST'}); 1"); await sleep(900);
+  check('G-11 a trusted view can still open the Box', !!boxWin());
+  await cdp('#sidebar', "fetch('rimba://ui/_bridge/box.close?back=1', {method:'POST'}); 1"); await sleep(400);
 } catch (e) { console.log('FAIL script error —', e.message); } finally { await stopRimba(h); srv.close(); }

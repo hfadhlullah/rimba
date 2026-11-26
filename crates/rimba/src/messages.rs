@@ -9,7 +9,7 @@
 //! nav.back | nav.forward | nav.reload | nav.stop | nav.go?url=
 //! tab.new | tab.open?url= | tab.close?id= | tab.activate?id= | tab.move?id=&to= | tab.reopen
 //! cmd.open?mode=new|here | cmd.query?q=&seq= | cmd.go?url=&mode=new|here&typed=0|1 | cmd.history?url=&mode=new|here
-//! cmd.tab?id= | cmd.fav?id= | cmd.action?name=reopen|pin|find|zoom-in|zoom-out|zoom-reset|favorite
+//! cmd.tab?id= | cmd.fav?id= | cmd.action?name=reopen|pin|find|zoom-in|zoom-out|zoom-reset|favorite|save|box
 //! cmd.close?back=0|1 | cmd.size?h= | cmd.ready
 //! fav.open?id= | fav.remove?id= | fav.move?id=&to= | fav.promote?tab=&at= | fav.add
 //! toast.undo | toast.hide
@@ -17,7 +17,12 @@
 //! download.show?id=
 //! window.min | window.max | window.close | window.drag | window.dragmove | window.dragend (?x=&y=)
 //! sidebar.expand?ts= | sidebar.collapse | sidebar.pin?on=0|1 | sidebar.hold?on=0|1 | sidebar.ready
-//! drop.item?kind=&data= | drop.hide | drop.ready
+//! drop.item?kind=&data=&title=&names= | drop.hide | drop.ready
+//! box.open?id= | box.show | box.close?back=0|1 | shelf.collapse?on=0|1
+//! box.query?cat=all|unsorted|<collection id>&q=&limit=&seq=&focus=
+//! box.move?id=&to=<collection id>|0 | box.remove?id= | box.file?id= | box.tab?id=
+//! box.newcol?name=&item= | box.rename?id=&name= | box.delcol?id= | cmd.box?id=
+//! hint.save | hint.hold | hint.leave | hint.ready
 //! ext.popup | log?msg=
 //! ```
 
@@ -100,6 +105,81 @@ pub struct ToastShow {
     pub undo: bool,
 }
 
+/// One saved thing, as the Shelf shows it.
+#[derive(Serialize, TS, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct BoxItemInfo {
+    pub id: u32,
+    /// `image`, `link`, `quote`, `page` or `file`.
+    pub kind: String,
+    pub title: String,
+    pub url: String,
+    /// A quote's text (the first 240 characters).
+    pub text: String,
+    pub host: String,
+    /// Name of the stored picture, served at `rimba://ui/_box/<name>` to Rimba's own views; or empty.
+    pub image: String,
+    pub file_size: u32,
+    /// The collection it is in; none is Unsorted.
+    pub collection: Option<u32>,
+    /// The stored picture's size in pixels (the Box lays cards out before they load), or 0.
+    pub image_w: u32,
+    pub image_h: u32,
+}
+
+/// A collection in `box.page`.
+#[derive(Serialize, TS, Clone)]
+pub struct CollectionInfo {
+    pub id: u32,
+    pub name: String,
+    pub count: u32,
+}
+
+/// `box.open`: the Box window was opened; `focus` is the card to scroll to and focus.
+#[derive(Serialize, TS)]
+pub struct BoxOpen {
+    pub focus: Option<u32>,
+}
+
+/// `box.page`: the answer to `box.query` with the same `seq`: the cards of one category (newest
+/// first, a page at a time) or the search results in it, the counts and the collections.
+/// `more` is true while there are cards past these. `focus` is the card asked for, if it is here.
+#[derive(Serialize, TS)]
+pub struct BoxPage {
+    pub seq: u32,
+    pub cat: String,
+    pub items: Vec<BoxItemInfo>,
+    pub more: bool,
+    pub all: u32,
+    pub unsorted: u32,
+    pub collections: Vec<CollectionInfo>,
+    pub focus: Option<u32>,
+}
+
+/// `cmd.box`: the Box rows the command bar shows for the text sent with the same `seq`.
+#[derive(Serialize, TS)]
+pub struct CmdBox {
+    pub seq: u32,
+    pub items: Vec<BoxItemInfo>,
+}
+
+/// `box.changed`: the Box got or lost something. `recent` is the newest saves (what the Shelf
+/// shows), `added` the item that just landed, `shelf_collapsed` the Shelf's remembered state.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BoxChanged {
+    pub count: u32,
+    pub recent: Vec<BoxItemInfo>,
+    pub added: Option<u32>,
+    pub shelf_collapsed: bool,
+}
+
+/// `hint.show`: what the Save hint offers to save, `image`, `link` or `page`.
+#[derive(Serialize, TS)]
+pub struct HintShow {
+    pub kind: String,
+}
+
 /// An event with no data.
 #[derive(Serialize, TS)]
 pub struct Empty {}
@@ -168,6 +248,12 @@ const EVENTS: &[(&str, &str)] = &[
     ("favs.list", "FavsList"),
     ("toast.show", "ToastShow"),
     ("toast.hide", "Empty"),
+    ("box.changed", "BoxChanged"),
+    ("box.open", "BoxOpen"),
+    ("box.page", "BoxPage"),
+    ("box.closed", "Empty"),
+    ("cmd.box", "CmdBox"),
+    ("hint.show", "HintShow"),
     ("find.open", "Empty"),
     ("find.result", "FindResult"),
     ("toast", "Toast"),
@@ -192,6 +278,13 @@ pub fn typescript() -> String {
         FavInfo::decl(),
         FavsList::decl(),
         ToastShow::decl(),
+        BoxItemInfo::decl(),
+        BoxChanged::decl(),
+        CollectionInfo::decl(),
+        BoxOpen::decl(),
+        BoxPage::decl(),
+        CmdBox::decl(),
+        HintShow::decl(),
         Empty::decl(),
         CmdOpen::decl(),
         CmdHit::decl(),

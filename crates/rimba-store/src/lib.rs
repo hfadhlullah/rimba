@@ -1,13 +1,16 @@
 //! Rimba's local storage: a SQLite database in the data directory (tabs, interface state and
-//! the history of visited pages, see `history.rs`, and the favorites, see `favorites.rs`).
+//! the history of visited pages, see `history.rs`, the favorites, see `favorites.rs`, and the
+//! Box with its collections, see `box_items.rs`).
 //!
 //! Numbered migrations live in `migrations/` and run in order; `PRAGMA user_version` is the
 //! schema version. A database written by a newer Rimba is never touched (`Error::Newer`), and a
 //! file that is not a database is moved aside (`Store::open_or_recover`), not deleted.
 
+mod box_items;
 mod favorites;
 mod history;
 
+pub use box_items::{BoxCounts, BoxItem, CollectionRow, Shelf};
 pub use favorites::FavoriteRow;
 pub use history::{History, HistoryHit, host_of, recordable};
 
@@ -19,6 +22,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_tabs.sql"),
     include_str!("../migrations/0002_history.sql"),
     include_str!("../migrations/0003_favorites.sql"),
+    include_str!("../migrations/0004_box.sql"),
 ];
 
 /// The schema version this build writes.
@@ -961,7 +965,7 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 3);
+        assert_eq!(v, SCHEMA_VERSION);
         // The new table is there and empty; history is untouched.
         assert!(s.favorites().unwrap().is_empty());
         let hits = History::reader(&path)
@@ -1054,6 +1058,202 @@ mod tests {
             urls_of(&s),
             ["https://c.test/", "https://b.test/", "https://a.test/"]
         );
+    }
+
+    /// A database as phase 4 wrote it: schema 3, tabs, history and a favorite.
+    fn phase4_db(path: &Path) {
+        phase3_db(path);
+        let c = Connection::open(path).unwrap();
+        c.execute_batch(include_str!("../migrations/0003_favorites.sql"))
+            .unwrap();
+        c.pragma_update(None, "user_version", 3).unwrap();
+        c.execute(
+            "INSERT INTO favorites (position, url, title, favicon) VALUES (0, 'https://f.test/', 'F', '')",
+            [],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_phase_4_database_upgrades_with_tabs_history_and_favorites_intact() {
+        let dir = temp_dir("v3");
+        let path = dir.join("rimba.db");
+        phase4_db(&path);
+        let (s, rows, note) = Store::open_and_load(&path).unwrap();
+        assert!(note.is_none());
+        assert_eq!(rows.len(), 2);
+        assert_eq!(s.get_state("pinned").as_deref(), Some("1"));
+        let v: i64 = s
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, 4);
+        assert_eq!(urls_of(&s), ["https://f.test/"]);
+        let hits = History::reader(&path)
+            .unwrap()
+            .search("a page", 5, 2000)
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        // The Box tables are there and empty.
+        assert!(s.box_list(Shelf::All, 10, 0).unwrap().is_empty());
+        assert!(s.collections().unwrap().is_empty());
+        assert_eq!(s.box_counts().unwrap(), BoxCounts::default());
+    }
+
+    fn saved(s: &Store, kind: &str, title: &str, at: i64) -> i64 {
+        s.box_insert(&BoxItem {
+            kind: kind.into(),
+            title: title.into(),
+            url: format!("https://{title}.test/"),
+            source_host: format!("{title}.test"),
+            added_ms: at,
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    fn titles(v: Vec<BoxItem>) -> Vec<String> {
+        v.into_iter().map(|i| i.title).collect()
+    }
+
+    #[test]
+    fn a_removed_item_comes_back_with_the_same_id_even_after_another_was_saved() {
+        let dir = temp_dir("boxundo");
+        let path = dir.join("rimba.db");
+        let s = Store::open(&path).unwrap();
+        let a = saved(&s, "link", "a", 1000);
+        let _b = saved(&s, "page", "b", 2000);
+        let c = saved(&s, "quote", "c", 3000);
+        assert_eq!(
+            titles(s.box_list(Shelf::All, 10, 0).unwrap()),
+            ["c", "b", "a"]
+        );
+        // Newest first with a limit and an offset.
+        assert_eq!(titles(s.box_list(Shelf::All, 2, 0).unwrap()), ["c", "b"]);
+        assert_eq!(titles(s.box_list(Shelf::All, 2, 2).unwrap()), ["a"]);
+        // Remove the newest (it has the highest id), save another, then Undo.
+        let gone = s.box_remove(c).unwrap().unwrap();
+        assert_eq!(gone.title, "c");
+        let d = saved(&s, "link", "d", 4000);
+        assert_ne!(d, c, "AUTOINCREMENT: the id is not reused");
+        s.box_restore(&gone).unwrap();
+        assert_eq!(s.box_get(c).unwrap().unwrap(), gone);
+        assert_eq!(
+            titles(s.box_list(Shelf::All, 10, 0).unwrap()),
+            ["d", "c", "b", "a"]
+        );
+        assert!(s.box_remove(9999).unwrap().is_none());
+        // Restoring over a live row fails and changes nothing.
+        assert!(s.box_restore(&gone).is_err());
+        // The files the rows point to.
+        let mut with_files = s.box_get(a).unwrap().unwrap();
+        with_files.image = "x1.png".into();
+        with_files.file_name = "f1.pdf".into();
+        s.box_remove(a).unwrap();
+        s.box_restore(&with_files).unwrap();
+        let files = s.box_files().unwrap();
+        assert!(files.contains("x1.png") && files.contains("f1.pdf") && files.len() == 2);
+        // Search: title, host, text; `%` and `_` are plain characters.
+        assert_eq!(
+            titles(s.box_search(Shelf::All, "B.TEST", 10).unwrap()),
+            ["b"]
+        );
+        assert!(s.box_search(Shelf::All, "%", 10).unwrap().is_empty());
+        // It survives a reopen.
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.box_list(Shelf::All, 10, 0).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn collections_move_items_and_deleting_one_sends_them_to_unsorted_until_undo() {
+        let dir = temp_dir("boxcoll");
+        let s = Store::open(&dir.join("rimba.db")).unwrap();
+        let a = saved(&s, "link", "a", 1000);
+        let b = saved(&s, "link", "b", 2000);
+        let c = saved(&s, "link", "c", 3000);
+        let work = s.collection_create("Work").unwrap();
+        let home = s.collection_create("Home").unwrap();
+        let names = |s: &Store| -> Vec<String> {
+            s.collections()
+                .unwrap()
+                .into_iter()
+                .map(|c| c.name)
+                .collect()
+        };
+        assert_eq!(names(&s), ["Work", "Home"]);
+        s.box_move(a, Some(work)).unwrap();
+        s.box_move(b, Some(work)).unwrap();
+        s.box_move(c, Some(home)).unwrap();
+        assert_eq!(
+            s.box_counts().unwrap(),
+            BoxCounts {
+                total: 3,
+                unsorted: 0,
+                per_collection: vec![(work, 2), (home, 1)]
+            }
+        );
+        assert_eq!(
+            titles(s.box_list(Shelf::Collection(work), 10, 0).unwrap()),
+            ["b", "a"]
+        );
+        assert_eq!(s.box_list(Shelf::Unsorted, 10, 0).unwrap().len(), 0);
+        // A search matches a collection's name too.
+        assert_eq!(titles(s.box_search(Shelf::All, "hom", 10).unwrap()), ["c"]);
+        // Search inside one shelf, and the place of an item in a shelf's newest-first list.
+        assert_eq!(
+            titles(s.box_search(Shelf::Collection(work), "a", 10).unwrap()),
+            ["a"]
+        );
+        assert!(s.box_search(Shelf::Unsorted, "a", 10).unwrap().is_empty());
+        assert_eq!(s.box_rank(Shelf::All, c).unwrap(), Some(0));
+        assert_eq!(s.box_rank(Shelf::All, a).unwrap(), Some(2));
+        assert_eq!(s.box_rank(Shelf::Collection(work), a).unwrap(), Some(1));
+        assert_eq!(s.box_rank(Shelf::Collection(work), c).unwrap(), None);
+        assert_eq!(s.box_rank(Shelf::All, 9999).unwrap(), None);
+        s.collection_rename(home, "Houses").unwrap();
+        assert_eq!(names(&s), ["Work", "Houses"]);
+        // Reorder.
+        s.collection_move(home, 0).unwrap();
+        assert_eq!(names(&s), ["Houses", "Work"]);
+        // Move to a collection that does not exist: Unsorted.
+        s.box_move(c, Some(9999)).unwrap();
+        assert_eq!(s.box_get(c).unwrap().unwrap().collection_id, None);
+        s.box_move(c, Some(home)).unwrap();
+        // Delete "Work": a and b go to Unsorted, "Houses" stays in place.
+        let (row, pos, ids) = s.collection_delete(work).unwrap().unwrap();
+        assert_eq!((row.name.as_str(), pos), ("Work", 1));
+        assert_eq!(ids.len(), 2);
+        assert_eq!(names(&s), ["Houses"]);
+        assert_eq!(s.box_counts().unwrap().unsorted, 2);
+        assert!(s.collection_delete(work).unwrap().is_none());
+        // One of its items was moved elsewhere meanwhile: Undo leaves it where it is.
+        s.box_move(a, Some(home)).unwrap();
+        s.collection_restore(&row, pos, &ids).unwrap();
+        assert_eq!(names(&s), ["Houses", "Work"]);
+        assert_eq!(s.box_get(b).unwrap().unwrap().collection_id, Some(work));
+        assert_eq!(s.box_get(a).unwrap().unwrap().collection_id, Some(home));
+        // An item restored into a collection that is gone is Unsorted.
+        let mut it = s.box_remove(b).unwrap().unwrap();
+        s.collection_delete(work).unwrap().unwrap();
+        it.collection_id = Some(work);
+        s.box_restore(&it).unwrap();
+        assert_eq!(s.box_get(b).unwrap().unwrap().collection_id, None);
+    }
+
+    #[test]
+    fn a_failed_migration_after_the_box_tables_rolls_back_whole() {
+        let dir = temp_dir("boxbad");
+        let path = dir.join("rimba.db");
+        {
+            let s = Store::open(&path).unwrap();
+            saved(&s, "link", "a", 1);
+        }
+        let mut broken: Vec<&str> = MIGRATIONS.to_vec();
+        broken.push("CREATE TABLE half_done (a); INSERT INTO no_such_table VALUES (1);");
+        assert!(Store::open_or_recover_with(&path, &broken).is_err());
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.box_list(Shelf::All, 10, 0).unwrap().len(), 1);
     }
 
     #[cfg(unix)]

@@ -373,6 +373,22 @@ pub fn with_store<R>(f: impl FnOnce(&Store) -> R) -> Option<R> {
     with_tabs(|t| t.store.as_ref().map(f))
 }
 
+/// A tab's address, title and whether its main page failed to load (an error page), for a
+/// normal tab or a favorite's.
+pub fn page_state(id: u32) -> Option<(String, String, bool)> {
+    with_tabs(|t| {
+        t.tab(id)
+            .map(|x| (x.url.clone(), x.title.clone(), x.load_failed))
+    })
+}
+
+/// The shown page: its tab, address, title and whether it is an error page.
+pub fn shown_page() -> Option<(u32, String, String, bool)> {
+    let id = views::shown_tab()?;
+    let (url, title, failed) = page_state(id)?;
+    Some((id, url, title, failed))
+}
+
 /// The tab that is the page of favorite `fav`, while it is loaded.
 pub fn fav_tab(fav: u32) -> Option<u32> {
     with_tabs(|t| t.favtabs.iter().find(|x| x.fav == Some(fav)).map(|x| x.id))
@@ -495,6 +511,7 @@ pub fn sync_sidebar() {
     emit_list();
     emit_active();
     crate::favorites::emit(true);
+    crate::box_store::emit(None);
 }
 
 /// Push the active tab's address, title and buttons to the sidebar and the window title.
@@ -1007,6 +1024,26 @@ pub fn refocus() {
     if views::with_ui(|ui| ui.cmd_open) {
         return;
     }
+    // The Box owns the keyboard while it is open.
+    let boxed = views::with_ui(|ui| {
+        ui.box_open
+            .then(|| (ui.box_win.clone(), ui.box_view.clone()))
+    });
+    if let Some((bw, bv)) = boxed {
+        if let Some(bw) = bw {
+            bw.activate();
+        }
+        if let Some(bv) = bv {
+            bv.request_focus();
+        }
+        // Activating the Box raises it, a moment later (the window manager answers late): the
+        // sidebar and a toast go back on top of it.
+        views::raise_above_box();
+        for ms in [60, 200] {
+            crate::bridge::post_ui_delayed(ms, views::raise_above_box);
+        }
+        return;
+    }
     let (win, view, hold, sb, sbv) = views::with_ui(|ui| {
         (
             ui.window.clone(),
@@ -1103,8 +1140,11 @@ pub fn activate(id: u32) {
         return;
     };
     if active_id() == Some(id) && views::shown_tab() == Some(id) {
+        // The tab is shown already: if the Box is over it, this is the way back.
+        crate::boxview::close(true);
         return;
     }
+    crate::boxview::dismiss();
     with_tabs(|t| t.activate_started = Some(Instant::now()));
     match window {
         Some(w) => present(&w, view.as_ref(), Some(id)),
@@ -1317,6 +1357,8 @@ pub enum Action {
     ZoomOut,
     ZoomReset,
     Pin,
+    SavePage,
+    Box,
     Quit,
 }
 
@@ -1365,6 +1407,8 @@ pub fn run(action: Action) {
         Action::ZoomOut => crate::essentials::zoom(-1),
         Action::ZoomReset => crate::essentials::zoom(0),
         Action::Pin => views::toggle_pin(),
+        Action::SavePage => crate::box_store::save_page(),
+        Action::Box => crate::boxview::toggle(),
         Action::Quit => quit(),
     }
 }
@@ -1393,6 +1437,8 @@ pub fn shortcut_table() -> Vec<(Action, i32, bool, bool, bool)> {
         (Action::ZoomOut, 0xBD, false, true, false),
         (Action::ZoomReset, 0x30, false, true, false),
         (Action::Pin, 0x53, false, true, false),
+        (Action::SavePage, 0x44, false, true, false),
+        (Action::Box, 0x42, false, true, false),
         (Action::Quit, 0x51, false, true, false),
     ];
     for n in 0..8usize {
