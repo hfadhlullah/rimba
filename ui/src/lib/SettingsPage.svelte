@@ -1,97 +1,131 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import Palette from '@lucide/svelte/icons/palette';
-  import ShieldCheck from '@lucide/svelte/icons/shield-check';
-  import Search from '@lucide/svelte/icons/search';
-  import Trash2 from '@lucide/svelte/icons/trash-2';
-  import X from '@lucide/svelte/icons/x';
-  import Plus from '@lucide/svelte/icons/plus';
-  import Download from '@lucide/svelte/icons/download';
-  import Moon from '@lucide/svelte/icons/moon';
-  import SettingsSection from './SettingsSection.svelte';
   import { on, send } from './bridge';
-  import type { EngineInfo, ImportBrowser } from './messages';
+  import type { CollectionInfo, EngineInfo, ImportBrowser } from './messages';
 
-  // The Settings page (DESIGN.md "Settings"): four sections, two columns when wide and one
-  // when narrow. Rust owns the values and the window; this page shows them (`settings.changed`),
-  // sends each change at once (`settings.set` and friends) and shows what Rust answers
-  // (`settings.note`, `settings.imports`). Nothing here is saved by the page itself.
-  const THEMES = [
-    { id: 'system', label: 'System' },
-    { id: 'light', label: 'Light' },
-    { id: 'dark', label: 'Dark' }
-  ];
-  const SLEEPS = [
-    { id: 0, label: 'Never' },
-    { id: 5, label: '5 min' },
-    { id: 15, label: '15 min' },
-    { id: 30, label: '30 min' },
-    { id: 60, label: '1 hour' }
-  ];
-  const CLEARS = [
-    { what: 'history', title: 'History', ask: 'Delete all browsing history? Tabs, favorites and your Box are kept.', done: 'Clear history' },
-    { what: 'cookies', title: 'Cookies', ask: 'Delete all cookies? You will be signed out of sites.', done: 'Clear cookies' },
-    { what: 'cache', title: 'Cache', ask: 'Delete the cache? Pages may load more slowly once.', done: 'Clear cache' }
+  // The Settings page (DESIGN.md "Settings"), the concept's page: a section list on the left
+  // and one section at a time on the right. Rust owns the values and the window; this page shows
+  // them (`settings.changed`), sends each change at once (`settings.set` and friends) and shows
+  // what Rust answers (`settings.note`, `settings.imports`). Nothing here is saved by the page.
+  const SECTIONS = [
+    ['appearance', 'Appearance'],
+    ['adblock', 'Ad blocking'],
+    ['search', 'Search and Box'],
+    ['privacy', 'Privacy'],
+    ['memory', 'Memory']
+  ] as const;
+  const THEMES: [string, string][] = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']];
+  const REVEALS: [string, string][] = [['instant', 'Instant'], ['short', 'Short'], ['relaxed', 'Relaxed']];
+  const SLEEPS: [string, string][] = [['0', 'Never'], ['5', '5 min'], ['15', '15 min'], ['30', '30 min'], ['60', '1 hour']];
+  const COUNTS: [string, string][] = [['6', '6'], ['9', '9']];
+  const CLEARS: [string, string][] = [['history', 'History'], ['cookies', 'Cookies'], ['cache', 'Cache']];
+  const KEYS: [string, string][] = [
+    ['Ctrl+T', 'New tab, search'],
+    ['Ctrl+L', 'Edit address'],
+    ['Ctrl+S', 'Pin the sidebar'],
+    ['Ctrl+D', 'Save this page'],
+    ['Ctrl+B', 'Open the Box'],
+    ['Ctrl+,', 'Settings'],
+    ['Ctrl+W', 'Close tab'],
+    ['Ctrl+Shift+T', 'Reopen a closed tab'],
+    ['Alt+Shift+↑ / ↓', 'Move a tab'],
+    ['Esc', 'Close, stop, leave the Box']
   ];
 
+  let section = $state<(typeof SECTIONS)[number][0]>('appearance');
   let theme = $state('system');
   let search = $state('duckduckgo');
   let adblock = $state(true);
   let favInBar = $state(true);
   let sleepMin = $state(15);
+  let reveal = $state('instant');
+  let startPinned = $state(false);
+  let shelfCount = $state(6);
+  let throwTo = $state(0);
+  let shelfCollapsed = $state(false);
+  let listEasylist = $state(true);
+  let listEasyprivacy = $state(true);
+  let blockedToday = $state(0);
+  let collections = $state<CollectionInfo[]>([]);
   let allow = $state<string[]>([]);
   let engines = $state<EngineInfo[]>([]);
   let site = $state('');
   let browsers = $state<ImportBrowser[]>([]);
-  let scanned = $state(false);
   let notes = $state<Record<string, string>>({});
-  let confirming = $state<string | null>(null);
+  let scanned = $state(false);
+  let picked = $state<Record<string, boolean>>({ history: true, cookies: true, cache: true });
+  let confirming = $state(false);
+  let cleared = $state('');
   let host = $state('');
+  let hostError = $state('');
   let root: HTMLElement | undefined = $state();
-  let hostInput: HTMLInputElement | undefined = $state();
-
-  // The text typed in the "add a site" field as a host: a pasted address is cut down to it.
-  const cleaned = $derived.by(() => {
-    let t = host.trim().toLowerCase();
-    t = t.replace(/^[a-z]+:\/\//, '').split(/[/?#]/)[0].split(':')[0];
-    return t;
+  let fadeTop = $state(false);
+  let fadeBottom = $state(false);
+  // A soft fade at the top or bottom edge shows only when there is more to scroll to.
+  function fades() {
+    if (!root) return;
+    fadeTop = root.scrollTop > 0;
+    fadeBottom = root.scrollTop + root.clientHeight < root.scrollHeight - 1;
+  }
+  $effect(() => {
+    void section;
+    void allow.length;
+    void confirming;
+    queueMicrotask(fades);
   });
-  const valid = $derived(/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(cleaned) && !cleaned.includes('..'));
+
+  const pickedList = $derived(CLEARS.filter(([k]) => picked[k]).map(([k]) => k));
+  const title = $derived(SECTIONS.find((s) => s[0] === section)![1]);
   const canAddSite = $derived(site !== '' && !allow.includes(site));
 
   function set(key: string, value: string) {
     send('settings.set', { key, value });
   }
 
-  function addHost(h: string) {
-    send('settings.allow_add', { host: h });
+  // A pasted address is cut down to its host; a site is dots and letters, or localhost.
+  function addHost(e: Event) {
+    e.preventDefault();
+    let t = host.trim().toLowerCase().replace(/^[a-z]+:\/\//, '').split(/[/?#]/)[0].split(':')[0];
+    t = t.replace(/^www\./, '');
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$|^localhost$/.test(t)) {
+      hostError = 'Enter a site like example.com';
+      host = t;
+      return;
+    }
+    hostError = '';
     host = '';
+    send('settings.allow_add', { host: t });
   }
 
-  function ask(what: string) {
-    confirming = what;
-    notes = { ...notes, [what]: '' };
-    tick().then(() => root?.querySelector<HTMLElement>('[data-cancel]')?.focus());
+  function go(id: (typeof SECTIONS)[number][0]) {
+    if (id === section) return;
+    section = id;
+    confirming = false;
   }
 
-  function run(what: string) {
-    confirming = null;
-    send('settings.clear', { what });
+  function seg(e: KeyboardEvent) {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('.seg__b');
+    if (!b || !/^Arrow(Left|Right|Up|Down)$/.test(e.key)) return;
+    e.preventDefault();
+    const all = Array.from(b.parentElement!.querySelectorAll<HTMLElement>('.seg__b'));
+    const i = all.indexOf(b);
+    const n = all[(i + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length];
+    n.focus();
+    n.click();
   }
 
-  function importFrom(b: ImportBrowser) {
-    notes = { ...notes, [`import-${b.id}`]: 'Importing…' };
-    send('settings.import', { browser: b.id });
+  function clearNow() {
+    const what = pickedList.join(', ');
+    for (const k of pickedList) send('settings.clear', { what: k });
+    confirming = false;
+    cleared = `Cleared ${what}`;
   }
 
   function onKey(e: KeyboardEvent) {
     if (e.key !== 'Escape') return;
     e.preventDefault();
-    if (confirming) {
-      const was = confirming;
-      confirming = null;
-      tick().then(() => root?.querySelector<HTMLElement>(`[data-clear="${was}"]`)?.focus());
-    } else send('settings.close', { back: '1' });
+    if (confirming) confirming = false;
+    else send('settings.close', { back: '1' });
   }
 
   onMount(() => {
@@ -105,11 +139,23 @@
         allow = d.allow;
         engines = d.engines;
         site = d.site;
+        reveal = d.reveal;
+        startPinned = d.startPinned;
+        shelfCount = d.shelfCount;
+        throwTo = d.throwTo;
+        shelfCollapsed = d.shelfCollapsed;
+        listEasylist = d.listEasylist;
+        listEasyprivacy = d.listEasyprivacy;
+        blockedToday = d.blockedToday;
+        collections = d.collections;
       }),
       on('settings.open', () => {
-        confirming = null;
+        section = 'appearance';
+        confirming = false;
+        cleared = '';
         notes = {};
         host = '';
+        hostError = '';
         scanned = false;
         send('settings.scan');
         tick().then(() => root?.focus());
@@ -123,206 +169,188 @@
     send('settings.get');
     return () => offs.forEach((off) => off());
   });
+
+  const foundBrowser = (id: string) => browsers.find((b) => b.id === id && b.total > 0);
+  function importFrom(id: string) {
+    notes = { ...notes, [`import-${id}`]: 'Importing…' };
+    send('settings.import', { browser: id });
+  }
 </script>
 
 <svelte:window onkeydown={onKey} />
 
-<div bind:this={root} class="settings" tabindex="-1" role="region" aria-label="Settings">
-  <div class="settings__in">
-    <header class="head">
-      <h1 class="head__t">Settings</h1>
-      <button class="head__x" aria-label="Close settings" title="Close (Esc)" onclick={() => send('settings.close', { back: '1' })}>
-        <X size={20} strokeWidth={1.6} />
-      </button>
-    </header>
+<!-- A segmented control: one radio group, arrow keys move between segments. -->
+{#snippet segment(label: string, id: string, opts: [string, string][], current: string, attr: string, key: string)}
+  <div class="seg" role="radiogroup" aria-labelledby={id} onkeydown={seg} tabindex="-1">
+    {#each opts as [v, text] (v)}
+      <button class="seg__b" role="radio" aria-checked={current === v} tabindex={current === v ? 0 : -1} {...{ [attr]: v }} onclick={() => set(key, v)}>{text}</button>
+    {/each}
+  </div>
+{/snippet}
 
-    <div class="cols">
-      <div class="col">
-        <SettingsSection title="Appearance">
-          {#snippet icon()}<Palette size={18} strokeWidth={1.6} />{/snippet}
-          <div class="row">
-            <div class="row__t"><span class="lbl">Theme</span><span class="sub">For Rimba's own windows. Sites keep following the system.</span></div>
-            <div class="seg" role="radiogroup" aria-label="Theme">
-              {#each THEMES as t}
-                <button class="seg__b" role="radio" aria-checked={theme === t.id} data-theme-id={t.id} onclick={() => set('theme', t.id)}>{t.label}</button>
-              {/each}
-            </div>
-          </div>
-        </SettingsSection>
+{#snippet toggle(id: string, on: boolean, key: string, disabled = false)}
+  <button class="sw" role="switch" aria-checked={on} aria-labelledby={id} data-switch={key} {disabled} onclick={() => set(key, on ? '0' : '1')}><span class="sw__k"></span></button>
+{/snippet}
 
-        <SettingsSection title="Memory">
-          {#snippet icon()}<Moon size={18} strokeWidth={1.6} />{/snippet}
-          <div class="row row--col">
-            <div class="row__t"><span class="lbl">Put inactive tabs to sleep</span><span class="sub">A tab you have not looked at for this long frees its memory and reloads when you open it.</span></div>
-            <div class="seg seg--wrap" role="radiogroup" aria-label="Put inactive tabs to sleep">
-              {#each SLEEPS as o (o.id)}
-                <button class="seg__b" role="radio" aria-checked={sleepMin === o.id} data-sleep={o.id} onclick={() => set('sleep_min', String(o.id))}>{o.label}</button>
-              {/each}
-            </div>
-          </div>
-        </SettingsSection>
+<div bind:this={root} class="settings" class:fade-top={fadeTop} class:fade-bottom={fadeBottom} tabindex="-1" role="region" aria-label="Settings" onscroll={fades}>
+  <div class="setpage">
+    <nav class="set__nav" aria-label="Settings sections">
+      {#each SECTIONS as [id, name] (id)}
+        <button class="set__nl" aria-current={section === id ? 'page' : undefined} data-sec={id} onclick={() => go(id)}>{name}</button>
+      {/each}
+    </nav>
+    <section class="set__main" aria-labelledby="setH">
+      <h1 id="setH">{title}</h1>
 
-        <SettingsSection title="Ad blocking">
-          {#snippet icon()}<ShieldCheck size={18} strokeWidth={1.6} />{/snippet}
-          <div class="row">
-            <div class="row__t"><span class="lbl" id="l-adblock">Block ads and trackers</span><span class="sub">Applies to every site, except the ones below.</span></div>
-            <button class="sw" role="switch" aria-checked={adblock} aria-labelledby="l-adblock" data-switch="adblock" onclick={() => set('adblock', adblock ? '0' : '1')}><span class="sw__k"></span></button>
-          </div>
-          <div class="row row--col">
-            <div class="row__t"><span class="lbl">Sites where blocking is off</span></div>
-            {#if allow.length === 0}
-              <p class="sub">None yet.</p>
-            {:else}
-              <ul class="sites" aria-label="Sites where blocking is off">
-                {#each allow as h (h)}
-                  <li class="site">
-                    <span class="site__h">{h}</span>
-                    <button class="ib" aria-label={`Block ads on ${h} again`} title="Remove" data-remove={h} onclick={() => send('settings.allow_remove', { host: h })}><X size={16} strokeWidth={1.8} /></button>
-                  </li>
-                {/each}
-              </ul>
-            {/if}
-            <form class="add" onsubmit={(e) => { e.preventDefault(); if (valid) addHost(cleaned); }}>
-              <input bind:this={hostInput} bind:value={host} class="field" placeholder="example.com" aria-label="Add a site" spellcheck="false" autocomplete="off" />
-              <button class="btn" type="submit" disabled={!valid}><Plus size={16} strokeWidth={1.8} /> Add</button>
-            </form>
-            {#if canAddSite}
-              <button class="btn btn--quiet" data-add-site onclick={() => addHost(site)}><Plus size={16} strokeWidth={1.8} /> Add {site}</button>
-            {/if}
-          </div>
-        </SettingsSection>
-      </div>
-
-      <div class="col">
-        <SettingsSection title="Search & Box">
-          {#snippet icon()}<Search size={18} strokeWidth={1.6} />{/snippet}
-          <div class="row row--col">
-            <div class="row__t"><span class="lbl">Search engine</span><span class="sub">Used for what you type in the command bar.</span></div>
-            <div class="seg seg--wrap" role="radiogroup" aria-label="Search engine">
-              {#each engines as e (e.id)}
-                <button class="seg__b" role="radio" aria-checked={search === e.id} data-engine={e.id} onclick={() => set('search', e.id)}>{e.name}</button>
-              {/each}
-            </div>
-          </div>
-          <div class="row row--col">
-            <div class="row__t"><span class="lbl">Import bookmarks</span><span class="sub">They land in the Box, in a collection of their own. Importing twice adds nothing new.</span></div>
-            {#if !scanned}
-              <p class="sub">Looking for browsers…</p>
-            {:else if browsers.length === 0}
-              <p class="sub" data-imports="none">No Chrome or Firefox bookmarks found.</p>
-            {/if}
-            {#each browsers as b (b.id)}
-              <div class="imp" data-import={b.id}>
-                <div class="imp__t">
-                  {#each b.profiles as p}
-                    <span class="imp__p">{b.name}, {p.name}: {p.broken ? "can't read this one" : `${p.count} bookmark${p.count === 1 ? '' : 's'}`}</span>
-                  {/each}
-                </div>
-                <button class="btn" data-import-btn={b.id} disabled={b.total === 0} onclick={() => importFrom(b)}><Download size={16} strokeWidth={1.8} /> Import</button>
-              </div>
-              {#if notes[`import-${b.id}`]}<p class="note" role="status" data-note={`import-${b.id}`}>{notes[`import-${b.id}`]}</p>{/if}
-            {/each}
-            <!-- An answer for a browser that is not in the list (nothing was found for it). -->
-            {#each ['chrome', 'firefox'] as id}
-              {#if !browsers.some((b) => b.id === id) && notes[`import-${id}`]}<p class="note" role="status" data-note={`import-${id}`}>{notes[`import-${id}`]}</p>{/if}
-            {/each}
-          </div>
-          <div class="row">
-            <div class="row__t"><span class="lbl" id="l-fav">Favorites in the command bar</span><span class="sub">Your Favorites stay in the sidebar either way.</span></div>
-            <button class="sw" role="switch" aria-checked={favInBar} aria-labelledby="l-fav" data-switch="fav_in_bar" onclick={() => set('fav_in_bar', favInBar ? '0' : '1')}><span class="sw__k"></span></button>
-          </div>
-        </SettingsSection>
-
-        <SettingsSection title="Privacy">
-          {#snippet icon()}<Trash2 size={18} strokeWidth={1.6} />{/snippet}
-          {#each CLEARS as c (c.what)}
-            <div class="row row--col" data-clear-row={c.what}>
-              {#if confirming === c.what}
-                <div class="row__t"><span class="lbl">{c.ask}</span></div>
-                <div class="btns" role="alertdialog" aria-label={c.ask}>
-                  <button class="btn btn--solid" data-confirm={c.what} onclick={() => run(c.what)}>Delete</button>
-                  <button class="btn" data-cancel onclick={() => (confirming = null)}>Cancel</button>
-                </div>
-              {:else}
-                <div class="clear">
-                  <div class="row__t"><span class="lbl">{c.title}</span>{#if notes[c.what]}<span class="sub" role="status" data-note={c.what}>{notes[c.what]}</span>{/if}</div>
-                  <button class="btn" data-clear={c.what} onclick={() => ask(c.what)}>{c.done}</button>
-                </div>
-              {/if}
-            </div>
+      {#if section === 'appearance'}
+        <div class="set__row"><div class="set__l"><span class="set__label" id="lTheme">Theme</span></div><div class="set__c">{@render segment('Theme', 'lTheme', THEMES, theme, 'data-theme-id', 'theme')}</div></div>
+        <div class="set__row"><div class="set__l"><span class="set__label" id="lReveal">Sidebar reveal</span></div><div class="set__c">{@render segment('Sidebar reveal', 'lReveal', REVEALS, reveal, 'data-reveal', 'reveal')}</div></div>
+        <div class="set__row"><div class="set__l"><span class="set__label" id="lPin">Start with sidebar pinned</span></div><div class="set__c">{@render toggle('lPin', startPinned, 'start_pinned')}</div></div>
+        <div class="set__row"><div class="set__l"><span class="set__label" id="lShelf">Shelf collapsed by default</span></div><div class="set__c">{@render toggle('lShelf', shelfCollapsed, 'shelf_collapsed')}</div></div>
+      {:else if section === 'adblock'}
+        <div class="set__row"><div class="set__l"><span class="set__label" id="lBlock">Built-in blocker</span></div><div class="set__c">{@render toggle('lBlock', adblock, 'adblock')}</div></div>
+        <div class="set__row"><div class="set__l"><span class="set__label" id="lToday">Blocked today</span></div><div class="set__c"><span class="set__num" data-blocked-today>{adblock || blockedToday ? blockedToday.toLocaleString('en') : '0'}</span></div></div>
+        <h2 class="set__h2">Filter lists</h2>
+        <div class="set__row"><div class="set__l"><span class="set__label" id="lEasylist">EasyList</span></div><div class="set__c">{@render toggle('lEasylist', listEasylist, 'list_easylist', !adblock)}</div></div>
+        <div class="set__row"><div class="set__l"><span class="set__label" id="lEasyprivacy">EasyPrivacy</span></div><div class="set__c">{@render toggle('lEasyprivacy', listEasyprivacy, 'list_easyprivacy', !adblock)}</div></div>
+        <h2 class="set__h2" id="lAllow">Off on these sites</h2>
+        <ul class="set__list" aria-labelledby="lAllow">
+          {#each allow as h (h)}
+            <li><span>{h}</span><button class="btn btn--text" aria-label={`Remove ${h}`} data-remove={h} onclick={() => send('settings.allow_remove', { host: h })}>Remove</button></li>
+          {:else}
+            <li class="set__empty">Blocking is on everywhere</li>
           {/each}
-        </SettingsSection>
-      </div>
-    </div>
+        </ul>
+        <form class="set__add" onsubmit={addHost} novalidate>
+          <label class="sr-only" for="allowIn">Site</label>
+          <input id="allowIn" class="inp" class:is-err={hostError} bind:value={host} type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="example.com" aria-describedby="allowErr" />
+          <button class="btn" type="submit">Add</button>
+        </form>
+        <p class="set__err" id="allowErr" role="status">{hostError}</p>
+        {#if canAddSite}
+          <button class="btn btn--quiet" data-add-site onclick={() => send('settings.allow_add', { host: site })}>Add {site}</button>
+        {/if}
+      {:else if section === 'search'}
+        <div class="set__row"><div class="set__l"><span class="set__label" id="lEngine">Search engine</span></div><div class="set__c">
+          <select class="sel" data-sel="engine" aria-labelledby="lEngine" value={search} onchange={(e) => set('search', e.currentTarget.value)}>
+            {#each engines as e (e.id)}<option value={e.id} selected={search === e.id}>{e.name}</option>{/each}
+          </select></div></div>
+        <div class="set__row"><div class="set__l"><span class="set__label" id="lThrow">New throws go to</span></div><div class="set__c">
+          <select class="sel" data-sel="throw_to" aria-labelledby="lThrow" onchange={(e) => set('throw_to', e.currentTarget.value)}>
+            <option value="0" selected={throwTo === 0}>Unsorted</option>
+            {#each collections as c (c.id)}<option value={String(c.id)} selected={throwTo === c.id}>{c.name}</option>{/each}
+          </select></div></div>
+        <div class="set__row"><div class="set__l"><span class="set__label" id="lFavs">Favorites in command bar</span></div><div class="set__c">{@render toggle('lFavs', favInBar, 'fav_in_bar')}</div></div>
+        <div class="set__row"><div class="set__l"><span class="set__label" id="lImport">Import bookmarks</span></div><div class="set__c">
+          <button class="btn" data-import-btn="chrome" disabled={!foundBrowser('chrome')} onclick={() => importFrom('chrome')}>Chrome</button>
+          <button class="btn" data-import-btn="firefox" disabled={!foundBrowser('firefox')} onclick={() => importFrom('firefox')}>Firefox</button></div></div>
+        <div class="set__subs" aria-live="polite">
+          {#if scanned && browsers.length === 0}<p class="set__hint" data-imports="none">No Chrome or Firefox bookmarks found.</p>{/if}
+          {#each browsers as b (b.id)}
+            <p class="set__hint" data-import={b.id}>{#each b.profiles as p}<span class="imp__p">{b.name}, {p.name}: {p.broken ? "can't read this one" : `${p.count} bookmark${p.count === 1 ? '' : 's'}`}</span>{' '}{/each}</p>
+          {/each}
+          {#each ['chrome', 'firefox'] as id (id)}
+            {#if notes[`import-${id}`]}<p class="set__hint set__hint--note" role="status" data-note={`import-${id}`}>{notes[`import-${id}`]}</p>{/if}
+          {/each}
+        </div>
+        <div class="set__row"><div class="set__l"><span class="set__label" id="lCount">Shelf shows last</span></div><div class="set__c">{@render segment('Shelf shows last', 'lCount', COUNTS, String(shelfCount), 'data-count', 'shelf_count')}</div></div>
+      {:else if section === 'privacy'}
+        <h2 class="set__h2 set__h2--first" id="lClear">Clear browsing data</h2>
+        <div class="set__checks" role="group" aria-labelledby="lClear">
+          {#each CLEARS as [k, name] (k)}
+            <label class="chk"><input type="checkbox" data-chk={k} bind:checked={picked[k]} /><span>{name}</span></label>
+          {/each}
+        </div>
+        {#if confirming}
+          <div class="set__confirm" role="alertdialog" aria-labelledby="cfT">
+            <p id="cfT">Clear {pickedList.join(', ')}? This can’t be undone.</p>
+            <div class="set__btns"><button class="btn btn--danger" data-confirm onclick={clearNow}>Clear {pickedList.join(', ')}</button><button class="btn btn--text" data-cancel onclick={() => (confirming = false)}>Cancel</button></div>
+          </div>
+        {:else}
+          <div class="set__clearrow"><button class="btn" data-clear disabled={pickedList.length === 0} onclick={() => { confirming = true; cleared = ''; }}>Clear…</button><span class="set__done" role="status" data-note="cleared">{cleared}</span></div>
+        {/if}
+        <h2 class="set__h2">Keyboard shortcuts</h2>
+        <dl class="keys">
+          {#each KEYS as [k, what] (k)}<div><dt><kbd>{k}</kbd></dt><dd>{what}</dd></div>{/each}
+        </dl>
+      {:else}
+        <div class="set__row set__row--col"><div class="set__l"><span class="set__label" id="lSleep">Put inactive tabs to sleep</span><span class="set__hint">A tab you have not looked at for this long frees its memory and reloads when you open it.</span></div><div class="set__c">{@render segment('Put inactive tabs to sleep', 'lSleep', SLEEPS, String(sleepMin), 'data-sleep', 'sleep_min')}</div></div>
+      {/if}
+    </section>
   </div>
 </div>
 
 <style>
   :global(html), :global(body) { background: var(--box-bg); }
-  .settings {
-    position: absolute;
-    inset: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
-    scrollbar-width: none;
-    background: var(--box-bg);
-    color: var(--ink);
-    padding: 0 var(--s-6) var(--s-8);
-    outline: none;
-  }
-  .settings__in { width: min(1080px, 100%); margin: 0 auto; }
-  .head { display: flex; align-items: center; justify-content: space-between; padding: var(--s-6) 0 var(--s-5); }
-  .head__t { margin: 0; font-family: var(--font-display); font-weight: var(--w-regular); font-size: var(--text-title); line-height: 1.05; letter-spacing: -0.01em; }
-  .head__x { display: grid; place-items: center; width: var(--target); height: var(--target); border-radius: var(--r-control); color: var(--ink-2); }
-  .head__x:hover { background: var(--well); color: var(--ink); }
-
-  /* Two columns when wide, one when narrow. */
-  .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-5); align-items: start; }
-  .col { display: flex; flex-direction: column; gap: var(--s-5); min-width: 0; }
-  @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } .settings { padding-inline: var(--s-4); } }
-
-  .row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); padding: var(--s-4); min-height: 64px; }
-  .row--col { flex-direction: column; align-items: stretch; gap: var(--s-3); }
-  .row__t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .lbl { font-size: var(--text-body); color: var(--ink); }
-  .sub { font-size: var(--text-label); color: var(--ink-2); margin: 0; }
-  .note { margin: 0; font-size: var(--text-label); color: var(--moss-ink); }
-
-  /* A segmented control: the chosen segment is a raised chip, as the selected row of the bar. */
-  .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-control); background: var(--well); flex-shrink: 0; }
-  .seg--wrap { flex-wrap: wrap; align-self: flex-start; }
-  .seg__b { min-height: 38px; padding-inline: var(--s-4); border-radius: var(--r-thumb); color: var(--ink-2); }
-  .seg__b:hover { color: var(--ink); }
-  .seg__b[aria-checked='true'] { background: var(--chip); color: var(--ink); font-weight: var(--w-bold); box-shadow: var(--sh-small); }
-  .seg__b:active { transform: scale(.97); transition: transform var(--t-press) var(--ease-out); }
-
-  .sw { position: relative; width: 48px; height: 28px; border-radius: var(--r-pill); background: var(--well-2); box-shadow: inset 0 0 0 1px var(--control-line); flex-shrink: 0; transition: background-color var(--t-hover) var(--ease-out); }
-  .sw__k { position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: var(--r-pill); background: var(--chip); box-shadow: var(--sh-small); transition: transform var(--t-hover) var(--ease-out); }
-  .sw[aria-checked='true'] { background: var(--moss); box-shadow: none; }
-  .sw[aria-checked='true'] .sw__k { transform: translateX(20px); }
-
-  .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-1); min-height: 40px; padding-inline: var(--s-4); border-radius: var(--r-control); background: var(--chip); color: var(--ink); box-shadow: inset 0 0 0 1px var(--control-line); white-space: nowrap; }
+  .settings { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; background: var(--box-bg); color: var(--ink); outline: none; }
+  .settings.fade-top { -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--mask-ink) 20px, var(--mask-ink) 100%); mask-image: linear-gradient(to bottom, transparent 0, var(--mask-ink) 20px, var(--mask-ink) 100%); }
+  .settings.fade-bottom { -webkit-mask-image: linear-gradient(to bottom, var(--mask-ink) 0, var(--mask-ink) calc(100% - 24px), transparent 100%); mask-image: linear-gradient(to bottom, var(--mask-ink) 0, var(--mask-ink) calc(100% - 24px), transparent 100%); }
+  .settings.fade-top.fade-bottom { -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--mask-ink) 20px, var(--mask-ink) calc(100% - 24px), transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, var(--mask-ink) 20px, var(--mask-ink) calc(100% - 24px), transparent 100%); }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .setpage { align-content: start; min-height: 100%; display: grid; grid-template-columns: 200px minmax(0, 620px); gap: var(--s-7); padding: var(--s-6) var(--s-6) var(--s-8); justify-content: center; }
+  .set__nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: var(--s-6); align-self: start; }
+  .set__nl { position: relative; display: flex; align-items: center; min-height: 40px; padding-inline: var(--s-4); border-radius: var(--r-control); color: var(--ink-2); text-align: start; }
+  .set__nl[aria-current='page'] { color: var(--ink); background: var(--well); }
+  .set__nl[aria-current='page']::before { content: ''; position: absolute; left: 6px; top: 12px; bottom: 12px; width: 2px; border-radius: 2px; background: var(--moss); }
+  @media (hover: hover) and (pointer: fine) { .set__nl:not([aria-current]):hover { color: var(--ink); background: var(--well); } }
+  .set__main h1 { margin: 0 0 var(--s-5); font-family: var(--font-display); font-weight: var(--w-regular); font-size: 2.25rem; line-height: 1; letter-spacing: -0.01em; }
+  .set__h2 { margin: var(--s-6) 0 var(--s-2); font-size: var(--text-ui); font-weight: var(--w-bold); color: var(--ink); }
+  .set__h2--first { margin-top: 0; }
+  .set__row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-5); min-height: 56px; padding-block: var(--s-2); border-bottom: 1px solid var(--line); }
+  .set__row--col { flex-direction: column; align-items: flex-start; padding-block: var(--s-4); }
+  .set__l { display: grid; gap: 2px; min-width: 0; }
+  .set__label { font-size: var(--text-body); }
+  .set__hint { font-size: var(--text-label); color: var(--ink-2); }
+  .set__c { flex-shrink: 0; display: flex; align-items: center; gap: var(--s-2); }
+  .set__subs { display: grid; gap: 2px; padding-block: var(--s-2); }
+  .set__subs:empty { display: none; }
+  .set__hint--note { color: var(--moss-ink); }
+  .imp__p + .imp__p::before { content: ' · '; }
+  .set__num { font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: var(--text-body); }
+  .seg { display: inline-flex; padding: 3px; border-radius: var(--r-control); background: var(--well); gap: 2px; }
+  .seg__b { min-height: 34px; padding-inline: var(--s-3); border-radius: 7px; color: var(--ink-2); font-size: var(--text-ui); white-space: nowrap; }
+  .seg__b[aria-checked='true'] { background: var(--chip); color: var(--ink); box-shadow: var(--sh-small); }
+  .seg__b:focus-visible { outline-offset: 0; }
+  @media (hover: hover) and (pointer: fine) { .seg__b[aria-checked='false']:hover { color: var(--ink); } }
+  .sw { position: relative; width: 40px; height: 24px; border-radius: var(--r-pill); background: var(--control-line); transition: background-color var(--t-hover) var(--ease-out); flex-shrink: 0; }
+  .sw::after { content: ''; position: absolute; inset: -10px -2px; }
+  .sw__k { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: var(--r-pill); background: var(--chip); box-shadow: var(--sh-small); transition: transform 160ms var(--ease-out); }
+  .sw[aria-checked='true'] { background: var(--moss); }
+  .sw[aria-checked='true'] .sw__k { transform: translateX(16px); background: var(--on-moss); }
+  .sw:disabled { opacity: 0.45; cursor: not-allowed; }
+  .sel { min-height: 40px; min-width: 180px; padding-inline: var(--s-3); border-radius: var(--r-control); border: 1px solid var(--control-line); background: var(--chip); color: var(--ink); font-size: var(--text-ui); }
+  .inp { flex: 1; min-width: 0; min-height: var(--target); padding-inline: var(--s-3); border-radius: var(--r-control); border: 1px solid var(--control-line); background: var(--chip); color: var(--ink); font-size: var(--text-body); user-select: text; -webkit-user-select: text; }
+  .inp.is-err { border-color: var(--wc-close); }
+  .inp::placeholder { color: var(--ink-3); }
+  .set__add { display: flex; gap: var(--s-2); margin-top: var(--s-3); max-width: 420px; }
+  .set__err { min-height: 20px; margin: var(--s-1) 0 0; font-size: var(--text-label); color: var(--ink); }
+  .set__err:not(:empty)::before { content: '! '; font-weight: var(--w-bold); color: var(--wc-close); }
+  .set__list { list-style: none; margin: 0; padding: 0; }
+  .set__list li { display: flex; align-items: center; justify-content: space-between; min-height: 48px; border-bottom: 1px solid var(--line); gap: var(--s-3); }
+  .set__empty { color: var(--ink-2); }
+  .set__checks { display: flex; gap: var(--s-5); flex-wrap: wrap; margin-bottom: var(--s-3); }
+  .chk { display: inline-flex; align-items: center; gap: var(--s-2); min-height: var(--target); cursor: pointer; }
+  .chk input { width: 18px; height: 18px; accent-color: var(--moss); margin: 0; }
+  .set__clearrow { display: flex; align-items: center; gap: var(--s-4); }
+  .set__done { color: var(--ink-2); font-size: var(--text-ui); }
+  .set__confirm { padding: var(--s-4); border-radius: var(--r-control); background: var(--well); }
+  .set__confirm p { margin: 0 0 var(--s-3); }
+  .set__btns { display: flex; gap: var(--s-2); align-items: center; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding-inline: var(--s-4); border-radius: var(--r-control); background: var(--chip); color: var(--ink); box-shadow: inset 0 0 0 1px var(--control-line); white-space: nowrap; }
   .btn:hover:not(:disabled) { background: var(--well); }
   .btn:active:not(:disabled) { transform: scale(.97); transition: transform var(--t-press) var(--ease-out); }
-  .btn:disabled { color: var(--ink-3); box-shadow: inset 0 0 0 1px var(--line); cursor: default; }
-  .btn--quiet { align-self: flex-start; box-shadow: none; background: var(--well); }
-  .btn--solid { background: var(--ink); color: var(--chip); box-shadow: none; }
-  .btn--solid:hover:not(:disabled) { background: var(--ink-2); }
-  .btns { display: flex; gap: var(--s-2); }
-  .clear { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); }
-
-  .field { flex: 1; min-width: 0; min-height: 40px; padding-inline: var(--s-3); border: 0; border-radius: var(--r-control); background: var(--chip); box-shadow: inset 0 0 0 1px var(--control-line); outline: none; user-select: text; -webkit-user-select: text; }
-  .field:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-  .field::placeholder { color: var(--ink-3); }
-  .add { display: flex; gap: var(--s-2); }
-
-  .sites { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-radius: var(--r-control); background: var(--well); }
-  .site { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding-inline: var(--s-3) var(--s-1); min-height: 40px; }
-  .site + .site { border-top: 1px solid var(--line); }
-  .site__h { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ib { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-thumb); color: var(--ink-2); }
-  .ib:hover { background: var(--well-2); color: var(--ink); }
-
-  .imp { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: var(--s-2) var(--s-3); border-radius: var(--r-control); background: var(--well); }
-  .imp__t { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: var(--text-label); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn--text { background: none; box-shadow: none; color: var(--ink-2); min-height: 36px; padding-inline: var(--s-3); }
+  .btn--text:hover:not(:disabled) { color: var(--ink); background: var(--well); }
+  .btn--quiet { margin-top: var(--s-2); box-shadow: none; background: var(--well); }
+  .btn--danger { background: var(--wc-close); color: var(--on-wc-close); font-weight: var(--w-bold); box-shadow: none; }
+  .btn--danger:hover:not(:disabled) { background: var(--wc-close); opacity: 0.9; }
+  .keys { margin: 0; display: grid; gap: 0; }
+  .keys div { display: flex; justify-content: space-between; min-height: 40px; align-items: center; border-bottom: 1px solid var(--line); gap: var(--s-4); }
+  .keys dd { margin: 0; color: var(--ink-2); }
+  kbd { font-family: var(--font-ui); font-size: var(--text-label); padding: 2px 6px; border-radius: 6px; border: 1px solid var(--control-line); color: var(--ink); white-space: nowrap; }
+  @media (max-width: 72rem) {
+    .setpage { grid-template-columns: minmax(0, 620px); gap: var(--s-5); padding-inline: var(--s-5); }
+    .set__nav { flex-direction: row; flex-wrap: wrap; position: static; }
+  }
 </style>

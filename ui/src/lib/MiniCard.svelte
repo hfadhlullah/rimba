@@ -1,5 +1,6 @@
 <script lang="ts">
   import FileText from '@lucide/svelte/icons/file-text';
+  import Check from '@lucide/svelte/icons/check';
   import { send } from './bridge';
   import type { BoxItemInfo } from './messages';
   import { itemLabel, itemTitle, kindLabel } from './box';
@@ -33,7 +34,7 @@
     <span class="mini__ttl">{item.title || item.host}</span>
     <span class="mini__src">{item.host}</span>
   {/if}
-  <span class="ring" aria-hidden="true"></span>
+  {#if landing}<span class="mini__dot" aria-hidden="true"><Check size={10} strokeWidth={2.4} /></span>{/if}
 </button>
 
 <style>
@@ -59,15 +60,10 @@
   .mini:active { transform: scale(.97); transition: transform var(--t-press) var(--ease-out); }
   .mini:hover img { opacity: 0.86; transition: opacity var(--t-hover) var(--ease-out); }
 
-  /* Landing: scale in, with a moss ring that fades (transform and opacity only). */
-  .ring { position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px var(--moss); opacity: 0; pointer-events: none; }
-  .mini.is-landing { animation: land 420ms var(--ease-out) 1; }
-  .mini.is-landing .ring { animation: ringFade 1800ms var(--ease-out) 1; }
-  @keyframes land { 0% { opacity: 0; transform: scale(0.8); } 100% { opacity: 1; transform: none; } }
-  @keyframes ringFade { 0%, 25% { opacity: 1; } 100% { opacity: 0; } }
+  /* Just saved: a 2 px moss ring and a round check dot for a few seconds (Shelf.svelte clears it). */
+  .mini.is-landing { box-shadow: 0 0 0 2px var(--moss), var(--sh-small); }
+  .mini__dot { position: absolute; top: 5px; inset-inline-end: 5px; width: 16px; height: 16px; border-radius: var(--r-pill); background: var(--moss); color: var(--on-moss); display: grid; place-items: center; }
   @media (prefers-reduced-motion: reduce) {
-    .mini.is-landing { animation: landFade 200ms var(--ease-out) 1; }
     .mini:active { transform: none; }
-    @keyframes landFade { 0% { opacity: 0; } 100% { opacity: 1; } }
   }
 </style>

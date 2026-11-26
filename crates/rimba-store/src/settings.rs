@@ -7,6 +7,21 @@ use rusqlite::params;
 /// Search engine ids (the names and address templates are in the app).
 pub const ENGINES: [&str; 4] = ["duckduckgo", "google", "brave", "startpage"];
 
+/// Every setting key.
+pub const KEYS: [&str; 11] = [
+    "theme",
+    "search",
+    "adblock",
+    "fav_in_bar",
+    "sleep_min",
+    "reveal",
+    "start_pinned",
+    "shelf_count",
+    "throw_to",
+    "list_easylist",
+    "list_easyprivacy",
+];
+
 /// Is `value` allowed for `key`?
 pub fn valid(key: &str, value: &str) -> bool {
     match key {
@@ -15,6 +30,18 @@ pub fn valid(key: &str, value: &str) -> bool {
         "adblock" | "fav_in_bar" => matches!(value, "0" | "1"),
         // Minutes in the background before a tab sleeps; 0 is never.
         "sleep_min" => matches!(value, "0" | "5" | "15" | "30" | "60"),
+        // How long the pointer rests at the left edge before the sidebar opens.
+        "reveal" => matches!(value, "instant" | "short" | "relaxed"),
+        // Open with the sidebar pinned, instead of how it was left.
+        "start_pinned" => matches!(value, "0" | "1"),
+        // How many saves the Shelf shows.
+        "shelf_count" => matches!(value, "6" | "9"),
+        // The collection new saves go to (0 is Unsorted; a collection that is gone reads as 0).
+        "throw_to" => {
+            !value.is_empty() && value.len() <= 9 && value.bytes().all(|b| b.is_ascii_digit())
+        }
+        // The built-in filter lists, each on or off.
+        "list_easylist" | "list_easyprivacy" => matches!(value, "0" | "1"),
         _ => false,
     }
 }
@@ -25,6 +52,9 @@ pub fn default_of(key: &str) -> &'static str {
         "theme" => "system",
         "search" => "duckduckgo",
         "sleep_min" => "15",
+        "reveal" => "instant",
+        "start_pinned" | "throw_to" => "0",
+        "shelf_count" => "6",
         _ => "1",
     }
 }
@@ -54,10 +84,10 @@ pub struct Imported {
 }
 
 impl Store {
-    /// Every setting, defaults filled in: `(key, value)` for theme, search, adblock, fav_in_bar, sleep_min.
+    /// Every setting, defaults filled in: `(key, value)` for every key in `KEYS`.
     pub fn settings_all(&self) -> Result<Vec<(String, String)>, Error> {
         let mut out = Vec::new();
-        for key in ["theme", "search", "adblock", "fav_in_bar", "sleep_min"] {
+        for key in KEYS {
             let v: Option<String> =
                 match self
                     .conn

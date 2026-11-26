@@ -52,7 +52,14 @@ const look = async () => {
 const addr = () => cdp('#sidebar', 'document.querySelector(".addr").getAttribute("aria-label")');
 const webTitle = async (match) => (await (await fetch(`http://127.0.0.1:9222/json`)).json()).find((t) => t.type === 'page' && t.url.includes(match))?.title;
 let st;
-const clickAt = async (sel, nth = 0) => { const p = await screenOfEl(st, setWin(), sel, nth); await click(p.x, p.y); await sleep(400); };
+// Phase 8: the page shows one section at a time; go to the one a control is in, then click it.
+const SECTION_OF = (sel) => (/theme|reveal/.test(sel) ? 'appearance' : /adblock|remove|add-site|site/.test(sel) && !/chk|clear|confirm|cancel/.test(sel) ? 'adblock' : /clear|confirm|cancel|chk/.test(sel) ? 'privacy' : /import|fav_in_bar|engine/.test(sel) ? 'search' : null);
+const goSection = async (id) => { if (!id) return; await st.eval(`document.querySelector('.set__nl[data-sec="${id}"]').click()`); await sleep(250); };
+const clickAt = async (sel, nth = 0) => { await goSection(SECTION_OF(sel)); const p = await screenOfEl(st, setWin(), sel, nth); await click(p.x, p.y); await sleep(400); };
+// A <select> cannot be clicked through its popup here: set it and send the change the page listens for.
+const pick = async (name, value) => { await goSection('search'); await st.eval(`(() => { const s = document.querySelector('[data-sel="${name}"]'); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`); await sleep(400); };
+// Tick exactly these of History, Cookies and Cache.
+const tick = async (...items) => { await goSection('privacy'); await st.eval(`for (const k of ['history','cookies','cache']) { const c = document.querySelector('[data-chk="' + k + '"]'); if (c.checked !== ${JSON.stringify(items)}.includes(k)) c.click(); }`); await sleep(200); };
 const stEval = (e) => st.eval(e);
 const bar = (e) => cdp('#cmdbar', e);
 const barRows = () => bar(`Array.from(document.querySelectorAll('.cmd__row')).map(r => ({ kind: r.dataset.kind, t: r.querySelector('.cmd__t')?.textContent ?? '', m: r.querySelector('.cmd__m')?.textContent ?? '' }))`);
@@ -160,7 +167,7 @@ try {
   await openSettings();
   let okLabel = true, okNav = true; const seen = [];
   for (const [id, base] of Object.entries(engines)) {
-    await clickAt(`[data-engine="${id}"]`);
+    await pick('engine', id);
     const stored = settingsRows().search ?? 'duckduckgo';
     await leaveSettings(); await focusPage();
     await openBar(); await typeText('zzq rimba');
@@ -203,10 +210,11 @@ try {
   // the page: the list, the one-click add of this site, and a real click on the switch
   await bridge('tab.open', { url: page('S') }); await sleep(1500);
   await openSettings();
-  const listed = await stEval(`Array.from(document.querySelectorAll('.site__h')).map(e => e.textContent)`);
+  await goSection('adblock');
+  const listed = await stEval(`Array.from(document.querySelectorAll('.set__list li:not(.set__empty) span')).map(e => e.textContent)`);
   check('G-04 the page lists the site, and offers nothing to add for it', JSON.stringify(listed) === '["localhost"]' && (await stEval(`!document.querySelector('[data-add-site]')`)));
   await clickAt('[data-remove="localhost"]');
-  check('G-04 the remove button takes the site off the list', dbRows(data, 'SELECT count(*) FROM adblock_allow')[0][0] === 0 && (await stEval(`document.querySelectorAll('.site').length`)) === 0);
+  check('G-04 the remove button takes the site off the list', dbRows(data, 'SELECT count(*) FROM adblock_allow')[0][0] === 0 && (await stEval(`document.querySelectorAll('.set__list li:not(.set__empty)').length`)) === 0);
   check('G-04 the current page\'s site is offered as a one-click add', await stEval(`document.querySelector('[data-add-site]')?.textContent.trim()`) === 'Add localhost');
   await clickAt('[data-add-site]');
   check('G-04 ...and it is added', JSON.stringify(dbRows(data, 'SELECT host FROM adblock_allow')) === '[["localhost"]]');
@@ -253,15 +261,16 @@ try {
   check('G-07 setup: a cookie is set, a file is cached (one server hit for two fetches), history has rows', cookie0.includes('rt=1') && cacheHits0 === 1 && hist0 > 0, `cookie ${cookie0} hits ${cacheHits0} history ${hist0}`);
   await openSettings();
   // history: cancel first
-  await clickAt('[data-clear="history"]');
-  const asked = await stEval(`document.querySelector('[data-clear-row="history"] .lbl')?.textContent`);
-  check('G-07 Clear history asks first and says what is deleted and what is kept', /Delete all browsing history\? Tabs, favorites and your Box are kept\./.test(asked ?? ''), asked);
+  await tick('history');
+  await clickAt('[data-clear]');
+  const asked = await stEval(`document.querySelector('#cfT')?.textContent`);
+  check('G-07 Clear… asks once and names what is deleted', /Clear history\? This can.t be undone\./.test(asked ?? ''), asked);
   await clickAt('[data-cancel]');
   check('G-07 Cancel deletes nothing', count('history') === hist0 && !(await stEval(`!!document.querySelector('[data-confirm]')`)));
-  await clickAt('[data-clear="history"]'); await clickAt('[data-confirm="history"]');
+  await clickAt('[data-clear]'); await clickAt('[data-confirm]');
   await sleep(800);
   check('G-07 confirming empties the history table, and tabs, favorites and the Box stay', count('history') === 0 && count('tabs') === keep.tabs && count('favorites') === keep.favs && count('box_items') === keep.box, `history ${count('history')}`);
-  check('G-07 the page says so', (await stOpenNote('history')) === 'History cleared.', await stOpenNote('history'));
+  check('G-07 the page says so', (await stEval(`document.querySelector('[data-note="cleared"]')?.textContent ?? ''`)) === 'Cleared history', await stEval(`document.querySelector('[data-note="cleared"]')?.textContent ?? ''`));
   await leaveSettings(); await focusPage();
   await openBar(); await typeText('localhost');
   const histRows = (await barRows()).filter((r) => r.kind === 'history').length;
@@ -269,21 +278,23 @@ try {
   check('G-07 the command bar\'s History group is empty after it', histRows === 0, `${histRows} rows`);
   // cookies
   await openSettings();
-  await clickAt('[data-clear="cookies"]'); await clickAt('[data-cancel]');
+  await tick('cookies');
+  await clickAt('[data-clear]'); await clickAt('[data-cancel]');
   const cookieKept = await web(P, `fetch('/cookie-check').then(r => r.text())`);
-  await clickAt('[data-clear="cookies"]'); await clickAt('[data-confirm="cookies"]'); await sleep(900);
+  await clickAt('[data-clear]'); await clickAt('[data-confirm]'); await sleep(900);
   const cookie1 = await web(P, `fetch('/cookie-check').then(r => r.text())`);
   check('G-07 cookies: Cancel keeps the cookie, confirming removes it (read back from a request)', cookieKept.includes('rt=1') && cookie1 === '', `kept "${cookieKept}" after "${cookie1}"`);
   // cache
   await web(P, `fetch('/cached.txt').then(r => r.text())`);
   const cacheStill = srv.hits.get('/cached.txt');
-  await clickAt('[data-clear="cache"]'); await clickAt('[data-cancel]');
+  await tick('cache');
+  await clickAt('[data-clear]'); await clickAt('[data-cancel]');
   await web(P, `fetch('/cached.txt').then(r => r.text())`);
   const cacheCancel = srv.hits.get('/cached.txt');
-  await clickAt('[data-clear="cache"]'); await clickAt('[data-confirm="cache"]'); await sleep(1200);
+  await clickAt('[data-clear]'); await clickAt('[data-confirm]'); await sleep(1200);
   await web(P, `fetch('/cached.txt').then(r => r.text())`);
   const cacheAfter = srv.hits.get('/cached.txt');
-  check('G-07 cache: still cached before, Cancel keeps it, confirming makes the next request reach the server', cacheStill === 1 && cacheCancel === 1 && cacheAfter === 2, `hits ${cacheHits0} -> ${cacheStill} -> ${cacheCancel} -> ${cacheAfter}; note: ${await stOpenNote('cache')}`);
+  check('G-07 cache: still cached before, Cancel keeps it, confirming makes the next request reach the server', cacheStill === 1 && cacheCancel === 1 && cacheAfter === 2, `hits ${cacheHits0} -> ${cacheStill} -> ${cacheCancel} -> ${cacheAfter}`);
   await leaveSettings();
   await bridge('tab.close', { id: (await sidebarTabs()).find((t) => t.active)?.id }); await sleep(600);
 
@@ -308,7 +319,14 @@ try {
   await focusPage();
   await openSettings();
   st = await attach('#settings');
-  const ui = await stEval(`JSON.stringify({ theme: document.querySelector('[data-theme-id][aria-checked=true]')?.dataset.themeId, engine: document.querySelector('[data-engine][aria-checked=true]')?.dataset.engine, adblock: document.querySelector('[data-switch=adblock]').getAttribute('aria-checked'), fav: document.querySelector('[data-switch=fav_in_bar]').getAttribute('aria-checked'), sites: Array.from(document.querySelectorAll('.site__h')).map(e => e.textContent) })`);
+  const theme = await stEval(`document.querySelector('[data-theme-id][aria-checked=true]')?.dataset.themeId`);
+  await goSection('search');
+  const engineNow = await stEval(`document.querySelector('[data-sel=engine]').value`);
+  const favNow = await stEval(`document.querySelector('[data-switch=fav_in_bar]').getAttribute('aria-checked')`);
+  await goSection('adblock');
+  const adNow = await stEval(`document.querySelector('[data-switch=adblock]').getAttribute('aria-checked')`);
+  const sitesNow = await stEval(`Array.from(document.querySelectorAll('.set__list li:not(.set__empty) span')).map(e => e.textContent)`);
+  const ui = JSON.stringify({ theme, engine: engineNow, adblock: adNow, fav: favNow, sites: sitesNow });
   check('G-08 the Settings page shows every value as it was left', ui === JSON.stringify({ theme: 'dark', engine: 'google', adblock: 'true', fav: 'false', sites: ['localhost'] }), ui);
   await leaveSettings();
   await openBar(); await typeText('zzq');

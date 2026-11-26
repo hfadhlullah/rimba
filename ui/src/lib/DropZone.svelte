@@ -9,6 +9,9 @@
   let shown = $state(false);
   let over = $state(false);
   let caught = $state(false);
+  let near = $state(0);
+  let target = $state('Unsorted');
+  let caughtTimer2: ReturnType<typeof setTimeout> | undefined;
   let caughtTimer: ReturnType<typeof setTimeout> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -71,6 +74,18 @@
       on('drop.hide', () => {
         shown = false;
         over = false;
+        near = 0;
+      }),
+      // A drag that Rust follows itself (a tab carried out of the sidebar, a card out of the Box,
+      // a page picture while the pointer approaches) drives the glow and the wash from here.
+      on('drop.near', (d) => (near = d.v)),
+      on('drop.over', (d) => (over = d.on)),
+      on('drop.target', (d) => (target = d.name)),
+      on('drop.caught', () => {
+        caught = false;
+        requestAnimationFrame(() => (caught = true));
+        clearTimeout(caughtTimer2);
+        caughtTimer2 = setTimeout(() => (caught = false), 700);
       }),
     ];
     send('drop.ready');
@@ -83,6 +98,7 @@
   class:is-on={shown}
   class:is-over={over}
   class:is-caught={caught}
+  style:--near={near}
   role="region"
   aria-label="Drop to save"
   ondragenter={(e) => { e.preventDefault(); over = true; }}
@@ -93,14 +109,16 @@
   <div class="drop__panel">
     <span class="drop__ring" aria-hidden="true"></span>
     <Inbox size={28} strokeWidth={1.5} />
-    <span class="drop__t">Save</span>
-    <span class="drop__s">Drop anything here</span>
+    <span class="drop__t">Drop to save</span>
+    <span class="drop__s">{target}</span>
   </div>
 </div>
 
 <style>
-  /* Opaque like the sidebar: an overlay view cannot be transparent. */
-  :global(html), :global(body) { background: var(--desk); }
+  /* Opaque like the sidebar: an overlay view cannot be transparent. Rust clips the window to 16 px
+     corners; the glow of the concept (a soft halo outside the panel) cannot leave the window, so
+     it is drawn as an inner ring that strengthens as the item nears (`--near`). */
+  :global(html), :global(body) { background: var(--glass-strong); }
   .drop {
     position: absolute;
     inset: 0;
@@ -110,8 +128,10 @@
   }
   .drop.is-on { opacity: 1; }
   .drop__panel {
+    position: relative;
     background: var(--glass-strong);
-    box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-line), var(--sh-float);
+    box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-line);
+    border-radius: 16px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -121,20 +141,23 @@
     text-align: center;
     color: var(--ink-2);
     transition: background-color var(--t-hover) var(--ease-out), color var(--t-hover) var(--ease-out), box-shadow var(--t-hover) var(--ease-out);
+    transform-origin: 100% 50%;
   }
-  .drop__panel { position: relative; transform-origin: 100% 50%; }
-  .drop__ring { position: absolute; inset: 0; box-shadow: inset 0 0 0 3px var(--moss); opacity: 0; pointer-events: none; }
+  .drop__panel::before { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px var(--moss), inset 0 0 28px var(--moss-glow); opacity: calc(var(--near, 0) * 0.75); pointer-events: none; }
+  .drop__ring { position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 3px var(--moss); opacity: 0; pointer-events: none; }
+  .drop__panel :global(svg) { transition: transform var(--t-zone) var(--ease-out); }
   /* The catch: a squash and a ring pulse (transform and opacity only). */
-  .drop.is-caught .drop__panel { animation: catchSquash 420ms var(--ease-out) 1; }
-  .drop.is-caught .drop__ring { animation: catchRing 560ms var(--ease-out) 1; }
-  @keyframes catchSquash { 0% { transform: none; } 30% { transform: scale(0.94, 1.03); } 100% { transform: none; } }
-  @keyframes catchRing { 0% { opacity: 0.9; transform: scale(0.9); } 100% { opacity: 0; transform: none; } }
+  .drop.is-caught .drop__panel { animation: catchSquash 340ms var(--ease-out) 1; }
+  .drop.is-caught .drop__ring { animation: catchRing 480ms var(--ease-out) 1; }
+  @keyframes catchSquash { 0%, 100% { transform: none; } 30% { transform: scale(1.07, 0.93); } 70% { transform: scale(0.98, 1.03); } }
+  @keyframes catchRing { 0% { opacity: 0; transform: scale(0.96); } 30% { opacity: 0.9; transform: none; } 100% { opacity: 0; transform: scale(1.1); } }
   @media (prefers-reduced-motion: reduce) {
     .drop.is-caught .drop__panel { animation: none; }
-    .drop.is-caught .drop__ring { animation: catchFade 560ms var(--ease-out) 1; }
+    .drop.is-caught .drop__ring { animation: catchFade 480ms var(--ease-out) 1; }
     @keyframes catchFade { 0% { opacity: 0.9; } 100% { opacity: 0; } }
   }
   .drop__t { font-size: var(--text-ui); font-weight: var(--w-bold); color: var(--ink); }
-  .drop__s { font-size: var(--text-label); }
-  .drop.is-over .drop__panel { background: var(--drop-over); color: var(--moss-ink); box-shadow: inset 0 0 0 2px var(--moss), var(--sh-float); }
+  .drop__s { font-size: var(--text-label); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .drop.is-over .drop__panel { background: var(--drop-over); color: var(--moss-ink); box-shadow: inset 0 0 0 2px var(--moss); }
+  .drop.is-over .drop__panel :global(svg) { transform: translateY(3px); }
 </style>

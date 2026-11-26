@@ -44,6 +44,12 @@ struct State {
     fav_in_bar: bool,
     sleep_min: u32,
     allow: Vec<String>,
+    reveal: String,
+    start_pinned: bool,
+    shelf_count: u32,
+    throw_to: u32,
+    list_easylist: bool,
+    list_easyprivacy: bool,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -53,6 +59,12 @@ static STATE: Mutex<State> = Mutex::new(State {
     fav_in_bar: true,
     sleep_min: 15,
     allow: Vec::new(),
+    reveal: String::new(),
+    start_pinned: false,
+    shelf_count: 6,
+    throw_to: 0,
+    list_easylist: true,
+    list_easyprivacy: true,
 });
 
 fn state() -> State {
@@ -63,6 +75,9 @@ fn state() -> State {
     }
     if s.search.is_empty() {
         s.search = "duckduckgo".into();
+    }
+    if s.reveal.is_empty() {
+        s.reveal = "instant".into();
     }
     s
 }
@@ -85,10 +100,19 @@ pub fn load() {
             "adblock" => st.adblock = v == "1",
             "fav_in_bar" => st.fav_in_bar = v == "1",
             "sleep_min" => st.sleep_min = v.parse().unwrap_or(15),
+            "reveal" => st.reveal = v,
+            "start_pinned" => st.start_pinned = v == "1",
+            "shelf_count" => st.shelf_count = v.parse().unwrap_or(6),
+            "throw_to" => st.throw_to = v.parse().unwrap_or(0),
+            "list_easylist" => st.list_easylist = v == "1",
+            "list_easyprivacy" => st.list_easyprivacy = v == "1",
             _ => {}
         }
     }
     st.allow = allow;
+    drop(st);
+    load_blocked();
+    let st = STATE.lock().unwrap();
     eprintln!(
         "[settings] theme={} search={} adblock={} fav_in_bar={} sleep_min={} allow={}",
         st.theme,
@@ -107,6 +131,46 @@ pub fn theme() -> String {
 /// Minutes a tab may stay in the background before it sleeps (0: never).
 pub fn sleep_min() -> u32 {
     STATE.lock().unwrap().sleep_min
+}
+
+/// Milliseconds the pointer rests at the left edge before the sidebar opens.
+pub fn reveal_ms() -> u64 {
+    match state().reveal.as_str() {
+        "short" => 120,
+        "relaxed" => 320,
+        _ => 0,
+    }
+}
+
+pub fn start_pinned() -> bool {
+    STATE.lock().unwrap().start_pinned
+}
+
+/// How many saves the Shelf shows: 6 or 9.
+pub fn shelf_count() -> u32 {
+    STATE.lock().unwrap().shelf_count.clamp(6, 9)
+}
+
+/// The collection new saves go to: None is Unsorted (also when the chosen one is gone).
+pub fn throw_to() -> Option<i64> {
+    let id = STATE.lock().unwrap().throw_to;
+    if id == 0 {
+        return None;
+    }
+    tabs::with_store(|s| s.collections().ok())
+        .flatten()
+        .and_then(|v| v.into_iter().find(|c| c.id == id as i64).map(|c| c.id))
+}
+
+/// Is the filter list in this file (`easylist.txt`, `easyprivacy.txt`) switched on? A list the
+/// settings do not know is always on.
+pub fn list_on(path: &std::path::Path) -> bool {
+    let st = STATE.lock().unwrap();
+    match path.file_stem().and_then(|s| s.to_str()) {
+        Some("easylist") => st.list_easylist,
+        Some("easyprivacy") => st.list_easyprivacy,
+        _ => true,
+    }
 }
 
 pub fn fav_in_bar() -> bool {
@@ -130,6 +194,57 @@ pub fn search_url(encoded: &str) -> String {
         .find(|e| e.0 == id)
         .map_or(ENGINES[0].2, |e| e.2);
     format!("{base}{encoded}")
+}
+
+// ------------------------------------------------------------------ blocked today
+
+/// `(day, count)`: requests blocked today (days since 1970, UTC), kept in the interface state
+/// and written at most once a minute.
+static BLOCKED: Mutex<(u64, u32)> = Mutex::new((0, 0));
+static BLOCKED_SAVED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+fn today() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() / 86_400)
+        .unwrap_or(0)
+}
+
+fn load_blocked() {
+    let saved = tabs::with_store(|s| s.get_state("blocked_today")).flatten();
+    if let Some((d, n)) = saved.as_deref().and_then(|v| v.split_once(':')) {
+        if let (Ok(d), Ok(n)) = (d.parse::<u64>(), n.parse::<u32>()) {
+            if d == today() {
+                *BLOCKED.lock().unwrap() = (d, n);
+            }
+        }
+    }
+}
+
+/// A request was blocked: count it for today.
+pub fn blocked_one() {
+    let (day, n) = {
+        let mut b = BLOCKED.lock().unwrap();
+        let t = today();
+        if b.0 != t {
+            *b = (t, 0);
+        }
+        b.1 += 1;
+        *b
+    };
+    let mut last = BLOCKED_SAVED.lock().unwrap();
+    if last.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(60)) {
+        *last = Some(std::time::Instant::now());
+        // Called on CEF's IO thread, where there is no store: save on the UI thread.
+        crate::bridge::post_ui(move || {
+            let _ = tabs::with_store(|s| s.set_state("blocked_today", &format!("{day}:{n}")));
+        });
+    }
+}
+
+pub fn blocked_today() -> u32 {
+    let b = BLOCKED.lock().unwrap();
+    if b.0 == today() { b.1 } else { 0 }
 }
 
 /// True when a request from a page at `page_url` is not to be checked: blocking is off, or the
@@ -177,12 +292,26 @@ fn state_json() -> String {
             })
             .collect(),
         site: current_site(),
+        reveal: st.reveal,
+        start_pinned: st.start_pinned,
+        shelf_count: st.shelf_count,
+        throw_to: throw_to().unwrap_or(0) as u32,
+        shelf_collapsed: crate::box_store::shelf_collapsed(),
+        list_easylist: st.list_easylist,
+        list_easyprivacy: st.list_easyprivacy,
+        blocked_today: blocked_today(),
+        collections: crate::box_store::collection_infos(),
     })
 }
 
 /// Send every setting to every view of Rimba.
 fn emit_all() {
     views::emit_overlays("settings.changed", &state_json());
+}
+
+/// The Box or the Shelf changed something the Settings page shows.
+pub fn emit_state() {
+    emit_all();
 }
 
 /// `settings.get`: the Settings page asks for the values.
@@ -209,6 +338,10 @@ fn db<R>(
 
 /// `settings.set`: one value, checked, saved and applied at once.
 pub fn set(key: &str, value: &str) {
+    // The Shelf's collapsed state is the Shelf's own (it is remembered with the interface state).
+    if key == "shelf_collapsed" {
+        return crate::box_store::set_shelf_collapsed(value == "1");
+    }
     if !rimba_store::setting_valid(key, value) {
         return eprintln!("[settings] refused {key}={value:?}");
     }
@@ -223,10 +356,22 @@ pub fn set(key: &str, value: &str) {
             "adblock" => st.adblock = value == "1",
             "fav_in_bar" => st.fav_in_bar = value == "1",
             "sleep_min" => st.sleep_min = value.parse().unwrap_or(15),
+            "reveal" => st.reveal = value.into(),
+            "start_pinned" => st.start_pinned = value == "1",
+            "shelf_count" => st.shelf_count = value.parse().unwrap_or(6),
+            "throw_to" => st.throw_to = value.parse().unwrap_or(0),
+            "list_easylist" => st.list_easylist = value == "1",
+            "list_easyprivacy" => st.list_easyprivacy = value == "1",
             _ => {}
         }
     }
     eprintln!("[settings] {key}={value}");
+    if key.starts_with("list_") {
+        views::rebuild_blocker();
+    }
+    if key == "shelf_count" {
+        crate::box_store::emit(None);
+    }
     emit_all();
 }
 

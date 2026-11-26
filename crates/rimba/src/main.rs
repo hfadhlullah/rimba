@@ -13,6 +13,7 @@ mod drop;
 mod essentials;
 mod extensions;
 mod favorites;
+mod flyer;
 mod hint;
 mod import;
 mod messages;

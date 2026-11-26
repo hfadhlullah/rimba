@@ -59,6 +59,8 @@ wrap_window_delegate! {
             let mut spacer_delegate = SpacerDelegate::new(width.clone());
             let spacer = panel_create(Some(&mut spacer_delegate));
             if let Some(spacer) = &spacer {
+                spacer.set_background_color(views::frame_color());
+                spacer.set_visible((width.get() > 0) as i32);
                 window.add_child_view(Some(&mut View::from(spacer)));
             }
             if let Some(page) = self.view.borrow().as_ref() {
@@ -84,6 +86,10 @@ wrap_window_delegate! {
                     crate::platform::update_resize_edges(w);
                 }
             }
+        }
+
+        fn on_window_activation_changed(&self, _window: Option<&mut Window>, _active: i32) {
+            views::activation_changed();
         }
 
         fn on_window_destroyed(&self, window: Option<&mut Window>) {
@@ -209,9 +215,10 @@ wrap_window_delegate! {
                 views::Overlay::Sidebar => Size { width: 280, height: 800 },
                 views::Overlay::Drop => Size { width: views::DROP_W, height: 360 },
                 views::Overlay::Cmd => Size { width: 640, height: 120 },
-                views::Overlay::Toast => Size { width: 380, height: 52 },
-                views::Overlay::Hint => Size { width: views::HINT_W, height: 72 },
+                views::Overlay::Toast => Size { width: 380, height: 48 },
+                views::Overlay::Hint => Size { width: views::HINT_W, height: views::HINT_H },
                 views::Overlay::Box | views::Overlay::Settings => Size { width: 1280, height: 800 },
+                views::Overlay::Flyer => Size { width: 240, height: 40 },
             }
         }
     }
@@ -225,10 +232,6 @@ wrap_window_delegate! {
             if let Some(v) = self.view.borrow().as_ref() {
                 window.add_child_view(Some(&mut View::from(v)));
             }
-            window.set_always_on_top(1);
-            if self.kind == views::Overlay::Sidebar {
-                crate::platform::install_left_resize_edges(window);
-            }
             window.set_title(Some(&CefString::from(match self.kind {
                 views::Overlay::Sidebar => "Rimba sidebar",
                 views::Overlay::Drop => "Rimba drop zone",
@@ -237,12 +240,17 @@ wrap_window_delegate! {
                 views::Overlay::Hint => "Rimba hint",
                 views::Overlay::Box => "Rimba Box",
                 views::Overlay::Settings => "Rimba Settings",
+                views::Overlay::Flyer => "Rimba flyer",
             })));
             // Never listed: not in the taskbar, not in the pager.
             crate::platform::set_skip_taskbar(window, true);
             let view = self.view.borrow().clone();
             views::overlay_window_ready(self.kind, window.clone(), view);
             // Hidden until the pointer reaches the active window's left edge, or pinned.
+        }
+
+        fn on_window_activation_changed(&self, _window: Option<&mut Window>, _active: i32) {
+            views::activation_changed();
         }
 
         fn on_window_destroyed(&self, window: Option<&mut Window>) {
@@ -270,6 +278,7 @@ pub fn create_overlay_windows() {
         views::Overlay::Hint,
         views::Overlay::Box,
         views::Overlay::Settings,
+        views::Overlay::Flyer,
     ] {
         let Some(view) = views::create_overlay_view(kind) else {
             continue;
@@ -331,7 +340,6 @@ fn open_bench_tabs() {
 
 /// Restore the session, then open the overlay windows and the active tab's window.
 pub fn open_main_window() {
-    views::init_blocker();
     crate::platform::start_input_watch();
     let startup = crate::tabs::init(
         &crate::app::data_dir().join("rimba.db"),
@@ -340,7 +348,11 @@ pub fn open_main_window() {
     );
     crate::box_store::init();
     crate::settingsview::load();
-    views::with_ui(|ui| ui.pinned = startup.pinned);
+    // The filter lists are chosen in Settings, so the engine is built once they are read.
+    views::init_blocker();
+    // "Start with sidebar pinned" decides; how the sidebar was left last time does not.
+    let _ = startup.pinned;
+    views::with_ui(|ui| ui.pinned = crate::settingsview::start_pinned());
     create_overlay_windows();
     match &startup.active {
         Some((id, url)) => {

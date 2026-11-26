@@ -65,7 +65,8 @@ export async function sidebarButton(label, wid) {
   const r = await cdp('#sidebar', `(() => { const b = document.querySelector('[aria-label="${label}"]'); const r = b.getBoundingClientRect(); return [r.x + r.width/2, r.y + r.height/2]; })()`);
   const g = geometry(wid);
   const origin = await cdp('#sidebar', 'window.__origin ?? 0');
-  return { x: g.x + (origin || 0) + r[0], y: g.y + r[1] };
+  // The sidebar window is 8 px inside the tab window (phase 8: the floating panel).
+  return { x: g.x + 8 + (origin || 0) + r[0], y: g.y + 8 + r[1] };
 }
 
 /** Pointer approach to the left hotspot with a small wiggle (XTEST needs real motion). */
@@ -273,10 +274,10 @@ import { writeFileSync, copyFileSync, chmodSync } from 'node:fs';
 export const boxWin = () => named('Rimba Box');
 
 /** Screen position of an element of a view: the view's window origin plus its box. */
-export async function screenOfEl(s, win, selector, nth = 0) {
+export async function screenOfEl(s, win, selector, nth = 0, off = 0) {
   const r = await s.eval(`(() => { const r = document.querySelectorAll(${JSON.stringify(selector)})[${nth}].getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()`);
   const g = geometry(win);
-  return { x: Math.round(g.x + r[0] + r[2] / 2), y: Math.round(g.y + r[1] + r[3] / 2), w: r[2], h: r[3] };
+  return { x: Math.round(g.x + off + r[0] + r[2] / 2), y: Math.round(g.y + off + r[1] + r[3] / 2), w: r[2], h: r[3] };
 }
 
 /** A real drag between two screen points, in small steps (XDND needs real motion). */

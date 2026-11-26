@@ -87,9 +87,19 @@ fn dispatch(cmd: &str, query: &str) {
         );
     }
     match cmd {
-        "nav.back" => views::with_page_browser(|b| {
-            b.go_back();
-        }),
+        // The sidebar's Back leaves the Box or Settings when one is open (the concept: "Leave the
+        // Box with Esc, Back, or any tab"), else goes back in the page.
+        "nav.back" => {
+            if crate::boxview::is_open() {
+                crate::boxview::close(true);
+            } else if crate::settingsview::is_open() {
+                crate::settingsview::close(true);
+            } else {
+                views::with_page_browser(|b| {
+                    b.go_back();
+                })
+            }
+        }
         "nav.forward" => views::with_page_browser(|b| {
             b.go_forward();
         }),
@@ -130,6 +140,60 @@ fn dispatch(cmd: &str, query: &str) {
         "sidebar.pin" => views::set_pinned(param(query, "on").as_deref() == Some("1")),
         "sidebar.hold" => views::set_hold(param(query, "on").as_deref() == Some("1")),
         "sidebar.ready" => views::sidebar_ready(),
+        "shelf.slot" => {
+            let n = |k: &str| {
+                param(query, k)
+                    .and_then(|v| v.parse::<i32>().ok())
+                    .unwrap_or(0)
+            };
+            views::with_ui(|ui| ui.shelf_slot = Some((n("x"), n("y"), n("w"), n("h"))));
+        }
+        // A drag started in the sidebar is on: Esc (which goes to the page's window) cancels it.
+        "drag.hold" => {
+            let on = param(query, "on").as_deref() == Some("1");
+            views::with_ui(|ui| ui.drag_active = on);
+        }
+        "tabs.rect" => {
+            let n = |k: &str| {
+                param(query, k)
+                    .and_then(|v| v.parse::<i32>().ok())
+                    .unwrap_or(0)
+            };
+            views::with_ui(|ui| ui.tabs_rect = Some((n("x"), n("y"), n("w"), n("h"))));
+        }
+        "ui.dark" => {
+            views::set_frame_dark(param(query, "on").as_deref() == Some("1"));
+            let reduce = param(query, "reduce").as_deref() == Some("1");
+            views::with_ui(|ui| ui.reduce_motion = reduce);
+        }
+        "toast.size" => {
+            if let Some(w) = param(query, "w").and_then(|v| v.parse().ok()) {
+                views::set_toast_width(w);
+            }
+        }
+        "drag.out" | "drag.in" | "drag.end" => {
+            let n = |k: &str| {
+                param(query, k)
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .unwrap_or(0.0) as i32
+            };
+            match cmd {
+                "drag.out" => crate::flyer::out(
+                    &param(query, "kind").unwrap_or_default(),
+                    param(query, "id").and_then(|v| v.parse().ok()).unwrap_or(0),
+                    n("x"),
+                    n("y"),
+                    n("sx"),
+                    n("sy"),
+                ),
+                "drag.in" => crate::flyer::back_in(),
+                _ => crate::flyer::end(
+                    n("x"),
+                    n("y"),
+                    param(query, "cancel").as_deref() == Some("1"),
+                ),
+            }
+        }
         "drop.ready" => views::drop_ready(),
         "drop.hide" => views::set_drop_visible(false),
         "drop.item" => crate::drop::received(

@@ -41,7 +41,7 @@
 
 <style>
   /* Opaque like the other overlays: the window is the tab, so only its content moves. */
-  :global(html), :global(body) { background: var(--sidebar-solid); }
+  :global(html), :global(body) { background: var(--glass-strong); }
   .hint {
     position: absolute;
     inset: 0;
@@ -50,8 +50,9 @@
     align-items: center;
     justify-content: center;
     gap: var(--s-1);
-    background: var(--sidebar-solid);
-    box-shadow: inset 1px 0 0 var(--glass-line), inset 0 1px 0 var(--glass-edge), inset 0 -1px 0 var(--glass-line);
+    background: var(--glass-strong);
+    border-radius: 16px 0 0 16px;
+    box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-line);
     color: var(--ink-2);
     font-size: var(--text-meta);
     opacity: 0;

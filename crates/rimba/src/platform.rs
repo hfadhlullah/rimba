@@ -452,6 +452,202 @@ mod edges {
         }
     }
 
+    /// Last shape given to each window (X id, size, radius, corners, clip), so an unchanged
+    /// shape is not sent again.
+    static SHAPES: Mutex<Vec<(u64, [i32; 5])>> = Mutex::new(Vec::new());
+
+    /// Row insets of a rounded rectangle: for each pixel row, how far the left and right edges
+    /// are pulled in. `corners` bits: 1 top-left, 2 top-right, 4 bottom-right, 8 bottom-left.
+    fn row_insets(w: i32, h: i32, r: i32, corners: i32) -> Vec<(i32, i32)> {
+        let r = r.min(w / 2).min(h / 2).max(0);
+        let inset = |dy: i32| -> i32 {
+            // dy = rows from the nearest horizontal edge (0 = the edge row itself)
+            let d = (r - dy) as f32 - 0.5;
+            (r as f32 - ((r * r) as f32 - d * d).max(0.0).sqrt()).round() as i32
+        };
+        (0..h)
+            .map(|y| {
+                let (mut l, mut rr) = (0, 0);
+                if y < r {
+                    if corners & 1 != 0 {
+                        l = inset(y);
+                    }
+                    if corners & 2 != 0 {
+                        rr = inset(y);
+                    }
+                }
+                if y >= h - r {
+                    let dy = h - 1 - y;
+                    if corners & 8 != 0 {
+                        l = inset(dy);
+                    }
+                    if corners & 4 != 0 {
+                        rr = inset(dy);
+                    }
+                }
+                (l, rr)
+            })
+            .collect()
+    }
+
+    /// Clip a window to a rounded rectangle (XFixes shape region), and to `x >= clip_left` in
+    /// window coordinates (a window that is slid partly outside another one). `radius` 0 with
+    /// `clip_left` 0 removes the shape. A shape is one bit per pixel: the corners are stepped.
+    pub fn set_shape(window: &Window, w: i32, h: i32, radius: i32, corners: i32, clip_left: i32) {
+        let xid = window.window_handle();
+        let Ok(xlib) = Xlib::open() else { return };
+        if xid == 0 || w <= 0 || h <= 0 || open_conn(&xlib).is_none() {
+            return;
+        }
+        let key = [w, h, radius, corners, clip_left];
+        if let Ok(mut c) = SHAPES.lock() {
+            if let Some(e) = c.iter_mut().find(|(i, _)| *i == xid) {
+                if e.1 == key {
+                    return;
+                }
+                e.1 = key;
+            } else {
+                c.push((xid, key));
+            }
+        }
+        let Ok(xf) = x11_dl::xfixes::Xlib::open() else {
+            return;
+        };
+        let _kick = Kick;
+        let Ok(guard) = CONN.lock() else { return };
+        let Some(conn) = guard.as_ref() else { return };
+        let display = conn.display as *mut XDisplay;
+        unsafe {
+            if radius <= 0 && clip_left <= 0 {
+                (xf.XFixesSetWindowShapeRegion)(display, xid, 0, 0, 0, 0);
+                (xlib.XFlush)(display);
+                return;
+            }
+            let rows = row_insets(w, h, radius, corners);
+            let mut rects: Vec<x11_dl::xlib::XRectangle> = Vec::new();
+            let mut y0 = 0usize;
+            while y0 < rows.len() {
+                let mut y1 = y0 + 1;
+                while y1 < rows.len() && rows[y1] == rows[y0] {
+                    y1 += 1;
+                }
+                let x0 = rows[y0].0.max(clip_left);
+                let x1 = w - rows[y0].1;
+                if x1 > x0 {
+                    rects.push(x11_dl::xlib::XRectangle {
+                        x: x0 as i16,
+                        y: y0 as i16,
+                        width: (x1 - x0) as u16,
+                        height: (y1 - y0) as u16,
+                    });
+                }
+                y0 = y1;
+            }
+            if rects.is_empty() {
+                // Nothing of the window is inside the clip: a one pixel shape far outside.
+                rects.push(x11_dl::xlib::XRectangle {
+                    x: (w - 1) as i16,
+                    y: 0,
+                    width: 1,
+                    height: 1,
+                });
+            }
+            let region = (xf.XFixesCreateRegion)(display, rects.as_mut_ptr(), rects.len() as i32);
+            (xf.XFixesSetWindowShapeRegion)(display, xid, 0, 0, 0, region);
+            (xf.XFixesDestroyRegion)(display, region);
+            (xlib.XFlush)(display);
+        }
+    }
+
+    /// Make `window` a transient of `parent` (WM_TRANSIENT_FOR): the window manager stacks it
+    /// with its parent, above it and below any other application's window, and minimises and
+    /// restores it with it.
+    pub fn set_transient(window: &Window, parent: &Window) {
+        let (xid, pid) = (window.window_handle(), parent.window_handle());
+        let Ok(xlib) = Xlib::open() else { return };
+        if xid == 0 || pid == 0 || xid == pid || open_conn(&xlib).is_none() {
+            return;
+        }
+        let _kick = Kick;
+        let Ok(guard) = CONN.lock() else { return };
+        let Some(conn) = guard.as_ref() else { return };
+        let display = conn.display as *mut XDisplay;
+        unsafe {
+            (xlib.XSetTransientForHint)(display, xid, pid);
+            (xlib.XFlush)(display);
+        }
+    }
+
+    /// Whether the X server has the window mapped. The window manager unmaps a transient window when
+    /// its parent goes away, while CEF still counts it as visible.
+    pub fn is_mapped(window: &Window) -> bool {
+        let xid = window.window_handle();
+        let Ok(xlib) = Xlib::open() else { return true };
+        if xid == 0 || open_conn(&xlib).is_none() {
+            return true;
+        }
+        let _kick = Kick;
+        let Ok(guard) = CONN.lock() else { return true };
+        let Some(conn) = guard.as_ref() else {
+            return true;
+        };
+        let display = conn.display as *mut XDisplay;
+        unsafe {
+            let mut attrs: x11_dl::xlib::XWindowAttributes = std::mem::zeroed();
+            (xlib.XGetWindowAttributes)(display, xid, &mut attrs) == 0
+                || attrs.map_state == x11_dl::xlib::IsViewable
+        }
+    }
+
+    /// True when another application's window is the active one (`_NET_ACTIVE_WINDOW` names a
+    /// window of a different process). False when none is active or it is one of ours.
+    pub fn foreign_active() -> bool {
+        let Ok(xlib) = Xlib::open() else { return false };
+        if open_conn(&xlib).is_none() {
+            return false;
+        }
+        let _kick = Kick;
+        let Ok(guard) = CONN.lock() else { return false };
+        let Some(conn) = guard.as_ref() else {
+            return false;
+        };
+        let display = conn.display as *mut XDisplay;
+        unsafe {
+            let root = (xlib.XDefaultRootWindow)(display);
+            let atom = |n: &str| {
+                let c = std::ffi::CString::new(n).unwrap();
+                (xlib.XInternAtom)(display, c.as_ptr(), 0)
+            };
+            let prop = |win: u64, name: u64, kind: u64| -> Option<u64> {
+                let (mut k, mut f, mut n, mut left) = (0u64, 0, 0u64, 0u64);
+                let mut data: *mut u8 = std::ptr::null_mut();
+                let rc = (xlib.XGetWindowProperty)(
+                    display, win, name, 0, 1, 0, kind, &mut k, &mut f, &mut n, &mut left, &mut data,
+                );
+                let v = if rc == 0 && !data.is_null() && f == 32 && n >= 1 {
+                    Some(*(data as *const u64))
+                } else {
+                    None
+                };
+                if !data.is_null() {
+                    (xlib.XFree)(data as *mut _);
+                }
+                v
+            };
+            let Some(active) = prop(root, atom("_NET_ACTIVE_WINDOW"), x11_dl::xlib::XA_WINDOW)
+            else {
+                return false;
+            };
+            if active == 0 {
+                return false;
+            }
+            match prop(active, atom("_NET_WM_PID"), x11_dl::xlib::XA_CARDINAL) {
+                Some(pid) => pid as u32 != std::process::id(),
+                None => true,
+            }
+        }
+    }
+
     /// Forget a destroyed window's strips.
     pub fn forget(parent: u64) {
         let _kick = Kick;
@@ -859,30 +1055,10 @@ pub fn install_resize_edges(window: &Window) {
     edges::install(window, &edges::ALL);
 }
 
-/// Only the left edge and its corners, for the sidebar window (it covers that part of the tab
-/// window's own strips while it is shown).
-#[cfg(target_os = "linux")]
-pub fn install_left_resize_edges(window: &Window) {
-    edges::install(window, &[edges::Edge::W, edges::Edge::NW, edges::Edge::SW]);
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn install_left_resize_edges(_window: &Window) {}
-
 #[cfg(target_os = "linux")]
 pub fn update_resize_edges(window: &Window) {
     edges::update(window, false, None);
 }
-
-/// Like `update_resize_edges`, with the strips withdrawn when `hide` (the sidebar window while
-/// the tab window is maximised).
-#[cfg(target_os = "linux")]
-pub fn update_resize_edges_hiding(window: &Window, hide: bool, size: (i32, i32)) {
-    edges::update(window, hide, Some(size));
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn update_resize_edges_hiding(_window: &Window, _hide: bool, _size: (i32, i32)) {}
 
 /// Move and size a window through the X server, if it is not at `r` already.
 #[cfg(target_os = "linux")]
@@ -892,6 +1068,20 @@ pub fn place_window(window: &Window, r: &Rect) {
 
 #[cfg(not(target_os = "linux"))]
 pub fn place_window(_window: &Window, _r: &Rect) {}
+
+/// Clip an overlay window to a rounded rectangle (and to `x >= clip_left`); see `edges::set_shape`.
+#[cfg(target_os = "linux")]
+pub fn set_shape(window: &Window, w: i32, h: i32, radius: i32, corners: i32, clip_left: i32) {
+    edges::set_shape(window, w, h, radius, corners, clip_left);
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn set_shape(_window: &Window, _w: i32, _h: i32, _radius: i32, _corners: i32, _clip_left: i32) {
+}
+
+/// Corner bits for `set_shape`.
+pub const ALL_CORNERS: i32 = 15;
+pub const LEFT_CORNERS: i32 = 1 | 8;
 
 /// The window's bounds on screen as the X server has them.
 #[cfg(target_os = "linux")]
@@ -924,14 +1114,37 @@ pub fn set_background_type(window: &Window, background: bool) {
 #[cfg(not(target_os = "linux"))]
 pub fn set_background_type(_window: &Window, _background: bool) {}
 
-/// Keep an overlay window above the tab windows (Views' own always-on-top does not stick).
+/// Stack an overlay window with its tab window (WM_TRANSIENT_FOR), not above every window on the
+/// desktop.
 #[cfg(target_os = "linux")]
-pub fn set_above(window: &Window, on: bool) {
-    edges::set_state(window, &["ABOVE"], on);
+pub fn set_transient_for(window: &Window, parent: &Window) {
+    edges::set_transient(window, parent);
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn set_above(_window: &Window, _on: bool) {}
+pub fn set_transient_for(_window: &Window, _parent: &Window) {}
+
+/// Whether the window is really mapped on the X server (not only shown as far as CEF knows).
+#[cfg(target_os = "linux")]
+pub fn is_mapped(window: &Window) -> bool {
+    edges::is_mapped(window)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn is_mapped(_window: &Window) -> bool {
+    true
+}
+
+/// Another application's window has the focus.
+#[cfg(target_os = "linux")]
+pub fn foreign_active() -> bool {
+    edges::foreign_active()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn foreign_active() -> bool {
+    false
+}
 
 #[cfg(not(target_os = "linux"))]
 pub fn forget_window(_xid: u64) {}

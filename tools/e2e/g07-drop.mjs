@@ -22,7 +22,7 @@ async function dragTo(from, label, snap) {
   await sleep(500);
   const shown = await zoneOn();
   check(`${label}: drop zone appears when the drag starts`, shown === true, String(shown));
-  const target = [g.x + 1232 - 80, g.y + 400];
+  const target = [g.x + 1232 - 20, g.y + 400];
   for (const t of [0.25, 0.5, 0.75, 1]) {
     move(g.x + from[0] + 100 + (target[0] - g.x - from[0] - 100) * t, g.y + from[1] + 24 + (target[1] - g.y - from[1] - 24) * t);
     await sleep(60);

@@ -9,8 +9,6 @@
   import Lock from '@lucide/svelte/icons/lock';
   import LockOpen from '@lucide/svelte/icons/lock-open';
   import SettingsIcon from '@lucide/svelte/icons/settings';
-  import Puzzle from '@lucide/svelte/icons/puzzle';
-  import ShieldCheck from '@lucide/svelte/icons/shield-check';
   import Search from '@lucide/svelte/icons/search';
   import Tabs from './Tabs.svelte';
   import Favorites from './Favorites.svelte';
@@ -30,7 +28,6 @@
   let loading = $state(false);
   let canBack = $state(false);
   let canForward = $state(false);
-  let blocked = $state(0);
   let toast = $state('');
   let toastAction = $state<number | null>(null);
   let tabs = $state<TabInfo[]>([]);
@@ -68,8 +65,10 @@
   // Resizing the overlay makes the engine send a synthetic mouseleave from inside the view.
   // Only a leave at an edge of the view counts.
   function onLeave(e: MouseEvent) {
-    const edge = e.clientX <= 0 || e.clientY <= 0 || e.clientX >= window.innerWidth - 1 || e.clientY >= window.innerHeight - 1;
-    if (edge || e.clientX < 0) scheduleHide();
+    // Leaving to the left is the gap between the panel and the window edge (the hotspot is in it): Rust
+    // closes the panel after the pointer has been away from it and that gap for a moment.
+    const edge = e.clientY <= 0 || e.clientX >= window.innerWidth - 1 || e.clientY >= window.innerHeight - 1;
+    if (edge) scheduleHide();
   }
 
   function scheduleHide() {
@@ -135,6 +134,14 @@
     toastTimer = setTimeout(() => (toast = ''), action === null ? 3000 : 6000);
   }
 
+  // Rust paints the gutter beside a pinned sidebar in the page tone and needs to know which
+  // theme "system" resolves to.
+  function reportDark() {
+    const t = document.documentElement.dataset.theme;
+    const dark = t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    send('ui.dark', { on: dark ? '1' : '0' });
+  }
+
   onMount(() => {
     const offs = [
       on('layout', (d) => {
@@ -155,11 +162,17 @@
       on('favs.list', (d) => (favs = d.favs)),
       on('find.open', openFind),
       on('find.result', (d) => (findCount = d)),
-      on('adblock.count', (d) => (blocked = d.blocked)),
+      on('settings.changed', () => queueMicrotask(reportDark)),
       on('toast', (d) => showToast(d.text, d.actionId)),
     ];
+    const mq = matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', reportDark);
+    reportDark();
     send('sidebar.ready');
-    return () => offs.forEach((off) => off());
+    return () => {
+      offs.forEach((off) => off());
+      mq.removeEventListener('change', reportDark);
+    };
   });
 </script>
 
@@ -248,16 +261,6 @@
 
   <Shelf />
 
-  <div class="side__foot">
-    <span class="foot-meta" title="Requests blocked by the built-in blocker"><ShieldCheck size={16} strokeWidth={1.8} /> <span class="num">{blocked}</span> blocked</span>
-    <button class="ib ib--sm" aria-label="Settings" title="Settings (Ctrl+,)" onclick={() => send('settings.open')}>
-      <SettingsIcon size={18} strokeWidth={1.8} />
-    </button>
-    <button class="ib ib--sm" aria-label="Extensions" title="Extensions" onclick={() => send('ext.popup')}>
-      <Puzzle size={18} strokeWidth={1.8} />
-    </button>
-  </div>
-
   {#if toast}
     <div class="toast" role="status">
       <span class="toast__t">{toast}</span>
@@ -269,26 +272,24 @@
 </aside>
 
 <style>
-  /* The overlay view cannot be transparent (CEF Views paints it opaque), so the panel is a
-     solid soft-green surface (DESIGN.md: "solid soft-green surface, no blur or see-through")
-     that fills the view; Rust slides the view itself. */
-  :global(html), :global(body) { background: var(--desk); }
+  /* The overlay window is the panel: Rust places it 8 px inside the tab window and clips it to
+     16 px corners (X11 shape), and slides the window. The view cannot be transparent (CEF
+     Views paints it opaque), so the panel is the solid glass colour with the concept's top
+     sheen and 1 px edge; no blur, no soft shadow outside the window. */
+  :global(html), :global(body) { background: var(--sidebar-solid); }
   .side {
     position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: var(--side-w, 280px);
+    inset: 0;
     display: flex;
     flex-direction: column;
     gap: var(--s-3);
-    padding: var(--s-2) var(--s-2) var(--s-2) var(--s-2);
-    padding-right: calc(var(--s-2) + 6px);
-    background: var(--sidebar-solid);
-    box-shadow: inset -1px 0 0 var(--glass-line);
+    padding: var(--s-2);
+    border-radius: 16px;
+    background: linear-gradient(to bottom, var(--glass-sheen), transparent 160px), var(--sidebar-solid);
+    box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-line);
     overflow: hidden;
   }
-  .side > :global(*) { position: relative; }
+  .side > :global(*:not(.ghost, .menu, .menu-scrim)) { position: relative; }
 
   .side__nav { display: flex; align-items: center; }
   .side__grow { flex: 1; align-self: stretch; }
@@ -341,8 +342,6 @@
   .addr__path { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
   .gl { color: var(--ink-3); display: inline-flex; }
 
-  .side__foot { display: flex; align-items: center; justify-content: space-between; min-height: 36px; padding-inline: var(--s-2); color: var(--ink-3); font-size: var(--text-label); }
-  .foot-meta { display: inline-flex; align-items: center; gap: 6px; }
   .num { font-variant-numeric: tabular-nums; }
 
   .find {

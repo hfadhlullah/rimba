@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import Search from '@lucide/svelte/icons/search';
   import X from '@lucide/svelte/icons/x';
+  import { Lift } from './lift';
   import ExternalLink from '@lucide/svelte/icons/external-link';
   import BoxCard from './BoxCard.svelte';
   import MovePicker from './MovePicker.svelte';
@@ -51,6 +52,18 @@
   let selectNamed = ''; // a collection just created from "+ New": show it when it arrives
   let focusAfter: number | null = null;
   let scroller: HTMLElement | undefined = $state();
+  let fadeTop = $state(false);
+  let fadeBottom = $state(false);
+  // A soft fade at the top or bottom edge shows only when there is more to scroll to.
+  function fades() {
+    if (!scroller) return;
+    fadeTop = scroller.scrollTop > 0;
+    fadeBottom = scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1;
+  }
+  $effect(() => {
+    void items.length;
+    queueMicrotask(fades);
+  });
   let board: HTMLElement | undefined = $state();
   let sentinel: HTMLElement | undefined = $state();
   let searchInput: HTMLInputElement | undefined = $state();
@@ -153,6 +166,7 @@
   }
 
   function checkMore() {
+    fades();
     if (!more || waiting || !sentinel || !scroller || q.trim()) return;
     const r = sentinel.getBoundingClientRect();
     const s = scroller.getBoundingClientRect();
@@ -291,32 +305,120 @@
 
   // ---- dragging a card
 
-  function dragStart(e: DragEvent, it: BoxItemInfo) {
-    dragId = it.id;
-    e.dataTransfer?.setData('application/x-rimba-box', String(it.id));
-    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copyMove';
+  // The concept's pointer lift: the card follows the pointer with a lag and a tilt (lift.ts), its
+  // source dims to 0.35, and the collections show a target tint; over one a moss wash. Released on
+  // one the card shrinks into it and moves there. Carried out of the Box window, the flyer window
+  // carries it (`drag.out`): to the sidebar's tab list it opens as a tab.
+  type CardDrag = { id: number; pointer: number; x0: number; y0: number; started: boolean; wrap: HTMLElement; ghost?: HTMLElement; lift?: Lift; out: boolean; cx: number; cy: number; rect: DOMRect };
+  let cd: CardDrag | null = null;
+  // Where the sidebar's right edge is while it is out for a card (Rust says): over it the card is out of the Box.
+  let sideEdge = 48;
+  let suppressClick = false;
+
+  function cardDown(e: PointerEvent) {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('.card__x, [data-nodrag]')) return;
+    const wrap = (e.target as HTMLElement).closest<HTMLElement>('.cardwrap');
+    if (!wrap || !board?.contains(wrap)) return;
+    const rect = wrap.getBoundingClientRect();
+    cd = { id: +wrap.dataset.card!, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, started: false, wrap, out: false, cx: e.screenX - e.clientX + rect.left + rect.width / 2, cy: e.screenY - e.clientY + rect.top + rect.height / 2, rect };
+    window.addEventListener('pointermove', cardMove);
+    window.addEventListener('pointerup', cardUp, { once: true });
+    window.addEventListener('pointercancel', cardCancel, { once: true });
+    window.addEventListener('keydown', cardEsc, true);
   }
 
-  function dragEnd() {
+  function cardMove(e: PointerEvent) {
+    const d = cd;
+    if (!d || e.pointerId !== d.pointer) return;
+    if (!d.started) {
+      if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 5) return;
+      d.started = true;
+      dragId = d.id;
+      const g = d.wrap.cloneNode(true) as HTMLElement;
+      g.classList.add('lift');
+      document.body.appendChild(g);
+      d.ghost = g;
+      d.lift = new Lift(g, d.rect.left + d.rect.width / 2, d.rect.top + d.rect.height / 2, d.rect.width, d.rect.height);
+      d.wrap.style.opacity = '0.35';
+    }
+    d.lift?.moveTo(e.clientX, e.clientY);
+    // Out of the window, over the sidebar, or within 48 px of its left edge: the flyer carries it and the sidebar opens.
+    const out = e.clientX < sideEdge || e.clientY < 0 || e.clientX > window.innerWidth || e.clientY > window.innerHeight;
+    if (out) {
+      send('drag.out', { kind: 'card', id: String(d.id), x: String(e.screenX), y: String(e.screenY), sx: String(d.cx), sy: String(d.cy) });
+      d.out = true;
+      overCat = null;
+      if (d.ghost) d.ghost.style.visibility = 'hidden';
+      return;
+    }
+    if (d.out) {
+      d.out = false;
+      send('drag.in');
+      if (d.ghost) d.ghost.style.visibility = '';
+    }
+    const k = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-cat]')?.dataset.cat ?? null;
+    overCat = k && k !== 'all' ? k : null;
+  }
+
+  function cardFinish() {
+    window.removeEventListener('pointermove', cardMove);
+    window.removeEventListener('pointercancel', cardCancel);
+    window.removeEventListener('keydown', cardEsc, true);
+  }
+
+  function cardClean(d: CardDrag) {
+    d.lift?.remove();
+    d.ghost?.remove();
+    d.wrap.style.opacity = '';
     dragId = null;
     overCat = null;
   }
 
-  function tabOver(e: DragEvent, key: string) {
-    if (dragId == null || key === 'all') return;
-    e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-    overCat = key;
+  function cardUp(e: PointerEvent) {
+    const d = cd;
+    cd = null;
+    cardFinish();
+    if (!d?.started) return;
+    suppressClick = true;
+    setTimeout(() => (suppressClick = false), 0);
+    if (d.out) {
+      send('drag.end', { x: String(e.screenX), y: String(e.screenY), cancel: '0' });
+      cardClean(d);
+      return;
+    }
+    const key = overCat;
+    const col = key ? document.querySelector<HTMLElement>(`[data-cat="${key}"]`) : null;
+    if (key && col && d.lift) {
+      // The card shrinks into the collection; its name pulses; the card leaves and the masonry closes up.
+      const r = col.getBoundingClientRect();
+      d.lift.land(r, { scale: 0.2, fade: true, ms: 240 }, () => {
+        cardClean(d);
+        caught = key;
+        setTimeout(() => (caught = null), 400);
+        send('box.move', { id: String(d.id), to: key === 'unsorted' ? '0' : key });
+      });
+      return;
+    }
+    // Released elsewhere: it goes back where it was.
+    d.lift?.land(d.rect, { scale: 1, ms: 200 }, () => cardClean(d));
   }
 
-  function tabDrop(e: DragEvent, key: string) {
-    if (dragId == null || key === 'all') return;
-    e.preventDefault();
-    const id = dragId;
-    dragEnd();
-    caught = key;
-    setTimeout(() => (caught = null), 400);
-    send('box.move', { id: String(id), to: key === 'unsorted' ? '0' : key });
+  function cardCancel() {
+    const d = cd;
+    cd = null;
+    cardFinish();
+    if (!d?.started) return;
+    if (d.out) send('drag.end', { x: '0', y: '0', cancel: '1' });
+    d.lift?.land(d.rect, { scale: 1, ms: 200 }, () => cardClean(d));
+  }
+
+  // Esc puts the card back (it does not leave the Box while a card is held).
+  function cardEsc(e: KeyboardEvent) {
+    if (e.key === 'Escape' && cd?.started) {
+      e.preventDefault();
+      e.stopPropagation();
+      cardCancel();
+    }
   }
 
   // ---- the keyboard
@@ -435,6 +537,7 @@
   onMount(() => {
     const offs = [
       on('box.open', opened),
+      on('tabs.target', (d) => (sideEdge = d.on ? Math.max(48, d.edge) : 48)),
       on('box.closed', () => {
         visible = false;
         picker = null;
@@ -478,7 +581,7 @@
 
 <!-- The scroller takes the keyboard when the Box opens, so Esc and the arrows work at once. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<div class="boxpage" bind:this={scroller} tabindex="-1" onscroll={checkMore} role="region" aria-label="Box">
+<div class="boxpage" class:fade-top={fadeTop} class:fade-bottom={fadeBottom} bind:this={scroller} tabindex="-1" onscroll={checkMore} role="region" aria-label="Box">
   <div class="boxpage__in">
     <h1 class="sr-only">{heading}, {items.length} {items.length === 1 ? 'item' : 'items'}</h1>
     {#if loaded && all > 0}
@@ -524,9 +627,6 @@
                     colMenu(c, r.left, r.bottom);
                   }
                 }}
-                ondragover={(e) => tabOver(e, key)}
-                ondragleave={() => overCat === key && (overCat = null)}
-                ondrop={(e) => tabDrop(e, key)}
               >
                 {label} <span class="col__n num">{n}</span>
               </button>
@@ -585,16 +685,7 @@
           <button class="ib" aria-label="Search the Box" aria-pressed={searching} title="Search (/)" onclick={() => toggleSearch(!searching)}>
             <Search size={20} strokeWidth={1.6} />
           </button>
-          <button class="ib" aria-label="Leave the Box" title="Leave the Box (Esc)" onclick={leave}>
-            <X size={20} strokeWidth={1.6} />
-          </button>
         </div>
-      </div>
-    {:else if loaded}
-      <div class="boxbar boxbar--bare">
-        <button class="ib" aria-label="Leave the Box" title="Leave the Box (Esc)" onclick={leave}>
-          <X size={20} strokeWidth={1.6} />
-        </button>
       </div>
     {/if}
 
@@ -610,10 +701,14 @@
       <div class="empty" data-empty="cat"><h2>Nothing in {heading}</h2><p>Drag cards onto its name to move them here.</p></div>
     {/if}
 
+    <!-- The board only forwards the pointer press that starts a card drag; its cards are the buttons. -->
+    <!-- svelte-ignore a11y_interactive_supports_focus -->
     <div
       bind:this={board}
       class="board"
       id="board"
+      onpointerdown={cardDown}
+      onclickcapture={(e) => { if (suppressClick) { e.stopPropagation(); e.preventDefault(); } }}
       role="tabpanel"
       aria-label={heading}
       style:grid-template-columns="repeat({cols}, minmax(0, 1fr))"
@@ -630,8 +725,6 @@
               onmenu={(x, y) => openMenu(it, x, y)}
               onremove={() => removeCard(it)}
               onkey={(e) => cardKey(e, it)}
-              ondragstart={(e) => dragStart(e, it)}
-              ondragend={dragEnd}
             />
           {/each}
         </div>
@@ -709,13 +802,16 @@
     font-family: var(--font-ui);
     outline: none;
   }
+  .boxpage.fade-top { -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--mask-ink) 20px, var(--mask-ink) 100%); mask-image: linear-gradient(to bottom, transparent 0, var(--mask-ink) 20px, var(--mask-ink) 100%); }
+  .boxpage.fade-bottom { -webkit-mask-image: linear-gradient(to bottom, var(--mask-ink) 0, var(--mask-ink) calc(100% - 24px), transparent 100%); mask-image: linear-gradient(to bottom, var(--mask-ink) 0, var(--mask-ink) calc(100% - 24px), transparent 100%); }
+  .boxpage.fade-top.fade-bottom { -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--mask-ink) 20px, var(--mask-ink) calc(100% - 24px), transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, var(--mask-ink) 20px, var(--mask-ink) calc(100% - 24px), transparent 100%); }
+  :global(.lift) { position: fixed; z-index: 20; pointer-events: none; box-shadow: var(--lift-shadow); border-radius: var(--r-card); will-change: transform; }
   .boxpage__in { width: min(1180px, 100%); margin: 0 auto; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .num { font-variant-numeric: tabular-nums; }
 
   /* The header stays at the top while the cards scroll under it: a card can always be dropped on a category. */
   .boxbar { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: var(--s-4); margin: 0 calc(var(--s-3) * -1) var(--s-2); padding: var(--s-5) var(--s-3) var(--s-3); background: var(--box-bg); }
-  .boxbar--bare { justify-content: flex-end; }
   .boxbar__tools { margin-inline-start: auto; display: flex; align-items: center; gap: var(--s-1); }
   .boxbar__search {
     width: 240px;

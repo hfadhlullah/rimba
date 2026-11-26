@@ -24,8 +24,8 @@ const w2 = await cdp('#sidebar', 'window.innerWidth');
 const mapped = sh('xdotool search --onlyvisible --name "Rimba sidebar" 2>/dev/null || true').trim() !== '';
 check('sidebar collapses after the find ends and the pointer is away (its window is withdrawn)', !mapped, `sidebar window mapped: ${mapped}, last view width ${w2}`);
 
-// pinned: the page is pushed by the sidebar width + 24 px (DESIGN.md)
+// pinned: the page is pushed by the sidebar width + 8 (its inset) + 24 px (DESIGN.md, phase 8)
 const sw = Math.min(320, Math.max(240, Math.floor(g.w / 5)));
 await click(g.x + 900, g.y + 450); sh('xdotool key ctrl+s'); await sleep(1200);
 const pageW = await cdp('localhost:8124', 'window.innerWidth');
-check('pinned: page gap is 24 px', pageW === g.w - sw - 24, `page ${pageW}, window ${g.w}, sidebar ${sw}`);
+check('pinned: page is pushed by the sidebar, its 8 px inset and the 24 px gutter', pageW === g.w - sw - 32, `page ${pageW}, window ${g.w}, sidebar ${sw}`);

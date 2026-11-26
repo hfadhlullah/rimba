@@ -20,7 +20,7 @@
   import SettingsIcon from '@lucide/svelte/icons/settings';
   import { on, send } from './bridge';
   import type { BoxItemInfo, CmdHit, FavInfo, TabInfo } from './messages';
-  import { glyphColor, hostOf, letterOf } from './glyph';
+  import { glyphColor, hostOf } from './glyph';
   import { itemTitle, kindLabel } from './box';
 
   // The command bar (DESIGN.md "Command bar"): Ctrl+T opens it for a new tab, Ctrl+L for this
@@ -512,7 +512,7 @@
     {#if r.favicon}
       <img src={r.favicon} alt="" width="22" height="22" />
     {:else}
-      <span class="cmd__mark" style:--c={glyphColor(r.url ?? '')}>{letterOf(r.url ?? '', r.title)}</span>
+      <span class="cmd__mark" style:--c={glyphColor(r.url ?? '')}><Globe size={20} strokeWidth={1.8} /></span>
     {/if}
   </div>
 {/snippet}
@@ -550,9 +550,10 @@
   /* An overlay view paints solid (CEF Views cannot make it see-through), so the bar is one
      solid panel that fills its window: `--glass-strong` over the desk colour, a hairline and a
      top highlight inside the edge. The window is as tall as the content (Rust sets it). */
-  :global(html), :global(body) { background: var(--desk); }
+  :global(html), :global(body) { background: var(--sidebar-solid); }
   .cmd {
     position: absolute;
+    border-radius: 16px;
     inset: 0;
     display: flex;
     flex-direction: column;
@@ -626,18 +627,7 @@
   .cmd__favs { display: flex; flex-wrap: wrap; gap: var(--s-2); padding: var(--s-1) var(--s-3) var(--s-2); }
   .cmd__fav { width: 52px; height: 52px; min-height: 0; padding: 0; justify-content: center; background: var(--well); }
   .cmd__fav img { width: 22px; height: 22px; border-radius: 5px; object-fit: contain; }
-  .cmd__mark {
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    border-radius: 7px;
-    background: var(--c);
-    color: var(--on-moss);
-    font-size: 13px;
-    font-weight: var(--w-bold);
-    line-height: 1;
-  }
+  .cmd__mark { display: grid; place-items: center; color: var(--c); }
   .cmd__ic { display: inline-flex; width: 18px; height: 18px; flex-shrink: 0; align-items: center; justify-content: center; color: var(--ink-3); }
   .cmd__ic img { width: 18px; height: 18px; border-radius: 4px; object-fit: cover; }
   .cmd__t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }

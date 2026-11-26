@@ -1,0 +1,67 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Six moss jars that lasted a year</title><style>
+:root{--s-1:4px;--s-2:8px;--s-3:12px;--s-4:16px;--s-5:24px;--s-6:40px;--s-7:64px;--s-8:96px;--col:640px;--font-site:Charter,"Bitstream Charter","Noto Serif","Source Serif 4",Georgia,serif;--site-bg:oklch(99% 0.003 110);--site-ink:oklch(24% 0.012 70);--site-ink-2:oklch(44% 0.012 70);--site-line:oklch(90% 0.008 80);--site-link:oklch(43% 0.09 160);--img-line:oklch(20% 0.02 145 / 0.08)}
+@media (prefers-color-scheme: dark){:root{--site-bg:oklch(21% 0.016 150);--site-ink:oklch(91% 0.008 90);--site-ink-2:oklch(76% 0.01 90);--site-line:oklch(32% 0.016 148);--site-link:oklch(78% 0.09 160);--img-line:oklch(100% 0 0 / 0.10)}}
+html,body{margin:0;background:var(--site-bg)}
+.site { min-height: 100%; background: var(--site-bg); color: var(--site-ink); font-family: var(--font-site); padding-bottom: var(--s-8); }
+.site__bar {
+  display: flex; align-items: baseline; gap: var(--s-6);
+  width: min(var(--col), 100% - 2 * var(--s-6)); margin: 0 auto;
+  padding: var(--s-5) 0 var(--s-4);
+  border-bottom: 1px solid var(--site-line);
+}
+.site__brand { font-size: 1.25rem; font-weight: 700; text-decoration: none; letter-spacing: -0.01em; white-space: nowrap; }
+.site__nav { display: flex; gap: var(--s-5); margin-inline-start: auto; font-size: 0.9375rem; }
+.site__nav a { text-decoration: none; color: var(--site-ink-2); }
+.site__nav a:hover { color: var(--site-ink); text-decoration: underline; text-underline-offset: 3px; }
+.post { width: min(var(--col), 100% - 2 * var(--s-6)); margin: 0 auto; padding-top: var(--s-6); font-size: 1.125rem; line-height: 1.62; }
+.post__meta { color: var(--site-ink-2); font-size: 0.9375rem; margin: 0 0 var(--s-3); }
+.post__title { font-size: 2.6rem; line-height: 1.08; letter-spacing: -0.02em; margin: 0 0 var(--s-4); text-wrap: balance; font-weight: 700; }
+.post__lede { font-size: 1.25rem; line-height: 1.5; color: var(--site-ink-2); margin: 0 0 var(--s-6); text-wrap: pretty; }
+.post h2 { font-size: 1.45rem; line-height: 1.2; margin: var(--s-6) 0 var(--s-3); letter-spacing: -0.01em; }
+.post p { margin: 0 0 var(--s-4); text-wrap: pretty; }
+.post a { color: var(--site-link); text-underline-offset: 3px; }
+.post figure { margin: 0; }
+.post img {
+  display: block; width: 100%; height: auto; border-radius: 4px;
+  outline: 1px solid var(--img-line); outline-offset: -1px;
+  cursor: grab; background: var(--site-line);
+}
+.post figcaption { font-size: 0.875rem; color: var(--site-ink-2); margin-top: var(--s-2); line-height: 1.45; }
+.post__pair { display: grid; grid-template-columns: 1.4fr 1fr; gap: var(--s-4); margin: var(--s-5) 0 var(--s-2); align-items: start; }
+.post__pair figure:first-child img { aspect-ratio: 4 / 3; object-fit: cover; }
+.post__pair figure:last-child img { aspect-ratio: 4 / 5; object-fit: cover; }
+.post img.is-dragging { opacity: 0.4; }
+</style></head><body>
+          <div class="site site--blog">
+            <div class="site__bar">
+              <a class="site__brand" href="#">Small Green Rooms</a>
+              <nav class="site__nav" aria-label="Site">
+                <a href="#">Builds</a><a href="#">Plants</a><a href="#">Supplies</a><a href="#">About</a>
+              </nav>
+            </div>
+            <article class="post">
+              <p class="post__meta">Sari Wulandari, 18 November 2026</p>
+              <h1 class="post__title">Six moss jars that lasted a year</h1>
+              <p class="post__lede">Last November I sealed six jars on a shelf by the north window. Four are still green. Here is what each one taught me.</p>
+              <figure class="post__hero">
+                <img src="assets/wardian-chelsea.webp" width="1200" height="800" alt="A Wardian case with ferns, Chelsea Physic Garden">
+                <figcaption>A Wardian case at the Chelsea Physic Garden. Nathaniel Ward designed the first one in 1829.</figcaption>
+              </figure>
+              <h2>Light, not sun</h2>
+              <p>Moss wants bright shade. The two jars I moved to the sill in March cooked within a week: the glass traps heat long before the leaves can use the light. A metre back from the window was enough.</p>
+              <div class="post__pair">
+                <figure>
+                  <img src="assets/moss-capsules.webp" width="1200" height="900" alt="Moss with red spore capsules">
+                  <figcaption>Capsules in month eight.</figcaption>
+                </figure>
+                <figure>
+                  <img src="assets/fern-emerging.webp" width="800" height="1200" alt="A fern frond uncurling beside a stem">
+                  <figcaption>A fern that came in with the soil.</figcaption>
+                </figure>
+              </div>
+              <h2>Water less than you think</h2>
+              <p>A sealed jar keeps its own rain. If the glass fogs every morning and clears by noon, leave it alone. I opened the lid on jar three for an hour each week, and it is the only one that never grew mould.</p>
+              <p>Next: the <a href="https://smallgreenrooms.net/cork-bark-background" class="post__link">cork bark background</a> from jar five, step by step.</p>
+            </article>
+          </div>
+</body></html>

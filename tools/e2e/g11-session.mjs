@@ -25,6 +25,8 @@ try {
   await bridge('tab.open', { url: page('C') }); await sleep(1800);
   await bridge('tab.activate', { id: String((await sidebarTabs())[1].id) }); await sleep(800);
   await bridge('sidebar.pin', { on: '1' }); await sleep(1500); // past the 500 ms save delay
+  // Phase 8: the sidebar starts pinned when Settings says so (the pin it was left with is not restored).
+  await bridge('settings.set', { key: 'start_pinned', value: '1' }); await sleep(500);
   const before = { order: await titles(), active: await active() };
   console.log('before closing:', JSON.stringify(before));
   const t0 = Date.now(); await bridge('window.close');

@@ -16,16 +16,17 @@ use std::sync::{Arc, OnceLock};
 use rimba_adblock::Blocker;
 
 pub const HOTSPOT: i32 = 6;
-pub const DROP_W: i32 = 240;
+pub const DROP_W: i32 = 120;
+const DROP_INSET: i32 = 8;
 const CMD_W: i32 = 640;
 const CMD_MARGIN: i32 = 24;
 const CMD_MIN_H: i32 = 76;
 const DROP_MAX_H: i32 = 360;
-const TOAST_W: i32 = 380;
-const TOAST_H: i32 = 52;
-const TOAST_BOTTOM: i32 = 32;
+const TOAST_MAX_W: i32 = 520;
+const TOAST_H: i32 = 48;
+const TOAST_BOTTOM: i32 = 24;
 pub const HINT_W: i32 = 52;
-const HINT_H: i32 = 72;
+pub const HINT_H: i32 = 96;
 
 /// Gap between a pinned sidebar and the page (DESIGN.md: sidebar + 24px gutter).
 pub const PINNED_GUTTER: i32 = 24;
@@ -52,6 +53,12 @@ pub struct Ui {
     pub toast: Option<BrowserView>,
     pub toast_win: Option<Window>,
     pub toast_open: bool,
+    /// The toast's content width, as its page reported it.
+    pub toast_w: i32,
+    /// The flyer's window and page: the dragged tab or card, and a saved item on its way to the Shelf.
+    pub flyer: Option<BrowserView>,
+    pub flyer_win: Option<Window>,
+    pub flyer_open: bool,
     /// The Save hint's window and page; `hint_open` while it is shown, `hint_y` where the
     /// pointer was (screen y) when it was last placed.
     pub hint: Option<BrowserView>,
@@ -66,6 +73,11 @@ pub struct Ui {
     pub settings_view: Option<BrowserView>,
     pub settings_win: Option<Window>,
     pub settings_open: bool,
+    /// Where the first Shelf tile (or the grip, when collapsed) is, in the sidebar window's own
+    /// coordinates: x, y, width, height. The throw flies to it.
+    pub shelf_slot: Option<(i32, i32, i32, i32)>,
+    /// The sidebar's tab list, in the sidebar window's coordinates (a card dropped on it opens as a tab).
+    pub tabs_rect: Option<(i32, i32, i32, i32)>,
     pub expanded: bool,
     pub pinned: bool,
     pub drop_visible: bool,
@@ -76,6 +88,12 @@ pub struct Ui {
     pub pointer_ts: f64,
     /// The sidebar has an input being edited: it must not collapse (`sidebar.hold`).
     pub hold: bool,
+    /// A tab drag started in the sidebar is on (Esc cancels it).
+    pub drag_active: bool,
+    /// The sidebar was opened to show a save landing: it stays until `peek_sidebar`'s time is up.
+    pub peeking: bool,
+    /// The sidebar view says the person asked for reduced motion: no flight, no slide fade.
+    pub reduce_motion: bool,
     /// A page element is fullscreen: the sidebar and its edge reveal are off.
     pub fullscreen: bool,
 }
@@ -95,22 +113,44 @@ pub fn with_ui<R>(f: impl FnOnce(&mut Ui) -> R) -> R {
     UI.with(|ui| f(&mut ui.borrow_mut()))
 }
 
-static BLOCKER: OnceLock<Arc<Blocker>> = OnceLock::new();
+static BLOCKER: std::sync::RwLock<Option<Arc<Blocker>>> = std::sync::RwLock::new(None);
 
-pub fn blocker() -> Option<&'static Arc<Blocker>> {
-    BLOCKER.get()
+pub fn blocker() -> Option<Arc<Blocker>> {
+    BLOCKER.read().ok().and_then(|b| b.clone())
 }
 
 /// Load EasyList / EasyPrivacy from `~/.local/share/rimba/filters/*.txt` (see
 /// `tools/fetch-filterlists.sh`). No lists means no blocking, and a warning.
 pub fn init_blocker() {
+    let b = build_blocker();
+    if let Ok(mut slot) = BLOCKER.write() {
+        *slot = Some(Arc::new(b));
+    }
+}
+
+/// A filter list was switched on or off (Settings > Ad blocking): build the engine again, off
+/// the UI thread, and swap it in.
+pub fn rebuild_blocker() {
+    let _ = std::thread::Builder::new()
+        .name("adblock-rebuild".into())
+        .spawn(|| {
+            let b = Arc::new(build_blocker());
+            if let Ok(mut slot) = BLOCKER.write() {
+                *slot = Some(b);
+            }
+        });
+}
+
+fn build_blocker() -> Blocker {
     let dir = crate::app::data_dir().join("filters");
     let mut lists = Vec::new();
     // RIMBA_NO_ADBLOCK=1 leaves the engine empty (benchmark runs without blocking).
     let skip = std::env::var_os("RIMBA_NO_ADBLOCK").is_some();
     if let (false, Ok(rd)) = (skip, std::fs::read_dir(&dir)) {
         for e in rd.flatten() {
-            if e.path().extension().is_some_and(|x| x == "txt") {
+            if e.path().extension().is_some_and(|x| x == "txt")
+                && crate::settingsview::list_on(&e.path())
+            {
                 if let Ok(text) = std::fs::read_to_string(e.path()) {
                     eprintln!(
                         "[adblock] loaded {} ({} bytes)",
@@ -134,7 +174,7 @@ pub fn init_blocker() {
         "[adblock] engine built in {} ms",
         started.elapsed().as_millis()
     );
-    let _ = BLOCKER.set(Arc::new(b));
+    b
 }
 
 // ---------------------------------------------------------------- geometry
@@ -156,6 +196,13 @@ fn win_bounds(ui: &Ui) -> Rect {
         })
 }
 
+/// Make an overlay window a transient of the shown tab window (call outside `with_ui`).
+pub fn attach(w: &Window) {
+    if let Some(p) = with_ui(|ui| ui.window.clone()) {
+        crate::platform::set_transient_for(w, &p);
+    }
+}
+
 /// The overlay windows are hidden while the tab window is minimised or fullscreen.
 fn overlays_allowed(ui: &Ui) -> bool {
     !ui.fullscreen && ui.window.as_ref().is_some_and(|w| w.is_minimized() != 1)
@@ -168,44 +215,56 @@ fn show_overlay(w: &Window, active: Option<&Window>) {
         // Views sets its own window state when it maps the window (above, for these); say
         // again that it is left out of the taskbar and pager.
         crate::platform::set_skip_taskbar(w, true);
-        crate::platform::set_above(w, true);
         if let Some(a) = active {
+            // Stacked with its tab window, never above other applications.
+            crate::platform::set_transient_for(w, a);
             a.activate();
         }
     }
 }
 
-/// Place the sidebar window: its left edge on the tab window's, as wide as the slide so far
-/// (the interface is anchored left, so a growing window wipes it in).
+/// The drop zone: 120 px wide, 8 px in from the right edge, `min(360 px, 64%)` tall, centred.
+pub fn zone_rect(b: &Rect) -> Rect {
+    let h = DROP_MAX_H.min(b.height * 64 / 100);
+    Rect {
+        x: b.x + b.width - DROP_W - DROP_INSET,
+        y: b.y + (b.height - h) / 2,
+        width: DROP_W,
+        height: h,
+    }
+}
+
+/// Screen bounds of the shown tab window.
+pub fn window_rect() -> Rect {
+    with_ui(|ui| win_bounds(ui))
+}
+
+/// Gap between the sidebar panel and the tab window's edges, and the panel's corner radius
+/// (the concept's floating panel: `.side` is inset 8 px with 16 px corners).
+pub const SIDE_INSET: i32 = 8;
+const SIDE_RADIUS: i32 = 16;
+
+/// Place the sidebar window: a panel of fixed size, 8 px in from the tab window's left, top and
+/// bottom edges. The slide moves it in from the left; the part left of the tab window's edge is
+/// clipped away with the window's shape, so the panel appears to come out of the window's edge.
 fn place_sidebar(ui: &Ui) {
     let Some(sb) = &ui.sidebar_win else { return };
     let b = win_bounds(ui);
     let sw = sidebar_width(b.width);
-    let width = ((sw as f32 * ui.slide).round() as i32).clamp(1, sw);
+    let offset = (-((sw + 32) as f32) * (1.0 - ui.slide)).round() as i32;
+    let rect = Rect {
+        x: b.x + SIDE_INSET + offset,
+        y: b.y + SIDE_INSET,
+        width: sw,
+        height: (b.height - 2 * SIDE_INSET).max(1),
+    };
     if std::env::var_os("RIMBA_DEBUG").is_some() {
         eprintln!(
-            "[layout] sidebar to {},{} {}x{} (tab window x11 {:?}, cef {:?})",
-            b.x,
-            b.y,
-            width,
-            b.height,
-            ui.window
-                .as_ref()
-                .and_then(crate::platform::window_bounds)
-                .map(|r| (r.x, r.y, r.width, r.height)),
-            ui.window.as_ref().map(|w| {
-                let r = w.bounds_in_screen();
-                (r.x, r.y, r.width, r.height)
-            })
+            "[layout] sidebar to {},{} {}x{} slide={:.2}",
+            rect.x, rect.y, rect.width, rect.height, ui.slide
         );
     }
     let shown = (ui.slide > 0.0 || ui.expanded || ui.pinned) && overlays_allowed(ui);
-    let rect = Rect {
-        x: b.x,
-        y: b.y,
-        width,
-        height: b.height,
-    };
     // Show first, then place: mapping a window can move it (the window manager places it by its
     // own rules), so the bounds are set once it is mapped.
     if shown {
@@ -214,12 +273,15 @@ fn place_sidebar(ui: &Ui) {
     sb.set_bounds(Some(&rect));
     if shown {
         crate::platform::place_window(sb, &rect);
+        crate::platform::set_shape(
+            sb,
+            rect.width,
+            rect.height,
+            SIDE_RADIUS,
+            crate::platform::ALL_CORNERS,
+            (b.x - rect.x).max(0),
+        );
     }
-    crate::platform::update_resize_edges_hiding(
-        sb,
-        ui.window.as_ref().is_some_and(|w| w.is_maximized() == 1),
-        (width, b.height),
-    );
     if shown {
         sb.bring_to_top();
     } else {
@@ -257,6 +319,14 @@ fn place_cmd(ui: &Ui) {
     let rect = cmd_rect(ui);
     cw.set_bounds(Some(&rect));
     crate::platform::place_window(cw, &rect);
+    crate::platform::set_shape(
+        cw,
+        rect.width,
+        rect.height,
+        16,
+        crate::platform::ALL_CORNERS,
+        0,
+    );
 }
 
 /// Place the command bar now (its content changed height).
@@ -278,9 +348,17 @@ pub fn show_cmd() -> bool {
     };
     win.show();
     crate::platform::set_skip_taskbar(&win, true);
-    crate::platform::set_above(&win, true);
+    attach(&win);
     win.set_bounds(Some(&rect));
     crate::platform::place_window(&win, &rect);
+    crate::platform::set_shape(
+        &win,
+        rect.width,
+        rect.height,
+        16,
+        crate::platform::ALL_CORNERS,
+        0,
+    );
     win.bring_to_top();
     win.activate();
     if let Some(view) = view {
@@ -298,15 +376,33 @@ pub fn hide_cmd() {
     }
 }
 
-/// The toast's window: bottom centre of the tab window, a fixed size (narrower in a narrow window).
+/// The toast's window: as wide as its content (up to a limit), centred over the page area (right
+/// of a pinned sidebar), 24 px above the bottom.
 fn toast_rect(ui: &Ui) -> Rect {
     let b = win_bounds(ui);
-    let width = TOAST_W.min(b.width - 2 * CMD_MARGIN).max(200);
+    let area = b.width - ui.push;
+    let width = ui
+        .toast_w
+        .clamp(160, TOAST_MAX_W)
+        .min(area - 2 * CMD_MARGIN)
+        .max(160);
     Rect {
-        x: b.x + (b.width - width) / 2,
+        x: b.x + ui.push + (area - width) / 2,
         y: b.y + b.height - TOAST_H - TOAST_BOTTOM,
         width,
         height: TOAST_H,
+    }
+}
+
+/// The toast page reported how wide its content is: size the window to it.
+pub fn set_toast_width(w: i32) {
+    let changed = with_ui(|ui| {
+        let changed = ui.toast_w != w;
+        ui.toast_w = w;
+        changed
+    });
+    if changed {
+        with_ui(place_toast);
     }
 }
 
@@ -327,6 +423,14 @@ fn place_toast(ui: &mut Ui) {
     let rect = toast_rect(ui);
     tw.set_bounds(Some(&rect));
     crate::platform::place_window(&tw, &rect);
+    crate::platform::set_shape(
+        &tw,
+        rect.width,
+        rect.height,
+        rect.height / 2,
+        crate::platform::ALL_CORNERS,
+        0,
+    );
 }
 
 /// Show the toast window without taking the keyboard from the page. False when it cannot be
@@ -346,6 +450,14 @@ pub fn show_toast_window() -> bool {
     tw.set_bounds(Some(&rect));
     show_overlay(&tw, active.as_ref());
     crate::platform::place_window(&tw, &rect);
+    crate::platform::set_shape(
+        &tw,
+        rect.width,
+        rect.height,
+        rect.height / 2,
+        crate::platform::ALL_CORNERS,
+        0,
+    );
     tw.bring_to_top();
     // Mapping a window can move the keyboard to it: give it back to the page, now and shortly after.
     crate::tabs::refocus();
@@ -399,6 +511,14 @@ fn place_hint(ui: &mut Ui) {
     let rect = hint_rect(ui);
     hw.set_bounds(Some(&rect));
     crate::platform::place_window(&hw, &rect);
+    crate::platform::set_shape(
+        &hw,
+        rect.width,
+        rect.height,
+        16,
+        crate::platform::LEFT_CORNERS,
+        0,
+    );
 }
 
 /// Show the hint level with the pointer (`pointer_y` is its screen y). False when it may not show.
@@ -419,6 +539,14 @@ pub fn show_hint_window(pointer_y: Option<i32>) -> bool {
     hw.set_bounds(Some(&rect));
     show_overlay(&hw, active.as_ref());
     crate::platform::place_window(&hw, &rect);
+    crate::platform::set_shape(
+        &hw,
+        rect.width,
+        rect.height,
+        16,
+        crate::platform::LEFT_CORNERS,
+        0,
+    );
     hw.bring_to_top();
     if newly {
         // Mapping a window can move the keyboard to it: give it back to the page.
@@ -480,7 +608,7 @@ pub fn show_settings() -> bool {
     };
     win.show();
     crate::platform::set_skip_taskbar(&win, true);
-    crate::platform::set_above(&win, true);
+    attach(&win);
     win.set_bounds(Some(&rect));
     crate::platform::place_window(&win, &rect);
     win.bring_to_top();
@@ -537,7 +665,7 @@ pub fn show_box() -> bool {
     };
     win.show();
     crate::platform::set_skip_taskbar(&win, true);
-    crate::platform::set_above(&win, true);
+    attach(&win);
     win.set_bounds(Some(&rect));
     crate::platform::place_window(&win, &rect);
     win.bring_to_top();
@@ -585,10 +713,10 @@ pub fn hide_box_window() {
 pub fn layout() {
     let (sidebar_event, pushed) = with_ui(|ui| {
         let b = win_bounds(ui);
-        let (w, h) = (b.width, b.height);
+        let w = b.width;
         let sw = sidebar_width(w);
         let pushed = if ui.pinned && !ui.fullscreen {
-            sw + PINNED_GUTTER
+            sw + SIDE_INSET + PINNED_GUTTER
         } else {
             0
         };
@@ -597,18 +725,20 @@ pub fn layout() {
             ui.slide = 1.0;
         }
         place_sidebar(ui);
-        let zh = (h - 80).min(DROP_MAX_H);
         if let Some(dw) = &ui.drop_win {
-            let rect = Rect {
-                x: b.x + w - DROP_W - 8,
-                y: b.y + (h - zh) / 2,
-                width: DROP_W,
-                height: zh,
-            };
+            let rect = zone_rect(&b);
             if ui.drop_visible && overlays_allowed(ui) {
                 show_overlay(dw, ui.window.as_ref());
                 dw.set_bounds(Some(&rect));
                 crate::platform::place_window(dw, &rect);
+                crate::platform::set_shape(
+                    dw,
+                    rect.width,
+                    rect.height,
+                    16,
+                    crate::platform::ALL_CORNERS,
+                    0,
+                );
                 dw.bring_to_top();
             } else {
                 dw.set_bounds(Some(&rect));
@@ -646,9 +776,8 @@ pub fn layout() {
 const REVEAL_MS: f32 = 320.0;
 const HIDE_MS: f32 = 240.0;
 
-/// cubic-bezier(0.23, 1, 0.32, 1) (`--ease-out`), solved by bisection.
-fn ease_out(t: f32) -> f32 {
-    let (x1, y1, x2, y2) = (0.23f32, 1.0f32, 0.32f32, 1.0f32);
+/// cubic-bezier(x1, y1, x2, y2) at time `t`, solved by bisection.
+pub fn bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     let bez = |a: f32, b: f32, u: f32| {
         3.0 * a * u * (1.0 - u).powi(2) + 3.0 * b * u * u * (1.0 - u) + u.powi(3)
     };
@@ -662,6 +791,11 @@ fn ease_out(t: f32) -> f32 {
         }
     }
     bez(y1, y2, (lo + hi) / 2.0)
+}
+
+/// `--ease-out`: cubic-bezier(0.23, 1, 0.32, 1).
+fn ease_out(t: f32) -> f32 {
+    bezier(0.23, 1.0, 0.32, 1.0, t)
 }
 
 wrap_task! {
@@ -743,7 +877,8 @@ pub fn set_sidebar_expanded(on: bool, pointer_ms: f64) {
         if ui.fullscreen && on {
             return false;
         }
-        if ui.expanded == on && ui.anim.is_none() {
+        // Already there, or already on its way there: leave the slide alone (a drag asks on every move).
+        if ui.expanded == on && ui.anim.is_none_or(|a| (a.to > 0.5) == on) {
             return false;
         }
         ui.expanded = on;
@@ -761,6 +896,17 @@ pub fn set_sidebar_expanded(on: bool, pointer_ms: f64) {
                 "[timing] sidebar reveal: pointer detected to first movement {:.0} ms (detection = the 30 ms edge poll, or the DOM event time when the pointer entered the view)",
                 now_ms() - pointer_ms
             );
+        }
+        // Reduced motion: no slide, the panel is in place at once (a window has no fade of its own).
+        if with_ui(|ui| ui.reduce_motion) {
+            slide_gen().fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            with_ui(|ui| {
+                ui.slide = if on { 1.0 } else { 0.0 };
+                ui.anim = None;
+                place_sidebar(ui);
+            });
+            start_edge_poll();
+            return;
         }
         let mine = slide_gen().fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         slide_step(mine);
@@ -790,6 +936,22 @@ pub fn set_hold(on: bool) {
     start_edge_poll();
 }
 
+/// Open the sidebar for `ms` (a save is landing in its Shelf): it closes by itself after that
+/// unless the pointer is in it, or it is pinned.
+pub fn peek_sidebar(ms: u64) {
+    let token = PEEK_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    with_ui(|ui| ui.peeking = true);
+    set_sidebar_expanded(true, 0.0);
+    crate::bridge::post_ui_delayed(ms as i64, move || {
+        if PEEK_GEN.load(std::sync::atomic::Ordering::SeqCst) == token {
+            with_ui(|ui| ui.peeking = false);
+            start_edge_poll();
+        }
+    });
+}
+
+static PEEK_GEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 pub fn toggle_pin() {
     let on = with_ui(|ui| !ui.pinned);
     set_pinned(on);
@@ -804,6 +966,7 @@ pub fn set_drop_visible(on: bool) {
     if changed {
         if on {
             crate::hint::hide();
+            crate::flyer::start_near_poll();
         }
         layout();
         if let Some(view) = with_ui(|ui| ui.drop.clone()) {
@@ -843,13 +1006,27 @@ wrap_task! {
             }
             if let (Some((x, y)), Some(b)) = (crate::platform::pointer_position(), bounds) {
                 let in_rows = y >= b.y && y < b.y + b.height;
-                if state == 1 && in_rows && x >= b.x && x < b.x + HOTSPOT {
-                    set_sidebar_expanded(true, now_ms());
+                // Another application has the focus (it may cover this window): no reveal.
+                if state == 1 && in_rows && x >= b.x && x < b.x + HOTSPOT && !crate::platform::foreign_active() {
+                    // "Sidebar reveal" (Settings): the pointer rests at the edge this long first.
+                    let since = HOT_SINCE.with(|c| match c.get() {
+                        Some(t) => t,
+                        None => {
+                            let t = (std::time::Instant::now(), now_ms());
+                            c.set(Some(t));
+                            t
+                        }
+                    });
+                    if since.0.elapsed().as_millis() as u64 >= crate::settingsview::reveal_ms() {
+                        set_sidebar_expanded(true, since.1);
+                        HOT_SINCE.with(|c| c.set(None));
+                    }
                     OUTSIDE_POLLS.with(|c| c.set(0));
                 } else if state == 2 {
+                    HOT_SINCE.with(|c| c.set(None));
                     // Open: collapse once the pointer has been outside the panel for ~300 ms.
                     let held = with_ui(|ui| ui.hold);
-                    let inside = held || (in_rows && x >= b.x && x < b.x + sw);
+                    let inside = held || with_ui(|ui| ui.peeking) || (in_rows && x >= b.x && x < b.x + sw + SIDE_INSET);
                     let n = OUTSIDE_POLLS.with(|c| {
                         c.set(if inside { 0 } else { c.get() + 1 });
                         c.get()
@@ -858,6 +1035,8 @@ wrap_task! {
                         OUTSIDE_POLLS.with(|c| c.set(0));
                         set_sidebar_expanded(false, 0.0);
                     }
+                } else {
+                    HOT_SINCE.with(|c| c.set(None));
                 }
             }
             schedule_edge_poll();
@@ -866,6 +1045,8 @@ wrap_task! {
 }
 
 thread_local! {
+    /// When the pointer reached the left edge (monotonic, epoch ms), for the reveal delay.
+    static HOT_SINCE: std::cell::Cell<Option<(std::time::Instant, f64)>> = const { std::cell::Cell::new(None) };
     static OUTSIDE_POLLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
@@ -933,6 +1114,7 @@ pub fn emit_overlays(name: &str, json: &str) {
             ui.hint.clone(),
             ui.box_view.clone(),
             ui.settings_view.clone(),
+            ui.flyer.clone(),
         ]
     });
     for v in views.into_iter().flatten() {
@@ -982,8 +1164,64 @@ pub fn set_active(window: Option<&Window>, page: Option<&BrowserView>, id: Optio
         ui.page = page.cloned();
         ui.page_tab = id;
     });
+    // The overlays stack with the tab window that is shown now.
+    attach_overlays();
     layout();
     start_edge_poll();
+}
+
+/// Make every overlay a transient of the shown tab window. The window manager unmaps a transient
+/// window when its parent goes away (the last tab closed, a tab window replaced) while CEF still
+/// counts it as visible: such a window is hidden for CEF too, and `layout` maps it again.
+pub fn attach_overlays() {
+    let (parent, overlays) = with_ui(|ui| {
+        (
+            ui.window.clone(),
+            [
+                ui.sidebar_win.clone(),
+                ui.drop_win.clone(),
+                ui.cmd_win.clone(),
+                ui.toast_win.clone(),
+                ui.hint_win.clone(),
+                ui.box_win.clone(),
+                ui.settings_win.clone(),
+                ui.flyer_win.clone(),
+            ],
+        )
+    });
+    if let Some(p) = parent {
+        for w in overlays.iter().flatten() {
+            crate::platform::set_transient_for(w, &p);
+            if w.is_visible() == 1 && !crate::platform::is_mapped(w) {
+                w.hide();
+            }
+        }
+    }
+}
+
+/// After a window went away: re-attach the overlays and lay them out again.
+pub fn remap_overlays() {
+    attach_overlays();
+    layout();
+}
+
+/// Another window got or lost the keyboard: when it is another application's, the revealed
+/// sidebar (unless pinned or being typed in), the toast, the hint and the drop zone go away, so
+/// no part of Rimba stays on screen over another application.
+pub fn activation_changed() {
+    crate::bridge::post_ui_delayed(150, || {
+        let foreign = crate::platform::foreign_active();
+        if std::env::var_os("RIMBA_DEBUG").is_some() {
+            eprintln!("[focus] activation changed, another application active: {foreign}");
+        }
+        if !foreign {
+            return;
+        }
+        crate::hint::hide();
+        crate::toast::hide();
+        set_drop_visible(false);
+        set_sidebar_expanded(false, 0.0);
+    });
 }
 
 /// Expand the sidebar, hold it open, give it keyboard focus and tell it what to start
@@ -994,7 +1232,7 @@ pub fn focus_sidebar_for(event: &str) {
     if let Some(sw) = with_ui(|ui| ui.sidebar_win.clone()) {
         sw.show();
         crate::platform::set_skip_taskbar(&sw, true);
-        crate::platform::set_above(&sw, true);
+        attach(&sw);
         sw.activate();
     }
     if let Some(view) = with_ui(|ui| ui.sidebar.clone()) {
@@ -1207,9 +1445,7 @@ wrap_resource_request_handler! {
             if blocker.check(&url, &source, kind_name) == rimba_adblock::Decision::Block {
                 let n = blocker.blocked();
                 eprintln!("[adblock] blocked #{n} {kind_name} {url}");
-                crate::bridge::post_ui(move || {
-                    emit_sidebar("adblock.count", &crate::messages::to_json(&crate::messages::AdblockCount { blocked: n as u32 }))
-                });
+                crate::settingsview::blocked_one();
                 return ReturnValue::CANCEL;
             }
             ReturnValue::CONTINUE
@@ -1384,6 +1620,12 @@ wrap_keyboard_handler! {
             }
             if std::env::var_os("RIMBA_DEBUG_KEYS").is_some() {
                 eprintln!("[key] code={:#x} modifiers={:#x}", event.windows_key_code, event.modifiers);
+            }
+            // Esc during a drag the sidebar started: the key goes to the page's window, so tell the
+            // sidebar to put the tab back.
+            if event.windows_key_code == 0x1B && with_ui(|ui| ui.drag_active) {
+                crate::bridge::post_ui(|| emit_sidebar("drag.cancel", "{}"));
+                return 1;
             }
             if let Some(action) = crate::tabs::action_for_key(event) {
                 // Not inside the key event: it may remove the view that is handling it.
@@ -1857,6 +2099,10 @@ pub fn overlay_window_ready(kind: Overlay, window: Window, view: Option<BrowserV
             ui.settings_win = Some(window);
             ui.settings_view = view;
         }
+        Overlay::Flyer => {
+            ui.flyer_win = Some(window);
+            ui.flyer = view;
+        }
     });
 }
 
@@ -1870,6 +2116,7 @@ pub enum Overlay {
     Hint,
     Box,
     Settings,
+    Flyer,
 }
 
 impl Overlay {
@@ -1882,13 +2129,14 @@ impl Overlay {
             Overlay::Hint => "hint",
             Overlay::Box => "box",
             Overlay::Settings => "settings",
+            Overlay::Flyer => "flyer",
         }
     }
 }
 
 /// Close the overlay windows (at quit).
 pub fn close_overlays() {
-    let (a, b, c, d, e, f, g) = with_ui(|ui| {
+    let (a, b, c, d, e, f, g, h) = with_ui(|ui| {
         (
             ui.sidebar_win.take(),
             ui.drop_win.take(),
@@ -1897,10 +2145,30 @@ pub fn close_overlays() {
             ui.hint_win.take(),
             ui.box_win.take(),
             ui.settings_win.take(),
+            ui.flyer_win.take(),
         )
     });
-    for w in [a, b, c, d, e, f, g].into_iter().flatten() {
+    for w in [a, b, c, d, e, f, g, h].into_iter().flatten() {
         w.close();
+    }
+}
+
+static FRAME_DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The page tone beside a pinned sidebar (the gutter): `--frame`, light `oklch(95.5% .008 135)`
+/// and dark `oklch(25% .022 152)`.
+pub fn frame_color() -> u32 {
+    if FRAME_DARK.load(std::sync::atomic::Ordering::Relaxed) {
+        0xFF1A251C
+    } else {
+        0xFFEEF1EC
+    }
+}
+
+/// The sidebar says which theme it paints (it alone knows what "system" resolves to).
+pub fn set_frame_dark(on: bool) {
+    if FRAME_DARK.swap(on, std::sync::atomic::Ordering::Relaxed) != on {
+        crate::tabs::apply_frame_color();
     }
 }
 

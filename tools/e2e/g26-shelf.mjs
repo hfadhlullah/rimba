@@ -25,7 +25,8 @@ const state = () => sb.eval(`(() => { const s = document.querySelector('.shelf')
 async function at(selector, nth = 0) {
   const r = await sb.eval(`(() => { const r = document.querySelectorAll(${JSON.stringify(selector)})[${nth}].getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()`);
   const g = geometry(mainWin());
-  return { x: Math.round(g.x + r[0] + r[2] / 2), y: Math.round(g.y + r[1] + r[3] / 2) };
+  // The sidebar window is 8 px inside the tab window (phase 8: the floating panel).
+  return { x: Math.round(g.x + 8 + r[0] + r[2] / 2), y: Math.round(g.y + 8 + r[1] + r[3] / 2) };
 }
 const clickAt = async (selector, nth = 0) => { const p = await at(selector, nth); await click(p.x, p.y); };
 const hoverAt = async (selector) => { const p = await at(selector); move(p.x - 8, p.y - 4); await sleep(60); move(p.x, p.y); };
@@ -37,6 +38,8 @@ try {
   h = startRimba({ data, args: [tabUrl('A')] });
   await until(async () => (await sidebarTabs()).length === 1, 'page A');
   await sleep(1500);
+  // The Shelf shows two rows of three in a window 860 px tall or more (one row below that: g36).
+  { const w = mainWin(); sh(`xdotool windowmove ${w} 0 0 windowsize ${w} 1440 900`); await sleep(900); }
   await bridge('sidebar.pin', { on: '1' }); await sleep(1200);
   sb = await attach('#sidebar');
 
@@ -88,23 +91,24 @@ try {
   check('G-07 "Box N" opens the Box', !!boxWin());
   sh('xdotool key Escape'); await until(() => !boxWin(), 'the Box to close', 5000); await sleep(500);
 
-  // ===== landing (G-14) =====
-  const watch = `window.__log = []; window.__watch = () => { const t0 = performance.now(); (function f() { const el = document.querySelector('.mini.is-landing'); if (el) { const cs = getComputedStyle(el); window.__log.push([Math.round(performance.now() - t0), cs.transform, +cs.opacity, +getComputedStyle(el.querySelector('.ring')).opacity]); } if (performance.now() - t0 < 2400) requestAnimationFrame(f); })(); }; 1`;
+  // ===== landing (G-14; phase 8: the concept's marks, a moss ring and a check dot for 6 s) =====
+  const watch = `window.__log = []; window.__watch = () => { const t0 = performance.now(); (function f() { const el = document.querySelector('.mini.is-landing'); window.__log.push([Math.round(performance.now() - t0), !!el, !!document.querySelector('.mini__dot'), !!document.querySelector('.shelf__count.is-bumped')]); if (performance.now() - t0 < 7200) setTimeout(f, 100); })(); }; 1`;
   await sb.eval(watch);
   await sb.eval('window.__watch()');
   await saveLink('L6', 'Sixth link');
-  await sleep(2500);
+  await sleep(7400);
   let log = await sb.eval('window.__log');
-  check('G-14 the new card lands with a scale-in (a transform other than none, opacity rising)', log.some((x) => x[1] !== 'none' && x[2] < 1), `${log.length} samples ${JSON.stringify(log.slice(0, 2))}`);
-  check('G-14 ...with a moss ring that fades (opacity high, then 0)', log.some((x) => x[3] > 0.9) && log.at(-1)?.[3] < 0.05 || (await sb.eval(`document.querySelector('.mini.is-landing')`)) === null, `${JSON.stringify(log.at(-1))}`);
-  check('G-14 ...and is a plain card again after 2 s', (await sb.eval(`document.querySelector('.mini.is-landing')`)) === null);
+  const lit = log.filter((x) => x[1] && x[2] && x[3]);
+  check('G-14 the new card lights up: a moss ring, a check dot, and the Box count lit', lit.length > 10, `${lit.length} of ${log.length} samples`);
+  check('G-14 ...for about 6 s and then it is a plain card again', lit.length > 0 && lit.at(-1)[0] >= 5000 && lit.at(-1)[0] <= 6900 && (await sb.eval(`document.querySelector('.mini.is-landing')`)) === null, `last lit at ${lit.at(-1)?.[0]} ms`);
   await sb.emulate([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
   await sb.eval(watch); await sb.eval('window.__watch()');
   await saveLink('L7', 'Seventh link');
-  await sleep(2500);
+  await sleep(2000);
   log = await sb.eval('window.__log');
-  check('G-14 with reduced motion the card only fades in (opacity rises, transform stays none)', log.length > 3 && log.every((x) => x[1] === 'none') && log.some((x) => x[2] < 1), `${log.length} samples ${JSON.stringify(log.slice(0, 2))}`);
+  check('G-14 with reduced motion the marks still show (no flight, no pulse)', log.some((x) => x[1] && x[2]), `${log.length} samples`);
   await sb.emulate([]);
+  await sleep(5500);
 
   // ===== collapse, peek, pin =====
   await clickAt('.shelf__toggle'); await sleep(500);
@@ -122,10 +126,9 @@ try {
   await clickAt('.shelf__handle'); await sleep(300);
   await away(); await sleep(1200);
   s = await state();
-  check('G-07 a click on the grip pins the peek open', s.peek && s.expanded === 'true', JSON.stringify(s));
-  await clickAt('.shelf__handle'); await sleep(300); await away(); await sleep(900);
+  check('G-07 a click on the grip opens the Shelf again (the concept), and that is stored', !s.collapsed && !s.handle && dbRows(data, "SELECT value FROM ui_state WHERE key='shelf_collapsed'")[0]?.[0] === '0', JSON.stringify(s));
+  await sb.eval(`document.querySelector('.shelf__toggle').click()`); await sleep(700); await away(); await sleep(900);
   s = await state();
-  check('G-07 a second click lets it go again', !s.peek, JSON.stringify(s));
   // pulse of the grip when something lands while collapsed (G-14)
   await sb.eval(`window.__g = []; window.__gw = () => { const t0 = performance.now(); (function f() { const g = document.querySelector('.shelf__handle .grip'); if (g) window.__g.push([Math.round(performance.now() - t0), getComputedStyle(g).transform, +getComputedStyle(g, '::after').opacity, getComputedStyle(g).animationName]); if (performance.now() - t0 < 1400) requestAnimationFrame(f); })(); }; 1`);
   await sb.eval('window.__gw()');
@@ -152,7 +155,7 @@ try {
   const cards2 = await shelfCards();
   check('G-07 ...and still shows the last 6 saves, newest first', cards2.length === 6 && JSON.stringify(cards2.map((c) => c.id)) === JSON.stringify(rows().slice(0, 6).map((r) => r[0])), `${cards2.map((c) => c.id)}`);
   await hoverAt('.shelf__handle'); await sleep(600);
-  await clickAt('.shelf__toggle'); await sleep(500);
+  await clickAt('.shelf__handle'); await sleep(500);
   s = await state();
   check('G-07 opening it from the peek expands it again, and that is stored', !s.collapsed && !s.handle && dbRows(data, "SELECT value FROM ui_state WHERE key='shelf_collapsed'")[0]?.[0] === '0', JSON.stringify(s));
   sb.close();

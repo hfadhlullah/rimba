@@ -52,6 +52,10 @@ wrap_app! {
             for f in [
                 "AcceleratedVideoDecodeLinuxGL",
                 "AcceleratedVideoDecodeLinuxZeroCopyGL",
+                // Thin page scrollbars without a track that show on hover or scroll (the
+                // concept's page bar); sites are not styled.
+                "OverlayScrollbar",
+                "FluentOverlayScrollbar",
             ] {
                 if !list.is_empty() {
                     list.push(',');

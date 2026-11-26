@@ -3,7 +3,8 @@
   import FileText from '@lucide/svelte/icons/file-text';
   import type { BoxItemInfo } from './messages';
   import { fileSize, itemLabel, itemTitle } from './box';
-  import { glyphColor, letterOf } from './glyph';
+  import Globe from '@lucide/svelte/icons/globe';
+  import { glyphColor } from './glyph';
 
   // One card of the Box (DESIGN.md "Box": masonry cards, radius 12). The card is one button:
   // Enter or a click opens it, M or the context-menu key moves it, Delete removes it. The × is a
@@ -16,8 +17,6 @@
     onmenu,
     onremove,
     onkey,
-    ondragstart,
-    ondragend
   }: {
     item: BoxItemInfo;
     current: boolean;
@@ -26,8 +25,6 @@
     onmenu: (x: number, y: number) => void;
     onremove: () => void;
     onkey: (e: KeyboardEvent) => void;
-    ondragstart: (e: DragEvent) => void;
-    ondragend: () => void;
   } = $props();
 
   const ratio = $derived(item.imageW > 0 && item.imageH > 0 ? `${item.imageW} / ${item.imageH}` : '4 / 3');
@@ -49,7 +46,6 @@
     data-id={item.id}
     data-kind={item.kind}
     tabindex={current ? 0 : -1}
-    draggable="true"
     aria-haspopup="menu"
     aria-keyshortcuts="M Delete"
     aria-label={(fresh ? 'Just saved. ' : '') + itemLabel(item)}
@@ -57,8 +53,6 @@
     onclick={onopen}
     oncontextmenu={menu}
     onkeydown={onkey}
-    {ondragstart}
-    {ondragend}
   >
     {#if item.kind === 'image' && item.image}
       <img src="rimba://ui/_box/{item.image}" width={item.imageW || 4} height={item.imageH || 3} style:aspect-ratio={ratio} alt="" draggable="false" loading="lazy" decoding="async" />
@@ -79,7 +73,7 @@
       {#if item.image}
         <img class="card__img" src="rimba://ui/_box/{item.image}" alt="" draggable="false" loading="lazy" decoding="async" />
       {:else}
-        <span class="card__fallback"><span class="card__mark" style:--c={glyphColor(item.url)}>{letterOf(item.url, item.title)}</span></span>
+        <span class="card__fallback"><span class="card__mark" style:--c={glyphColor(item.url)}><Globe size={32} strokeWidth={1.5} /></span></span>
       {/if}
       <span class="card__body">
         <span class="card__ttl">{item.title || item.host}</span>
@@ -119,7 +113,7 @@
   .card--quote .card__body { padding: var(--s-5) var(--s-4) var(--s-4); gap: var(--s-4); }
   .card__q { font-family: var(--font-display); font-size: var(--text-card-q); line-height: 1.12; letter-spacing: -0.005em; display: -webkit-box; -webkit-line-clamp: 9; line-clamp: 9; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   .card__fallback { aspect-ratio: 16 / 10; display: grid; place-items: center; background: var(--well); }
-  .card__mark { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--c); color: var(--on-moss); font-size: 1.25rem; font-weight: var(--w-bold); line-height: 1; }
+  .card__mark { display: grid; place-items: center; color: var(--c); }
   .card--file .card__file { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
   .card--file .card__file :global(svg) { color: var(--ink-2); }
   .card--file .card__ttl { min-width: 0; }

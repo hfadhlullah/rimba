@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { on, send } from './bridge';
 
   // The toast window (DESIGN.md "Toast"): one line and, when something can be undone, Undo.
@@ -9,12 +9,22 @@
   let text = $state('');
   let undo = $state(false);
   let shown = $state(false);
+  let box: HTMLElement | undefined = $state();
+
+  // The window is as wide as the toast's text and Undo: say how wide that is (Rust sizes it).
+  async function report() {
+    await tick();
+    if (!box) return;
+    const w = Math.ceil(box.scrollWidth) + 20;
+    send('toast.size', { w: String(w) });
+  }
 
   onMount(() => {
     const offs = [
       on('toast.show', (d) => {
         text = d.text;
         undo = d.undo;
+        report();
         // A toast replacing another one starts its motion again.
         shown = false;
         requestAnimationFrame(() => requestAnimationFrame(() => (shown = true)));
@@ -26,10 +36,12 @@
 </script>
 
 <div class="toast" class:is-on={shown} role="status" aria-live="polite">
-  <span class="toast__t">{text}</span>
-  {#if undo}
-    <button class="toast__undo" onclick={() => send('toast.undo')}>Undo</button>
-  {/if}
+  <div class="toast__in" bind:this={box}>
+    <span class="toast__t">{text}</span>
+    {#if undo}
+      <button class="toast__undo" onclick={() => send('toast.undo')}>Undo</button>
+    {/if}
+  </div>
 </div>
 
 <style>
@@ -41,14 +53,16 @@
     align-items: center;
     gap: var(--s-2);
     padding: var(--s-1) var(--s-1) var(--s-1) var(--s-4);
+    border-radius: var(--r-pill);
     background: var(--toast-bg);
     color: var(--toast-ink);
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(100%);
     transition: transform var(--t-toast) var(--ease-out), opacity var(--t-toast) var(--ease-out);
   }
   .toast.is-on { opacity: 1; transform: none; }
-  .toast__t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toast__in { display: flex; align-items: center; gap: var(--s-2); height: 100%; width: max-content; }
+  .toast__t { flex: 1; min-width: 0; white-space: nowrap; }
   .toast__undo {
     min-height: var(--target);
     padding-inline: var(--s-4);

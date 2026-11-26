@@ -130,6 +130,18 @@ pub struct SettingsState {
     pub allow: Vec<String>,
     pub engines: Vec<EngineInfo>,
     pub site: String,
+    /// `instant`, `short` or `relaxed`: how long the pointer rests at the edge before the sidebar opens.
+    pub reveal: String,
+    pub start_pinned: bool,
+    /// How many saves the Shelf shows: 6 or 9.
+    pub shelf_count: u32,
+    /// The collection new saves go to (0 is Unsorted).
+    pub throw_to: u32,
+    pub shelf_collapsed: bool,
+    pub list_easylist: bool,
+    pub list_easyprivacy: bool,
+    pub blocked_today: u32,
+    pub collections: Vec<CollectionInfo>,
 }
 
 /// One browser profile found for the bookmark import.
@@ -234,6 +246,43 @@ pub struct BoxChanged {
     pub shelf_collapsed: bool,
 }
 
+/// `drop.near`: how close a dragged item is to the right-edge zone, 0 (far) to 1 (on it).
+#[derive(Serialize, TS)]
+pub struct DropNear {
+    pub v: f32,
+}
+
+/// `drop.over`: the dragged item is over the zone (or left it).
+#[derive(Serialize, TS)]
+pub struct DropOver {
+    pub on: bool,
+}
+
+/// `drop.target`: the collection a save will go to, shown in the zone.
+#[derive(Serialize, TS)]
+pub struct DropTarget {
+    pub name: String,
+}
+
+/// `flyer.show`: what the flyer window shows. `kind` is `tab` (a chip with the icon and title),
+/// `image` (the picture at `src`), or `chip` (a quote or link chip with `title`).
+#[derive(Serialize, TS)]
+pub struct FlyerShow {
+    pub kind: String,
+    pub title: String,
+    pub src: String,
+}
+
+/// `tabs.target`: a Box card dragged from the Box is over the sidebar's tab list (`on`).
+#[derive(Serialize, TS)]
+pub struct TabsTarget {
+    pub on: bool,
+    pub over: bool,
+    /// Where the sidebar's right edge is, in the Box window's coordinates (the Box keeps treating a
+    /// card over the sidebar as carried out of it).
+    pub edge: i32,
+}
+
 /// `hint.show`: what the Save hint offers to save, `image`, `link` or `page`.
 #[derive(Serialize, TS)]
 pub struct HintShow {
@@ -284,12 +333,6 @@ pub struct Toast {
     pub action_id: Option<u32>,
 }
 
-/// `adblock.count`: requests blocked so far.
-#[derive(Serialize, TS)]
-pub struct AdblockCount {
-    pub blocked: u32,
-}
-
 /// `find.result`: matches in the active tab.
 #[derive(Serialize, TS)]
 pub struct FindResult {
@@ -310,6 +353,14 @@ const EVENTS: &[(&str, &str)] = &[
     ("cmd.closed", "Empty"),
     ("favs.list", "FavsList"),
     ("toast.show", "ToastShow"),
+    ("drop.near", "DropNear"),
+    ("drop.over", "DropOver"),
+    ("drop.caught", "Empty"),
+    ("drop.target", "DropTarget"),
+    ("flyer.show", "FlyerShow"),
+    ("flyer.hide", "Empty"),
+    ("tabs.target", "TabsTarget"),
+    ("drag.cancel", "Empty"),
     ("toast.hide", "Empty"),
     ("box.changed", "BoxChanged"),
     ("box.open", "BoxOpen"),
@@ -320,7 +371,6 @@ const EVENTS: &[(&str, &str)] = &[
     ("find.open", "Empty"),
     ("find.result", "FindResult"),
     ("toast", "Toast"),
-    ("adblock.count", "AdblockCount"),
     ("drop.show", "Empty"),
     ("drop.hide", "Empty"),
     ("settings.changed", "SettingsState"),
@@ -345,6 +395,11 @@ pub fn typescript() -> String {
         FavInfo::decl(),
         FavsList::decl(),
         ToastShow::decl(),
+        DropNear::decl(),
+        DropOver::decl(),
+        DropTarget::decl(),
+        FlyerShow::decl(),
+        TabsTarget::decl(),
         BoxItemInfo::decl(),
         BoxChanged::decl(),
         CollectionInfo::decl(),
@@ -357,7 +412,6 @@ pub fn typescript() -> String {
         CmdHit::decl(),
         CmdResults::decl(),
         Toast::decl(),
-        AdblockCount::decl(),
         FindResult::decl(),
         EngineInfo::decl(),
         SettingsState::decl(),

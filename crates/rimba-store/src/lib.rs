@@ -1380,7 +1380,62 @@ mod tests {
             .into_iter()
             .map(|(_, v)| v)
             .collect();
-        assert_eq!(v, ["light", "brave", "0", "0", "0"]);
+        assert_eq!(v[..5], ["light", "brave", "0", "0", "0"]);
+    }
+
+    #[test]
+    fn the_concept_settings_have_defaults_and_refuse_bad_values() {
+        let dir = temp_dir("setconcept");
+        let path = dir.join("rimba.db");
+        let s = Store::open(&path).unwrap();
+        let all = s.settings_all().unwrap();
+        let get = |k: &str| all.iter().find(|(a, _)| a == k).unwrap().1.clone();
+        assert_eq!(
+            [
+                get("reveal"),
+                get("start_pinned"),
+                get("shelf_count"),
+                get("throw_to"),
+                get("list_easylist"),
+                get("list_easyprivacy")
+            ],
+            ["instant", "0", "6", "0", "1", "1"]
+        );
+        for (k, v) in [
+            ("reveal", "slow"),
+            ("start_pinned", "2"),
+            ("shelf_count", "7"),
+            ("throw_to", "-1"),
+            ("throw_to", ""),
+            ("throw_to", "1x"),
+            ("list_easylist", "yes"),
+            ("list_ublock", "1"),
+        ] {
+            assert!(s.setting_set(k, v).is_err(), "{k}={v}");
+        }
+        for (k, v) in [
+            ("reveal", "relaxed"),
+            ("start_pinned", "1"),
+            ("shelf_count", "9"),
+            ("throw_to", "12"),
+            ("list_easylist", "0"),
+        ] {
+            s.setting_set(k, v).unwrap();
+        }
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        let all = s.settings_all().unwrap();
+        let get = |k: &str| all.iter().find(|(a, _)| a == k).unwrap().1.clone();
+        assert_eq!(
+            [
+                get("reveal"),
+                get("start_pinned"),
+                get("shelf_count"),
+                get("throw_to"),
+                get("list_easylist")
+            ],
+            ["relaxed", "1", "9", "12", "0"]
+        );
     }
 
     #[test]

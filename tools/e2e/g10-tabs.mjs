@@ -182,7 +182,7 @@ try {
   await click(g3.x + 900, g3.y + 500); sh('xdotool key ctrl+s'); await sleep(1200);
   const rowCenter = async (n) => {
     const r = await cdp('#sidebar', `(() => { const e = Array.from(document.querySelectorAll('.tabs [data-tab] .tab__main')).find(b => b.textContent.includes('Tab ${n}')); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
-    const gg = geometry(windowId()); return { x: gg.x + r[0], y: gg.y + r[1] };
+    const gg = geometry(windowId()); return { x: gg.x + 8 + r[0], y: gg.y + 8 + r[1] };
   };
   let r = await rowCenter('C'); await click(r.x, r.y); await sleep(800);
   check('G-03 click a row: that tab shows', (await activeName()) === 'C');

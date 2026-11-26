@@ -39,8 +39,6 @@ pub const MAX_DATA_URL: usize = 2_000_000;
 const OG_WAIT_MS: i64 = 700;
 /// How long a removed item's stored files are kept, so Undo finds them (the toast's 6 s plus a bit).
 const UNDO_FILE_MS: i64 = 6500;
-/// The Shelf shows this many saves.
-const SHELF_ITEMS: usize = 6;
 
 // ------------------------------------------------------------------ the stored files
 
@@ -370,7 +368,8 @@ fn changed_json(added: Option<u32>) -> Option<String> {
     let (count, recent, collapsed) = tabs::with_store(|s| {
         (
             s.box_counts().map(|c| c.total).unwrap_or(0),
-            s.box_list(Shelf::All, SHELF_ITEMS, 0).unwrap_or_default(),
+            s.box_list(Shelf::All, crate::settingsview::shelf_count() as usize, 0)
+                .unwrap_or_default(),
             s.get_state("shelf_collapsed").as_deref() == Some("1"),
         )
     })?;
@@ -382,12 +381,30 @@ fn changed_json(added: Option<u32>) -> Option<String> {
     }))
 }
 
+pub fn shelf_collapsed() -> bool {
+    tabs::with_store(|s| s.get_state("shelf_collapsed").as_deref() == Some("1")).unwrap_or(false)
+}
+
+/// The collections, for the Settings page's "New throws go to" list (the counts are not needed).
+pub fn collection_infos() -> Vec<crate::messages::CollectionInfo> {
+    db("read the collections", |s| s.collections())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| crate::messages::CollectionInfo {
+            id: c.id as u32,
+            name: c.name,
+            count: 0,
+        })
+        .collect()
+}
+
 /// The Shelf's grip or toggle: remember whether it is collapsed.
 pub fn set_shelf_collapsed(on: bool) {
     db("remember the Shelf", |s| {
         s.set_state("shelf_collapsed", if on { "1" } else { "0" })
     });
     emit(None);
+    crate::settingsview::emit_state();
 }
 
 // ------------------------------------------------------------------ saving
@@ -396,9 +413,12 @@ pub fn set_shelf_collapsed(on: bool) {
 /// all out again (rows and stored files). `note` is added to the text when something was left out.
 fn finish(items: Vec<BoxItem>, note: Option<String>) {
     let mut saved: Vec<BoxItem> = Vec::new();
+    // "New throws go to": a collection that is gone falls back to Unsorted.
+    let target = crate::settingsview::throw_to();
+    let target_name = collection_name(target);
     for mut it in items {
         it.added_ms = now_ms();
-        it.collection_id = None; // "New throws go to" is a phase 6 setting: Unsorted
+        it.collection_id = target;
         match db("save the item", |s| s.box_insert(&it)) {
             Some(id) => {
                 it.id = id;
@@ -419,11 +439,18 @@ fn finish(items: Vec<BoxItem>, note: Option<String>) {
             .join(", "),
         clip(&last.title, 60)
     );
-    emit(Some(last.id as u32));
+    // The save flies into the Shelf; the Shelf lights the new tile when it arrives.
+    let id = last.id as u32;
+    crate::flyer::throw(
+        &last.image,
+        &item_name(last),
+        &last.kind,
+        Box::new(move || emit(Some(id))),
+    );
     let mut text = if saved.len() == 1 {
-        "Saved to Unsorted".to_string()
+        format!("Saved to {target_name}")
     } else {
-        format!("Saved {} to Unsorted", saved.len())
+        format!("Saved {} to {target_name}", saved.len())
     };
     if let Some(n) = note {
         text = format!("{text}. {n}");
@@ -730,7 +757,21 @@ pub const MSG_OG: &str = "__rimba:og:";
 
 /// Ctrl+D and "Save this page": the shown page, with its title, address and og:image.
 pub fn save_page() {
-    let page = tabs::shown_page().filter(|(_, url, _, failed)| web_url(url) && !failed);
+    save_page_of(tabs::shown_page());
+}
+
+/// A tab dragged out of the sidebar and dropped on the zone: that tab's page (not the shown one).
+pub fn save_tab(tab: u32) {
+    save_page_of(tabs::page_state(tab).map(|(url, title, failed)| (tab, url, title, failed)));
+}
+
+/// The name of the collection new saves go to ("Unsorted" by default), for the zone and the toast.
+pub fn throw_target_name() -> String {
+    collection_name(crate::settingsview::throw_to())
+}
+
+fn save_page_of(page: Option<(u32, String, String, bool)>) {
+    let page = page.filter(|(_, url, _, failed)| web_url(url) && !failed);
     let Some((tab, url, title, _)) = page else {
         return fail("Nothing to save here");
     };
@@ -843,6 +884,27 @@ pub fn open_as_tab(id: u32) {
             tabs::open(&url, true, None);
         }
         None => toast::show("Nothing to open as a tab", None),
+    }
+}
+
+/// What the flyer shows for a card carried out of the Box: its picture, else a chip with its name.
+pub fn flyer_for(id: u32) -> crate::messages::FlyerShow {
+    match item_by_id(id) {
+        Some(it) if !it.image.is_empty() => crate::messages::FlyerShow {
+            kind: "image".into(),
+            title: item_name(&it),
+            src: format!("rimba://ui/_box/{}", it.image),
+        },
+        Some(it) => crate::messages::FlyerShow {
+            kind: "chip".into(),
+            title: item_name(&it),
+            src: String::new(),
+        },
+        None => crate::messages::FlyerShow {
+            kind: "chip".into(),
+            title: String::new(),
+            src: String::new(),
+        },
     }
 }
 

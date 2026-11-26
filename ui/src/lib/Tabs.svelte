@@ -1,7 +1,9 @@
 <script lang="ts">
   import Plus from '@lucide/svelte/icons/plus';
   import TabRow from './TabRow.svelte';
-  import { send } from './bridge';
+  import { tick, onMount } from 'svelte';
+  import { Lift } from './lift';
+  import { on, send } from './bridge';
   import type { TabInfo } from './messages';
 
   // The tab list under the address row (DESIGN.md "Tab row", motion: "reorder slot opens and
@@ -24,6 +26,10 @@
     width: number;
     top: number; // ghost position
     grab: number; // pointer offset inside the row
+    out: boolean; // carried out of the sidebar window: the flyer carries it, the order snaps back
+    from: number; // where the row was, among all rows
+    cx: number; // the row's centre on screen when it was picked up
+    cy: number;
   };
 
   let list: HTMLElement | undefined = $state();
@@ -31,6 +37,11 @@
   let fadeTop = $state(false);
   let fadeBottom = $state(false);
   let cardOver = $state(false); // a card dragged from the Box is over the list
+  let target = $state({ on: false, over: false }); // a Box card is being carried to this list
+  let menu = $state<{ id: number; x: number; y: number } | null>(null);
+  let ghostEl: HTMLElement | undefined = $state();
+  let group: HTMLElement | undefined = $state();
+  let lift: Lift | undefined;
 
   type Row = { kind: 'tab'; tab: TabInfo } | { kind: 'slot' };
 
@@ -66,18 +77,53 @@
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
     if (!el) return;
     const r = el.getBoundingClientRect();
-    drag = { id: +el.dataset.tab!, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, started: false, onGrid: false, index: tabs.findIndex((t) => t.id === +el.dataset.tab!), height: r.height, width: r.width, top: r.top, grab: e.clientY - r.top };
+    const from = tabs.findIndex((t) => t.id === +el.dataset.tab!);
+    drag = { id: +el.dataset.tab!, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, started: false, onGrid: false, index: from, height: r.height, width: r.width, top: r.top, grab: e.clientY - r.top, out: false, from, cx: e.screenX - e.clientX + r.left + r.width / 2, cy: e.screenY - e.clientY + r.top + r.height / 2 };
+    menu = null;
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up, { once: true });
+    window.addEventListener('keydown', esc, true);
     window.addEventListener('pointercancel', cancel, { once: true });
   }
+
+  const outside = (e: PointerEvent) => e.clientX < 0 || e.clientY < 0 || e.clientX > window.innerWidth || e.clientY > window.innerHeight;
 
   async function move(e: PointerEvent) {
     if (!drag || e.pointerId !== drag.pointer) return;
     if (!drag.started) {
       if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 5) return;
       drag.started = true;
+      send('drag.hold', { on: '1' });
       grid?.tabStart();
+      await tick();
+      if (ghostEl && drag) {
+        const r = list?.querySelector<HTMLElement>('.tab-slot')?.getBoundingClientRect();
+        lift?.remove();
+        lift = new Lift(ghostEl, (r?.left ?? 8) + drag.width / 2, (r?.top ?? drag.top) + drag.height / 2, drag.width, drag.height);
+      }
+    }
+    if (!drag) return;
+    // The ghost sits below-right of the pointer so the slot stays visible (the concept: +14, +12).
+    lift?.moveTo(e.clientX + 14 + drag.width / 2, e.clientY + 12 + drag.height / 2);
+    // Carried out over the page: the flyer window carries it, the Save zone appears, and the
+    // order goes back and stays put. The pointer is still ours while the button is down.
+    const out = outside(e);
+    if (out) {
+      send('drag.out', { kind: 'tab', id: String(drag.id), x: String(e.screenX), y: String(e.screenY), sx: String(drag.cx), sy: String(drag.cy) });
+      if (!drag.out) {
+        const before = rects();
+        drag.out = true;
+        drag.onGrid = false;
+        grid?.tabMove(-1, -1, 0);
+        drag.index = drag.from;
+        await Promise.resolve();
+        requestAnimationFrame(() => flip(before));
+      }
+      return;
+    }
+    if (drag.out) {
+      drag.out = false;
+      send('drag.in');
     }
     drag.top = e.clientY - drag.grab;
     drag.onGrid = grid?.tabMove(e.clientX, e.clientY, list?.getBoundingClientRect().top ?? 0) ?? false;
@@ -102,29 +148,79 @@
   function finish() {
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointercancel', cancel);
+    window.removeEventListener('keydown', esc, true);
+    if (drag?.started) send('drag.hold', { on: '0' });
     grid?.tabEnd();
   }
 
+  // The lifted row lands in its slot, then the row settles (the concept's "land, then pulse").
+  function settle(id: number, done: () => void) {
+    const slot = list?.querySelector<HTMLElement>('.tab-slot');
+    const l = lift;
+    lift = undefined;
+    const end = () => {
+      done();
+      l?.remove();
+      tick().then(() => {
+        const row = list?.querySelector<HTMLElement>(`[data-tab="${id}"]`);
+        if (row && !matchMedia('(prefers-reduced-motion: reduce)').matches) row.animate([{ transform: 'scale(1.02)' }, { transform: 'none' }], { duration: 200, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+      });
+    };
+    if (l && slot) l.land(slot.getBoundingClientRect(), { scale: 1 }, end);
+    else end();
+  }
+
   let suppressClick = false;
-  function up() {
+  function up(e: PointerEvent) {
     const at = grid?.tabDrop() ?? null;
     finish();
     const d = drag;
-    drag = null;
-    if (!d?.started) return;
+    if (!d?.started) {
+      drag = null;
+      return;
+    }
     suppressClick = true;
     setTimeout(() => (suppressClick = false), 0);
+    if (d.out) {
+      // Over the Save zone the page is saved and thrown into the Shelf; elsewhere the flyer flies back.
+      send('drag.end', { x: String(e.screenX), y: String(e.screenY), cancel: '0' });
+      lift?.remove();
+      lift = undefined;
+      drag = null;
+      return;
+    }
     if (d.onGrid && at !== null) {
+      lift?.remove();
+      lift = undefined;
+      drag = null;
       send('fav.promote', { tab: String(d.id), at: String(at) });
       return;
     }
-    const from = tabs.findIndex((t) => t.id === d.id);
-    if (from !== d.index) send('tab.move', { id: String(d.id), to: String(d.index) });
+    if (d.from !== d.index) send('tab.move', { id: String(d.id), to: String(d.index) });
+    settle(d.id, () => (drag = null));
   }
 
   function cancel() {
     finish();
-    drag = null;
+    const d = drag;
+    if (d?.out) send('drag.end', { x: '0', y: '0', cancel: '1' });
+    if (!d?.started) {
+      drag = null;
+      return;
+    }
+    // Back where it came from.
+    d.index = d.from;
+    d.out = false;
+    settle(d.id, () => (drag = null));
+  }
+
+  // Esc puts the row back.
+  function esc(e: KeyboardEvent) {
+    if (e.key === 'Escape' && drag?.started) {
+      e.preventDefault();
+      e.stopPropagation();
+      cancel();
+    }
   }
 
   // A card dragged here from the Box opens as a tab (`box.tab`); a drag of anything else is not accepted.
@@ -145,6 +241,51 @@
     if (id) send('box.tab', { id });
   }
 
+  // Rust needs the tab list's place to know when a card from the Box is over it.
+  let lastRect = '';
+  function reportRect() {
+    if (!group) return;
+    const r = group.getBoundingClientRect();
+    const v = [r.x, r.y, r.width, r.height].map(Math.round).join(',');
+    if (v === lastRect) return;
+    lastRect = v;
+    send('tabs.rect', { x: String(Math.round(r.x)), y: String(Math.round(r.y)), w: String(Math.round(r.width)), h: String(Math.round(r.height)) });
+  }
+
+  onMount(() => {
+    const ro = new ResizeObserver(reportRect);
+    if (group) ro.observe(group);
+    ro.observe(document.documentElement);
+    const off = on('tabs.target', (d) => (target = d));
+    // Esc goes to the page's window, not to this one: Rust relays it while a drag is on.
+    const offCancel = on('drag.cancel', () => drag?.started && cancel());
+    const close = () => (menu = null);
+    window.addEventListener('blur', close);
+    return () => {
+      off();
+      offCancel();
+      ro.disconnect();
+      window.removeEventListener('blur', close);
+    };
+  });
+
+  function context(e: MouseEvent) {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
+    if (!el) return;
+    e.preventDefault();
+    const x = Math.min(e.clientX, window.innerWidth - 176);
+    const y = Math.min(e.clientY, window.innerHeight - 96);
+    menu = { id: +el.dataset.tab!, x, y };
+  }
+
+  function menuDo(what: 'fav' | 'close') {
+    const m = menu;
+    menu = null;
+    if (!m) return;
+    if (what === 'fav') send('fav.promote', { tab: String(m.id), at: '9999' });
+    else send('tab.close', { id: String(m.id) });
+  }
+
   function activate(id: number) {
     if (!suppressClick) send('tab.activate', { id: String(id) });
   }
@@ -163,7 +304,10 @@
 </script>
 
 <div
+  bind:this={group}
   class="tabgroup"
+  class:is-target={target.on}
+  class:is-over={target.over}
   class:is-card-over={cardOver}
   role="presentation"
   ondragover={cardDragOver}
@@ -178,6 +322,7 @@
     class:fade-bottom={fadeBottom}
     aria-label="Tabs"
     onpointerdown={down}
+    oncontextmenu={context}
     onscroll={updateFades}
   >
     {#each rows as row, i (row.kind === 'slot' ? 'slot' : row.tab.id)}
@@ -190,13 +335,22 @@
   </nav>
   <button class="tab-new" title="New tab (Ctrl+T)" onclick={() => send('tab.new')}>
     <Plus size={16} strokeWidth={1.7} />
-    <span class="tab-new__t">New tab</span>
+    <span class="tab-new__t">{target.on ? 'Open as tab' : 'New tab'}</span>
   </button>
 </div>
 
 {#if drag?.started && lifted}
-  <div class="ghost" style:top="{drag.top}px" style:width="{drag.width}px" style:height="{drag.height}px" aria-hidden="true">
+  <div bind:this={ghostEl} class="ghost" class:is-out={drag.out} aria-hidden="true">
     <TabRow tab={lifted} active={false} onactivate={() => {}} onclose={() => {}} />
+  </div>
+{/if}
+
+{#if menu}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="menu-scrim" onpointerdown={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }} onkeydown={(e) => e.key === 'Escape' && (menu = null)}></div>
+  <div class="menu" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
+    <button role="menuitem" onclick={() => menuDo('fav')}>Add to Favorites</button>
+    <button role="menuitem" onclick={() => menuDo('close')}>Close tab</button>
   </div>
 {/if}
 
@@ -219,7 +373,8 @@
   }
   .tabs.fade-top { --fade-a: 20px; }
   .tabs.fade-bottom { --fade-b: 24px; }
-  .tabgroup.is-card-over { background: var(--drop-over); box-shadow: inset 0 0 0 1px var(--moss); }
+  .tabgroup.is-target { box-shadow: inset 0 0 0 2px var(--ink-3); background: var(--well); }
+  .tabgroup.is-over, .tabgroup.is-card-over { box-shadow: inset 0 0 0 2px var(--ink); background: var(--drop-over); }
   .tab-slot { flex-shrink: 0; border-radius: var(--r-control); background: var(--well); box-shadow: inset 0 0 0 1px var(--control-line); }
   .tab-new {
     display: flex;
@@ -235,16 +390,30 @@
   .tab-new__t { flex: 1; min-width: 0; }
   .tab-new:hover { background: var(--well); color: var(--ink); transition: background-color var(--t-hover) var(--ease-out), color var(--t-hover) var(--ease-out); }
   .tab-new:active { transform: scale(0.985); transition: transform var(--t-press) var(--ease-out); }
-  /* The lifted row follows the pointer: scale, green shadow, source dims (DESIGN.md Motion). */
+  /* The lifted row follows the pointer with a lag and a tilt (lift.ts): scale, green shadow. It is
+     hidden once the flyer window carries it out over the page. */
   .ghost {
     position: fixed;
-    left: var(--s-2);
     z-index: 5;
     pointer-events: none;
-    transform: scale(1.04);
     box-shadow: var(--lift-shadow);
     border-radius: var(--r-control);
     background: var(--chip);
+    will-change: transform;
   }
-  @media (prefers-reduced-motion: reduce) { .ghost { transform: none; } }
+  .ghost.is-out { visibility: hidden; }
+  .menu-scrim { position: fixed; inset: 0; z-index: 8; }
+  .menu {
+    position: fixed;
+    z-index: 9;
+    min-width: 168px;
+    padding: var(--s-1);
+    border-radius: var(--r-control);
+    background: var(--glass-strong);
+    box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-line);
+    display: flex;
+    flex-direction: column;
+  }
+  .menu button { min-height: 36px; padding-inline: var(--s-3); border-radius: var(--r-thumb); text-align: start; color: var(--ink); }
+  .menu button:hover { background: var(--well); }
 </style>

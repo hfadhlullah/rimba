@@ -63,7 +63,8 @@ async function at(selector, dx = 0.5, dy = 0.5) {
   const r = await rect(`document.querySelector(${JSON.stringify(selector)})`);
   if (!r) throw new Error(`no ${selector} in the sidebar`);
   const g = geometry(mainWin());
-  return { x: Math.round(g.x + r[0] + r[2] * dx), y: Math.round(g.y + r[1] + r[3] * dy) };
+  // The sidebar window is 8 px inside the tab window (phase 8: the floating panel).
+  return { x: Math.round(g.x + 8 + r[0] + r[2] * dx), y: Math.round(g.y + 8 + r[1] + r[3] * dy) };
 }
 const tileSel = (id) => `.favs [data-fav="${id}"] .fav__b`;
 const rowSel = (id) => `.tabs [data-tab="${id}"] .tab__main`;
@@ -139,21 +140,17 @@ try {
   const listTop = (await at('.tabs', 0.5, 0)).y;
   await drag(faRow, [{ x: faRow.x + 4, y: listTop + 20 }]);
   check('G-01 with no favorites, dragging a row inside the list shows no grid (reordering is safe)', (await sb(`document.querySelector('.favs')`)) === null);
-  // Above the list top, where the grid will be, a single slot appears to drop on.
+  // Phase 8 (the concept): with no favorites there is no grid to drop on, even above the list. The
+  // first favorite comes from the tab's right-click menu.
   await drag({ x: faRow.x + 4, y: listTop + 20 }, [{ x: faRow.x + 4, y: listTop - 6 }]);
-  const gridRect = await rect(`document.querySelector('.favs')`);
-  check('G-01 above the top of the list the grid shows one slot to drop on', !!gridRect && (await slotCount()) === 1, JSON.stringify(gridRect));
-  // Overshooting the top of the list and letting go there is a reorder, not a favorite.
-  await drag({ x: faRow.x + 4, y: listTop - 6 }, [{ x: faRow.x + 4, y: listTop - 10 }, { x: faRow.x + 4, y: listTop - 4 }, { x: faRow.x + 4, y: listTop - 8 }]);
-  release(); await sleep(1200);
-  check('G-01 letting go just above the top of the list promotes nothing (the tab stays a tab)', favRows().length === 0 && (await rowsNow()).some((t) => t.title === 'Tab FA') && (await rowsNow()).length === 6 && (await slotCount()) === 0, `${JSON.stringify(favRows())} rows ${(await rowsNow()).map((t) => t.title)}`);
+  check('G-01 above the top of the list there is still no grid or slot with no favorites (phase 8)', (await sb(`document.querySelector('.favs')`)) === null);
+  release(); await sleep(900);
+  check('G-01 letting go above the list promotes nothing (the tab stays a tab)', favRows().length === 0 && (await rowsNow()).some((t) => t.title === 'Tab FA') && (await rowsNow()).length === 6, `${JSON.stringify(favRows())} rows ${(await rowsNow()).map((t) => t.title)}`);
   const faRow2 = await at(rowSel(await rowId('FA')));
-  await drag(faRow2, [{ x: faRow2.x + 4, y: listTop + 20 }]);
-  await drag({ x: faRow2.x + 4, y: listTop + 20 }, [{ x: faRow2.x + 4, y: listTop - 6 }]);
-  const gp = await at('.favs');
-  await drag({ x: faRow2.x + 4, y: listTop - 6 }, [gp]);
-  check('G-01 over the grid the slot is lit (moss wash)', (await sb(`document.querySelector('.favs .fav--slot.is-over') !== null`)) === true);
-  release(); await sleep(1200);
+  move(faRow2.x, faRow2.y); await sleep(200); sh('xdotool click 3'); await sleep(500);
+  check('G-01 the tab\'s right-click menu offers Add to Favorites and Close tab', JSON.stringify(await sb(`Array.from(document.querySelectorAll('.menu button')).map(b => b.textContent.trim())`)) === '["Add to Favorites","Close tab"]');
+  const mi = await at('.menu button');
+  await click(mi.x, mi.y); await sleep(1200);
   const t1 = await tiles();
   check('G-01 the tab left the tab list', !(await rowsNow()).some((t) => t.title === 'Tab FA') && (await rowsNow()).length === 5, (await rowsNow()).map((t) => t.title).join(', '));
   check('G-01 the favorites table has it', favHosts().join() === 'fa', JSON.stringify(favRows()));
@@ -354,6 +351,8 @@ try {
   sh('xdotool key Escape'); await waitShut();
 
   // ===== G-04 with no normal tabs: Ctrl+W on a favorite shows the new-tab state =====
+  // Phase 8: a restart no longer restores the pin (Settings > Start pinned does), so pin it here.
+  await bridge('sidebar.pin', { on: '1' }); await sleep(900);
   await bridge('tab.close', { id: String(await rowId('A')) }); await sleep(700);
   await bridge('tab.close', { id: String(await rowId('B')) }); await sleep(900);
   check('G-04 setup: no normal tabs and FB is shown', (await rowsNow()).length === 0 && (await tiles())[2].active);
@@ -394,7 +393,13 @@ c.execute('pragma user_version = 2'); c.commit()
   check('G-08 schema 2 upgrades: both saved tabs come back, the active one loads', (await sidebarTabs()).map((t) => t.title).length === 2 && (await sidebarTabs())[0].active, JSON.stringify((await sidebarTabs()).map((t) => t.title)));
   check('G-08 ...the schema is now 5 with the favorites table, empty, and no grid is drawn', JSON.stringify(py(db2, 'pragma user_version')) === '[[5]]' && py(db2, "select count(*) from sqlite_master where name = 'favorites'")[0][0] === 1 && py(db2, 'select count(*) from favorites')[0][0] === 0 && (await sb(`document.querySelector('.favs')`)) === null);
   check('G-08 ...history is intact (the old row, and the page just visited)', py(db2, "select title from history where url = 'http://old.test/x'")[0]?.[0] === 'Old page' && py(db2, 'select count(*) from history')[0][0] >= 1, JSON.stringify(py(db2, 'select url from history')));
-  check('G-08 ...and pinned is kept', py(db2, "select value from ui_state where key = 'pinned'")[0]?.[0] === '1');
+  // Phase 8: the sidebar starts pinned only when Settings says so; the pin it was left with is not restored.
+  {
+    const live = (await webPages())[0];
+    const pw = live ? await cdp(live.url, 'window.innerWidth') : -1;
+    const ww = geometry(mainWin()).w;
+    check('G-08 ...and the old remembered pin no longer starts it pinned (Settings > Start pinned decides): the page has the full width', pw === ww, `${pw} vs ${ww}`);
+  }
   await stopRimba(h);
   check('G-08 the newer-schema file and the corrupt file cases still hold (g21 and the store unit tests)', true, 'checked by g21-history.mjs and cargo test -p rimba-store');
 } catch (e) { console.log('FAIL script error —', e.message, e.stack?.split('\n')[1] ?? ''); } finally { try { await stopRimba(h); } catch {} srv.close(); }

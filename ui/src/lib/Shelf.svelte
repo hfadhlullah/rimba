@@ -2,33 +2,42 @@
   import { onMount } from 'svelte';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import SettingsIcon from '@lucide/svelte/icons/settings';
   import MiniCard from './MiniCard.svelte';
   import { on, send } from './bridge';
   import type { BoxItemInfo } from './messages';
 
-  // The Shelf (DESIGN.md "Shelf"): the last six saves as small square cards under the tabs, a
-  // "Shelf" toggle that collapses it to a slim grip in the footer, and "Box N" which opens the
-  // Box. Collapsed, hovering the grip pulls the Shelf up as a peek; a click pins the peek open.
+  // The Shelf (DESIGN.md "Shelf"): the last six (or nine) saves as small square cards under the
+  // tabs, a "Shelf" toggle that collapses it to a slim grip in the footer, and "Box N" which opens
+  // the Box. Collapsed, hovering the grip pulls the Shelf up as a peek; a click on the grip opens
+  // the Shelf again. The footer row (the gear, and the grip when collapsed) is drawn here too.
   // Rust keeps the collapsed state (it is remembered) and the items; this page draws them.
   let items = $state<BoxItemInfo[]>([]);
   let count = $state(0);
   let collapsed = $state(false);
   let landing = $state<number | null>(null); // the item that just landed
   let pulse = $state(false); // the grip pulses when something lands while it is collapsed
+  let bumped = $state(false); // the Box count is lit for a few seconds after a save
+  let countPulse = $state(false);
   let peek = $state(false);
-  let pinned = $state(false); // the peek was pinned open by a click
   let opening = $state(false); // the cards fade in after the Shelf was opened
 
   let landTimer: ReturnType<typeof setTimeout> | undefined;
+  let bumpTimer: ReturnType<typeof setTimeout> | undefined;
+  let grid: HTMLElement | undefined = $state();
+  let handle: HTMLElement | undefined = $state();
   let pulseTimer: ReturnType<typeof setTimeout> | undefined;
   let peekTimer: ReturnType<typeof setTimeout> | undefined;
 
   const slots = $derived(items.length ? 0 : 3); // empty outlines, until the first save
 
+  const LANDED_MS = 6000; // the new tile and the count stay lit this long
+  const AUTO_PEEK_MS = 1500; // a collapsed Shelf peeks this long to show where a save went
+  const LEAVE_MS = 180;
+
   function setCollapsed(on: boolean) {
     collapsed = on;
     peek = false;
-    pinned = false;
     opening = !on;
     send('shelf.collapse', { on: on ? '1' : '0' });
   }
@@ -39,18 +48,34 @@
   }
 
   function leavePeek() {
-    if (pinned) return;
     clearTimeout(peekTimer);
-    peekTimer = setTimeout(() => (peek = false), 260);
+    peekTimer = setTimeout(() => (peek = false), LEAVE_MS);
   }
 
-  function gripClick() {
-    pinned = !pinned;
-    peek = pinned || peek;
-    if (!pinned) leavePeek();
+  // Where a saved item lands, in this window's coordinates: the first tile, or the grip when
+  // the Shelf is collapsed. Rust flies the flyer there (`shelf.slot`).
+  let lastSlot = '';
+  function reportSlot() {
+    const el = collapsed ? handle : grid?.querySelector<HTMLElement>('li');
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const v = [r.x, r.y, r.width, r.height].map(Math.round).join(',');
+    if (v === lastSlot) return;
+    lastSlot = v;
+    send('shelf.slot', { x: String(Math.round(r.x)), y: String(Math.round(r.y)), w: String(Math.round(r.width)), h: String(Math.round(r.height)) });
   }
+
+  $effect(() => {
+    void collapsed;
+    void items.length;
+    void grid;
+    void handle;
+    requestAnimationFrame(reportSlot);
+  });
 
   onMount(() => {
+    const ro = new ResizeObserver(() => reportSlot());
+    ro.observe(document.documentElement);
     const off = on('box.changed', (d) => {
       items = d.recent;
       count = d.count;
@@ -58,19 +83,31 @@
       if (d.added !== null) {
         landing = d.added;
         clearTimeout(landTimer);
-        landTimer = setTimeout(() => (landing = null), 2000);
+        landTimer = setTimeout(() => (landing = null), LANDED_MS);
+        bumped = true;
+        clearTimeout(bumpTimer);
+        bumpTimer = setTimeout(() => (bumped = false), LANDED_MS);
         if (d.shelfCollapsed) {
-          // Pulse again even when the last one has not finished.
+          // Pulse again even when the last one has not finished, and peek to show the landing.
           pulse = false;
           requestAnimationFrame(() => (pulse = true));
           clearTimeout(pulseTimer);
           pulseTimer = setTimeout(() => (pulse = false), 1000);
+          peek = true;
+          clearTimeout(peekTimer);
+          peekTimer = setTimeout(() => (peek = false), AUTO_PEEK_MS);
+        } else {
+          countPulse = false;
+          requestAnimationFrame(() => (countPulse = true));
+          setTimeout(() => (countPulse = false), 600);
         }
       }
     });
     return () => {
       off();
+      ro.disconnect();
       clearTimeout(landTimer);
+      clearTimeout(bumpTimer);
       clearTimeout(pulseTimer);
       clearTimeout(peekTimer);
     };
@@ -88,10 +125,7 @@
   onmouseenter={() => collapsed && overGrip()}
   onmouseleave={() => collapsed && leavePeek()}
   onkeydown={(e) => {
-    if (e.key === 'Escape' && collapsed && peek) {
-      pinned = false;
-      peek = false;
-    }
+    if (e.key === 'Escape' && collapsed && peek) peek = false;
   }}
 >
   <div class="shelf__head">
@@ -106,13 +140,13 @@
         <ChevronDown size={16} strokeWidth={1.8} />
       </button>
     </h2>
-    <button class="shelf__box" title="Open the Box, {count} {count === 1 ? 'item' : 'items'}" onclick={() => send('box.show')}>
+    <button class="shelf__box" class:is-pulse={countPulse} title="Open the Box, {count} {count === 1 ? 'item' : 'items'}" onclick={() => send('box.show')}>
       <span>Box</span>
-      <span class="shelf__count num">{count}</span>
+      <span class="shelf__count num" class:is-bumped={bumped}>{count}</span>
       <ChevronRight size={16} strokeWidth={1.7} />
     </button>
   </div>
-  <ol class="shelf__grid" aria-label={items.length ? `Last ${items.length} saved` : 'Nothing saved yet'}>
+  <ol bind:this={grid} class="shelf__grid" aria-label={items.length ? `Last ${items.length} saved` : 'Nothing saved yet'}>
     {#each items as item (item.id)}
       <li data-id={item.id}><MiniCard {item} landing={landing === item.id} /></li>
     {/each}
@@ -122,32 +156,37 @@
   </ol>
 </section>
 
-{#if collapsed}
-  <button
-    class="shelf__handle"
-    class:is-pulse={pulse}
-    aria-expanded={peek}
-    aria-label="Shelf, recent saves. Box has {count} {count === 1 ? 'item' : 'items'}"
-    title="Hover to peek, click to keep open"
-    onmouseenter={overGrip}
-    onmouseleave={leavePeek}
-    onfocus={overGrip}
-    onblur={leavePeek}
-    onclick={gripClick}
-  >
-    <span class="grip" aria-hidden="true"></span>
+<div class="side__foot">
+  <button class="ib ib--sm" id="settingsBtn" aria-label="Settings" title="Settings (Ctrl+,)" onclick={() => send('settings.open')}>
+    <SettingsIcon size={20} strokeWidth={1.8} />
   </button>
-{/if}
+  {#if collapsed}
+    <button
+      bind:this={handle}
+      class="shelf__handle"
+      class:is-pulse={pulse}
+      aria-expanded={peek}
+      aria-label="Shelf, recent saves. Box has {count} {count === 1 ? 'item' : 'items'}"
+      onmouseenter={overGrip}
+      onmouseleave={leavePeek}
+      onfocus={overGrip}
+      onblur={leavePeek}
+      onclick={() => setCollapsed(false)}
+    >
+      <span class="grip" aria-hidden="true"></span>
+    </button>
+  {/if}
+</div>
 
 <style>
   .shelf {
     flex-shrink: 0;
+    margin-top: auto;
     display: flex;
     flex-direction: column;
     gap: var(--s-2);
     padding: var(--s-3) var(--s-1) var(--s-1);
     border-top: 1px solid var(--line);
-    container-type: inline-size;
   }
   .shelf__head { display: flex; align-items: center; justify-content: space-between; padding-inline-start: var(--s-1); }
   .shelf__h { margin: 0; font-family: var(--font-display); font-weight: var(--w-regular); font-size: var(--text-shelf); line-height: 1; letter-spacing: -0.01em; }
@@ -179,13 +218,20 @@
     color: var(--ink-2);
   }
   .shelf__box:hover { background: var(--well); color: var(--ink); transition: background-color var(--t-hover) var(--ease-out), color var(--t-hover) var(--ease-out); }
-  .shelf__count { color: var(--ink); }
+  .shelf__count { display: inline-block; color: var(--ink); }
+  .shelf__count.is-bumped { color: var(--moss-ink); font-weight: var(--w-bold); }
+  .shelf__box.is-pulse .shelf__count { animation: countPulse 520ms var(--ease-move) 1; }
+  @keyframes countPulse { 0%, 100% { transform: none; } 40% { transform: scale(1.35); } }
   .num { font-variant-numeric: tabular-nums; }
 
   .shelf__grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-2); }
   .shelf__grid li { position: relative; aspect-ratio: 1; min-width: 0; }
   .shelf__grid li.is-empty { border-radius: var(--r-thumb); box-shadow: inset 0 0 0 1px var(--line); }
-  @container (max-width: 200px) { .shelf__grid { grid-template-columns: repeat(2, 1fr); } }
+  /* Short window: one row, so the tab list keeps its room. (The concept's two-up rule for a sidebar
+     under 230 px never applies here: Rimba's sidebar is 240 to 320 px.) */
+  @media (max-height: 860px) {
+    .shelf__grid li:nth-child(n+4) { display: none; }
+  }
 
   /* Height snaps; only the cards fade and settle in when the Shelf opens. */
   .shelf.is-opening .shelf__grid { animation: shelfIn 240ms var(--ease-out) 1; }
@@ -197,13 +243,14 @@
     position: absolute;
     left: var(--s-2);
     right: var(--s-2);
-    bottom: calc(var(--s-2) + 36px + var(--s-3) + 28px + var(--s-2));
+    bottom: calc(36px + var(--s-3));
     z-index: 2;
+    margin: 0;
     border-top: 0;
     padding: var(--s-1) var(--s-2) var(--s-2);
     border-radius: var(--r-control);
     background: var(--glass-strong);
-    box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-line), var(--sh-float);
+    box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-line);
     opacity: 0;
     transform: translateY(14px);
     visibility: hidden;
@@ -211,8 +258,21 @@
     transition: opacity 220ms var(--ease-out), transform 220ms var(--ease-out), visibility 0s 220ms;
   }
   .shelf.is-collapsed.is-peek { opacity: 1; transform: none; visibility: visible; pointer-events: auto; transition: opacity 220ms var(--ease-out), transform 220ms var(--ease-out); }
+  /* The concept's peek has no heading row: just the tiles and "Box N" on the right. */
+  .shelf.is-collapsed .shelf__h { display: none; }
+  .shelf.is-collapsed .shelf__head { justify-content: flex-end; }
+  .shelf.is-collapsed + .side__foot { margin-top: auto; }
 
-  .shelf__handle { display: grid; min-height: 28px; place-items: center; border-radius: var(--r-control); flex-shrink: 0; }
+  /* The footer: the gear, and the grip in the middle when the Shelf is collapsed. */
+  .side__foot { display: grid; grid-template-columns: 36px 1fr 36px; align-items: center; flex-shrink: 0; min-height: 36px; margin-top: calc(var(--s-1) * -1); }
+  .ib--sm { position: relative; width: 32px; height: 32px; border-radius: var(--r-thumb); display: grid; place-items: center; color: var(--ink-2); }
+  .ib--sm::before { content: ''; position: absolute; inset: -6px; }
+  #settingsBtn :global(svg) { transition: transform 200ms var(--ease-out); }
+  @media (hover: hover) and (pointer: fine) {
+    #settingsBtn:hover { color: var(--ink); }
+    #settingsBtn:hover :global(svg) { transform: rotate(45deg); }
+  }
+  .shelf__handle { grid-column: 2; display: grid; min-height: 36px; place-items: center; border-radius: var(--r-control); }
   .grip { position: relative; width: 36px; height: 4px; border-radius: var(--r-pill); background: var(--control-line); transition: transform var(--t-hover) var(--ease-out); }
   .grip::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--moss); opacity: 0; }
   .shelf__handle[aria-expanded='true'] .grip, .shelf__handle:focus-visible .grip, .shelf__handle:hover .grip { transform: scaleX(1.3); }
@@ -225,7 +285,8 @@
     .shelf.is-opening .shelf__grid { animation: shelfFade 160ms var(--ease-out) 1; }
     .shelf__toggle :global(svg) { transition: none; }
     .shelf.is-collapsed, .shelf.is-collapsed.is-peek { transform: none; transition: opacity 120ms var(--ease-out), visibility 0s; }
-    .shelf__handle.is-pulse .grip { animation: none; }
+    .shelf__handle.is-pulse .grip, .shelf__box.is-pulse .shelf__count { animation: none; }
     .shelf__toggle:active, .shelf__box:active { transform: none; }
+    #settingsBtn:hover :global(svg) { transform: none; }
   }
 </style>

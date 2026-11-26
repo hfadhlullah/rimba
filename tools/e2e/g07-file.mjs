@@ -19,7 +19,7 @@ const g = geometry(wid);
 const before = log().split('\n').filter((l) => l.includes('RECEIVED')).length;
 move(130, 878); await sleep(300);
 sh('xdotool mousedown 1'); await sleep(300);
-for (const [x, y] of [[140, 860], [200, 800], [400, 600], [700, 450], [900, 450], [1100, 450], [1200, 450], [1232, 450]]) { move(x, y); await sleep(120); }
+for (const [x, y] of [[140, 860], [200, 800], [400, 600], [700, 450], [900, 450], [1100, 450], [1200, 450], [1260, 450], [1290, 450]]) { move(x, y); await sleep(120); }
 await sleep(700);
 const zone = await (async () => {
   const { cdp } = await import('./lib.mjs');

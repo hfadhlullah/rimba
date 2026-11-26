@@ -38,11 +38,13 @@ const typed = async (m, n = 3) => { const b = await keys(m); for (let i = 0; i <
 // A real drag from a screen point onto the right-edge zone, then release. `during` runs over the zone.
 async function dragToZone(from, during) {
   const g = geometry(mainWin());
+  // A save opens the sidebar for a moment (phase 8: the throw lands in its Shelf); let it go first.
+  for (let i = 0; i < 40 && named('Rimba sidebar'); i++) await sleep(200);
   move(from.x, from.y); await sleep(250);
   sh('xdotool mousedown 1'); await sleep(200);
   for (let i = 1; i <= 8; i++) { move(from.x + i * 12, from.y + i * 3); await sleep(40); }
   await sleep(450);
-  const zx = g.x + g.w - 8 - 120, zy = g.y + Math.round(g.h / 2);
+  const zx = g.x + g.w - 8 - 60, zy = g.y + Math.round(g.h / 2);
   for (const t of [0.25, 0.5, 0.75, 1]) { move(from.x + 100 + (zx - from.x - 100) * t, from.y + 24 + (zy - from.y - 24) * t); await sleep(60); }
   await sleep(450);
   if (during) await during();
@@ -61,7 +63,7 @@ try {
   const catchZone = await attach('#dropzone');
   await catchZone.eval(`window.__log = []; window.__watch = () => { const t0 = performance.now(); (function f() { const p = document.querySelector('.drop__panel'), r = document.querySelector('.drop__ring'); if (p) window.__log.push([Math.round(performance.now() - t0), getComputedStyle(p).transform, +getComputedStyle(r).opacity, document.querySelector('.drop').classList.contains('is-caught')]); if (performance.now() - t0 < 900) requestAnimationFrame(f); })(); }; 1`);
   const pic = screenOf(g, await pageRect('box-page.html', '#pic'));
-  await dragToZone(pic, async () => { check('G-01 the drop zone shows during the drag', (await zoneOn()) === true); await catchZone.eval('window.__watch()'); });
+  await dragToZone(pic, async () => { check('G-01 the drop zone shows during the drag', (await zoneOn()) === true); const nearV = +(await cdp('#dropzone', "getComputedStyle(document.querySelector('.drop')).getPropertyValue('--near')")); check('G-10 (phase 8) a dragged picture makes the zone glow as it nears (--near reaches 1 over it)', nearV > 0.9, `--near ${nearV}`); await catchZone.eval('window.__watch()'); });
   await waitRows(1, 'the picture row');
   let rows = items();
   const img = rows[0];
@@ -114,6 +116,7 @@ try {
   const link = items()[1];
   check('G-02 a dropped link is saved as a link item with its text as the title', link[1] === 'link' && link[2] === 'Link text here' && link[3] === `http://localhost:${PORT}/other.html`, JSON.stringify(link));
   await sleep(700);
+  for (let i = 0; i < 40 && named('Rimba sidebar'); i++) await sleep(200); // the throw's peek
   const txt = screenOf(g, await pageRect('box-page.html', '#txt'));
   move(txt.x, txt.y); await sleep(200);
   sh('xdotool click --repeat 3 --delay 80 1'); await sleep(400);
@@ -135,7 +138,7 @@ try {
     const g0 = geometry(mainWin());
     move(130, 878); await sleep(300);
     sh('xdotool mousedown 1'); await sleep(300);
-    const zx = g0.x + g0.w - 8 - 120, zy = g0.y + Math.round(g0.h / 2);
+    const zx = g0.x + g0.w - 8 - 60, zy = g0.y + Math.round(g0.h / 2);
     // Small steps into the zone: a jump into it is not delivered as a drop (XDND).
     for (const [x, y] of [[140, 860], [200, 800], [400, 600], [700, 450], [zx - 332, zy], [zx - 132, zy], [zx - 32, zy], [zx, zy]]) { move(x, y); await sleep(120); }
     await sleep(600);

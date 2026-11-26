@@ -75,6 +75,8 @@ try {
   check('G-12 setup: the database is a phase 4 one (schema 3, no Box tables)', dbRows(data, 'PRAGMA user_version')[0][0] === 3 && dbRows(data, "SELECT count(*) FROM sqlite_master WHERE name IN ('box_items','collections')")[0][0] === 0 && before.tabs >= 2 && before.favorites === 1 && before.history >= 3, JSON.stringify(before));
   h = startRimba({ data, args: [], env, log: join(data, 'run2.log') });
   await until(async () => (await sidebarTabs()).length >= before.tabs, 'the restored tabs', 20000);
+  // The Shelf shows two rows of three in a window 860 px tall or more (one row below that).
+  { const w = mainWin(); sh(`xdotool windowmove ${w} 0 0 windowsize ${w} 1440 900`); await sleep(900); }
   await sleep(2000);
   const after = { tabs: count('tabs'), history: count('history'), favorites: count('favorites') };
   check('G-12 the upgrade to schema 5 keeps the tabs, history and favorites', dbRows(data, 'PRAGMA user_version')[0][0] === 5 && after.tabs === before.tabs && after.history >= before.history && after.favorites === before.favorites, `${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
@@ -134,11 +136,11 @@ try {
   await bridge('sidebar.pin', { on: '1' }); await sleep(1200);
   sb = await attach('#sidebar');
   const sbr = await cdp('#sidebar', `document.querySelector('.shelf__box').getBoundingClientRect().toJSON()`);
-  await click(g.x + sbr.x + sbr.width / 2, g.y + sbr.y + sbr.height / 2);
+  await click(g.x + 8 + sbr.x + sbr.width / 2, g.y + 8 + sbr.y + sbr.height / 2);
   await until(() => bwin(), 'the Box from "Box N"', 5000); await sleep(700);
   const pw = await cdp('#sidebar', `document.querySelector('.side').getBoundingClientRect().width`);
   const bg2 = geometry(bwin());
-  check('G-08 "Box N" in the Shelf opens it, beside a pinned sidebar', Math.abs(bg2.x - (g.x + pw + 24)) <= 3 && Math.abs(bg2.w - (g.w - pw - 24)) <= 3, `box ${JSON.stringify(bg2)} sidebar ${pw}`);
+  check('G-08 "Box N" in the Shelf opens it, beside a pinned sidebar', Math.abs(bg2.x - (g.x + pw + 32)) <= 3 && Math.abs(bg2.w - (g.w - pw - 32)) <= 3, `box ${JSON.stringify(bg2)} sidebar ${pw}`);
   bx = await attach('#box');
   check('G-08 the Box window is not among the sidebar\'s tabs, and no tab shows it', !(await sidebarTabs()).some((t) => /^Rimba Box$/.test(t.title || '')) && (await sidebarTabs()).length === tabsList.length);
 
@@ -320,7 +322,7 @@ try {
   for (const kind of ['image', 'file', 'quote']) {
     const sid = await cdp('#sidebar', `Array.from(document.querySelectorAll('.shelf__grid .mini')).find(m => m.dataset.kind === '${kind}')?.dataset.id`);
     if (!sid) { check(`G-07 a Shelf click on a ${kind} card opens the Box on it`, false, 'no such card on the Shelf'); continue; }
-    const p = await screenOfEl(sb, mainWin(), `.shelf__grid .mini[data-id="${sid}"]`);
+    const p = await screenOfEl(sb, mainWin(), `.shelf__grid .mini[data-id="${sid}"]`, 0, 8);
     await click(p.x, p.y);
     await until(() => bwin(), 'the Box from the Shelf', 5000); await sleep(900);
     const got = await bx.eval(`document.activeElement?.dataset?.id ?? null`);
@@ -332,7 +334,7 @@ try {
   await openBox();
   const nTabs = (await sidebarTabs()).length;
   const dragFrom = await at(card(L1));
-  const tabsPos = await screenOfEl(sb, mainWin(), '.tabs');
+  const tabsPos = await screenOfEl(sb, mainWin(), ".tabs", 0, 8);
   await dragBetween(dragFrom, { x: tabsPos.x, y: tabsPos.y }, 24); await sleep(1500);
   const dragged = (await sidebarTabs()).length === nTabs + 1;
   check('G-10 dragging a card onto the sidebar\'s tab list opens it as a tab', dragged, dragged ? 'opened' : `no tab: ${(await sidebarTabs()).length} tabs (the click opens it instead)`);

@@ -38,6 +38,21 @@ export type FavsList = { favs: Array<FavInfo>, };
 
 export type ToastShow = { text: string, undo: boolean, };
 
+export type DropNear = { v: number, };
+
+export type DropOver = { on: boolean, };
+
+export type DropTarget = { name: string, };
+
+export type FlyerShow = { kind: string, title: string, src: string, };
+
+export type TabsTarget = { on: boolean, over: boolean, 
+/**
+ * Where the sidebar's right edge is, in the Box window's coordinates (the Box keeps treating a
+ * card over the sidebar as carried out of it).
+ */
+edge: number, };
+
 export type BoxItemInfo = { id: number, 
 /**
  * `image`, `link`, `quote`, `page` or `file`.
@@ -90,8 +105,6 @@ export type CmdResults = { seq: number, history: Array<CmdHit>, };
 
 export type Toast = { text: string, kind: string | null, actionId: number | null, };
 
-export type AdblockCount = { blocked: number, };
-
 export type FindResult = { count: number, active: number, };
 
 export type EngineInfo = { id: string, name: string, };
@@ -100,7 +113,19 @@ export type SettingsState = { theme: string, search: string, adblock: boolean, f
 /**
  * Minutes in the background before a tab sleeps; 0 is never.
  */
-sleepMin: number, allow: Array<string>, engines: Array<EngineInfo>, site: string, };
+sleepMin: number, allow: Array<string>, engines: Array<EngineInfo>, site: string, 
+/**
+ * `instant`, `short` or `relaxed`: how long the pointer rests at the edge before the sidebar opens.
+ */
+reveal: string, startPinned: boolean, 
+/**
+ * How many saves the Shelf shows: 6 or 9.
+ */
+shelfCount: number, 
+/**
+ * The collection new saves go to (0 is Unsorted).
+ */
+throwTo: number, shelfCollapsed: boolean, listEasylist: boolean, listEasyprivacy: boolean, blockedToday: number, collections: Array<CollectionInfo>, };
 
 export type ImportProfile = { name: string, count: number, 
 /**
@@ -130,6 +155,14 @@ export interface Events {
   'cmd.closed': Empty;
   'favs.list': FavsList;
   'toast.show': ToastShow;
+  'drop.near': DropNear;
+  'drop.over': DropOver;
+  'drop.caught': Empty;
+  'drop.target': DropTarget;
+  'flyer.show': FlyerShow;
+  'flyer.hide': Empty;
+  'tabs.target': TabsTarget;
+  'drag.cancel': Empty;
   'toast.hide': Empty;
   'box.changed': BoxChanged;
   'box.open': BoxOpen;
@@ -140,7 +173,6 @@ export interface Events {
   'find.open': Empty;
   'find.result': FindResult;
   'toast': Toast;
-  'adblock.count': AdblockCount;
   'drop.show': Empty;
   'drop.hide': Empty;
   'settings.changed': SettingsState;

@@ -1,5 +1,6 @@
 <script lang="ts">
   import X from '@lucide/svelte/icons/x';
+  import Globe from '@lucide/svelte/icons/globe';
   import type { TabInfo } from './messages';
 
   // One row of the tab list: DESIGN.md "Tab row". 40 px tall; 12 px inset, 16 px icon slot,
@@ -20,7 +21,6 @@
     }
   });
   const title = $derived(tab.title || host || tab.url || 'New tab');
-  const letter = $derived((host || title).replace(/^[^a-z0-9]+/i, '').charAt(0).toUpperCase() || '·');
 
   // Middle-click closes. The browser's own auxclick fires on button release.
   function aux(e: MouseEvent) {
@@ -35,13 +35,13 @@
   <span class="tab__grip" aria-hidden="true">
     <svg viewBox="0 0 8 14"><circle cx="2" cy="2" r="1.2" /><circle cx="6" cy="2" r="1.2" /><circle cx="2" cy="7" r="1.2" /><circle cx="6" cy="7" r="1.2" /><circle cx="2" cy="12" r="1.2" /><circle cx="6" cy="12" r="1.2" /></svg>
   </span>
-  <button class="tab__main" aria-current={active ? 'page' : undefined} aria-busy={tab.loading || undefined} title={title} onclick={onactivate}>
+  <button class="tab__main" aria-current={active ? 'page' : undefined} aria-busy={tab.loading || undefined} aria-label={title} onclick={onactivate}>
     {#if tab.loading}
       <span class="tab__spin" role="img" aria-label="Loading"></span>
     {:else if tab.favicon}
       <img class="tab__fav" src={tab.favicon} alt="" width="16" height="16" draggable="false" />
     {:else}
-      <span class="gl" aria-hidden="true">{letter}</span>
+      <span class="gl" aria-hidden="true"><Globe size={16} strokeWidth={1.8} /></span>
     {/if}
     <span class="tab__t">{title}</span>
   </button>
@@ -98,16 +98,7 @@
     height: 16px;
     transition: opacity var(--t-hover) var(--ease-out);
   }
-  .gl {
-    display: grid;
-    place-items: center;
-    border-radius: 5px;
-    background: var(--well-2);
-    color: var(--ink-2);
-    font-size: 10px;
-    font-weight: var(--w-bold);
-    line-height: 1;
-  }
+  .gl { display: grid; place-items: center; color: var(--ink-3); }
   .tab__fav { border-radius: 3px; object-fit: contain; }
   .tab__t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .is-sleeping .tab__t { color: var(--ink-3); }

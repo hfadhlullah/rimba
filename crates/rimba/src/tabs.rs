@@ -864,10 +864,12 @@ pub fn on_empty_window_created(window: Window) {
 
 pub fn on_empty_window_destroyed() {
     with_tabs(|t| t.empty_window = None);
+    crate::bridge::post_ui_delayed(80, views::remap_overlays);
     after_window_gone();
 }
 
 pub fn on_window_destroyed(tab: u32) {
+    crate::bridge::post_ui_delayed(80, views::remap_overlays);
     let mut slept = false;
     with_tabs(|t| {
         t.closing.remove(&tab);
@@ -1179,12 +1181,17 @@ fn flush_hidden() {
         crate::platform::set_skip_taskbar(&w, true);
         w.hide();
     }
+    // The window manager may have taken the overlays down with the old window.
+    crate::bridge::post_ui_delayed(60, views::remap_overlays);
     refocus();
     crate::bridge::post_ui_delayed(80, refocus);
 }
 
 /// Push the pinned sidebar's width to every tab window's spacer.
 pub fn apply_push(px: i32) {
+    if std::env::var_os("RIMBA_DEBUG").is_some() {
+        eprintln!("[layout] push={px}");
+    }
     let windows: Vec<Window> = with_tabs(|t| {
         t.list
             .iter()
@@ -1195,6 +1202,8 @@ pub fn apply_push(px: i32) {
                     return None;
                 }
                 width.set(px);
+                // A box layout keeps a zero-width child's last size: hide it instead.
+                panel.set_visible((px > 0) as i32);
                 panel.invalidate_layout();
                 x.window.clone()
             })
@@ -1203,6 +1212,18 @@ pub fn apply_push(px: i32) {
     for w in windows {
         w.layout();
     }
+}
+
+/// Paint every tab window's spacer (the gutter beside a pinned sidebar) in the page tone.
+pub fn apply_frame_color() {
+    let color = views::frame_color();
+    with_tabs(|t| {
+        for x in t.list.iter().chain(t.favtabs.iter()) {
+            if let Some((panel, _)) = x.spacer.as_ref() {
+                panel.set_background_color(color);
+            }
+        }
+    });
 }
 
 // ------------------------------------------------------------------ commands

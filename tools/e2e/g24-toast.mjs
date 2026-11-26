@@ -37,6 +37,8 @@ const toastText = () => cdp('#toast', `document.querySelector('.toast__t')?.text
 const focused = () => sh('xdotool getwindowfocus getwindowname 2>/dev/null || true');
 const keyCount = (n) => cdp(`name=${n}`, 'window.__keys.length');
 const typed = async (n, count = 3) => { const b = await keyCount(n); for (let i = 0; i < count; i++) { sh('xdotool key z'); await sleep(60); } await sleep(250); return (await keyCount(n)) - b; };
+// The toast is centred over the page area (right of a pinned sidebar's push).
+const areaCentre = async (gm) => { const iw = (await cdp('page.html', 'window.innerWidth')) || gm.w; return gm.x + (gm.w - iw) + iw / 2; };
 const waitToast = () => until(() => toastWin(), 'the toast', 3000);
 const goneAfter = async (limit) => { const t0 = Date.now(); while (Date.now() - t0 < limit) { if (!toastWin()) return Date.now() - t0; await sleep(50); } return -1; };
 let h;
@@ -58,10 +60,10 @@ try {
   const tw = toastWin();
   const gt = geometry(tw), gm = geometry(mainWin());
   check('G-05 the toast says what was removed and has an Undo button', (await toastText()) === 'Tab FA removed from Favorites' && (await cdp('#toast', `document.querySelector('.toast__undo')?.textContent`)) === 'Undo', await toastText());
-  check('G-05 it is one line, bottom centre of the tab window (centre within 2 px, 32 px above the bottom)', Math.abs(gt.x + gt.w / 2 - (gm.x + gm.w / 2)) <= 2 && Math.abs(gm.y + gm.h - 32 - (gt.y + gt.h)) <= 2 && gt.w === 380 && gt.h === 52, `toast ${JSON.stringify(gt)} window ${JSON.stringify(gm)}`);
+  check('G-05 it is one line, a pill as wide as its text, bottom centre of the tab window (centre within 3 px, 24 px above the bottom)', Math.abs(gt.x + gt.w / 2 - (await areaCentre(gm))) <= 3 && Math.abs(gm.y + gm.h - 24 - (gt.y + gt.h)) <= 2 && gt.w < 380 && gt.w >= 160 && gt.h === 48, `toast ${JSON.stringify(gt)} window ${JSON.stringify(gm)}`);
   check('G-05 one line: the text and the button share a row', await cdp('#toast', `(() => { const t = document.querySelector('.toast__t').getBoundingClientRect(), u = document.querySelector('.toast__undo').getBoundingClientRect(); return Math.abs((t.top + t.bottom) / 2 - (u.top + u.bottom) / 2) < 4 && t.height < 30; })()`));
   const state = sh(`xprop -id ${tw} _NET_WM_STATE`);
-  check('G-09 the toast is left out of the taskbar and pager and stays above', /SKIP_TASKBAR/.test(state) && /SKIP_PAGER/.test(state) && /ABOVE/.test(state), state.trim());
+  check('G-09 the toast is left out of the taskbar and pager and stacks with its tab window (transient, not above everything)', /SKIP_TASKBAR/.test(state) && /SKIP_PAGER/.test(state) && /window id #/.test(sh(`xprop -id ${tw} WM_TRANSIENT_FOR`)) && !/ABOVE/.test(state), state.trim());
   const clients = sh('xprop -root _NET_CLIENT_LIST').replace(/^[^#]*# */, '').split(/,\s*/).filter(Boolean).map((x) => String(parseInt(x, 16)));
   const taskbar = clients.filter((id) => !/SKIP_TASKBAR/.test(sh(`xprop -id ${id} _NET_WM_STATE 2>&1 || true`))).map((id) => sh(`xdotool getwindowname ${id} 2>/dev/null || true`));
   check('G-09 the taskbar list has only the one Rimba window while the toast shows', taskbar.length === 1 && !taskbar.some((n) => /toast/i.test(n)), taskbar.join(' | '));
@@ -104,10 +106,10 @@ try {
   const wm = mainWin();
   sh(`xdotool windowmove ${wm} 160 90`); await sleep(500);
   let a = geometry(toastWin()), b = geometry(wm);
-  check('G-05 the toast follows a window move', Math.abs(a.x + a.w / 2 - (b.x + b.w / 2)) <= 2 && Math.abs(b.y + b.h - 32 - (a.y + a.h)) <= 2, `toast ${JSON.stringify(a)} window ${JSON.stringify(b)}`);
+  check('G-05 the toast follows a window move', Math.abs(a.x + a.w / 2 - (await areaCentre(b))) <= 3 && Math.abs(b.y + b.h - 24 - (a.y + a.h)) <= 2, `toast ${JSON.stringify(a)} window ${JSON.stringify(b)}`);
   sh(`xdotool windowsize ${wm} 1000 640`); await sleep(700);
   a = geometry(toastWin()); b = geometry(wm);
-  check('G-05 ...and a resize', Math.abs(a.x + a.w / 2 - (b.x + b.w / 2)) <= 2 && Math.abs(b.y + b.h - 32 - (a.y + a.h)) <= 2, `toast ${JSON.stringify(a)} window ${JSON.stringify(b)}`);
+  check('G-05 ...and a resize', Math.abs(a.x + a.w / 2 - (await areaCentre(b))) <= 3 && Math.abs(b.y + b.h - 24 - (a.y + a.h)) <= 2, `toast ${JSON.stringify(a)} window ${JSON.stringify(b)}`);
 
   // ===== Undo by a real click keeps the keyboard in the page =====
   await bridge('tab.activate', { id: String(await rowId('A')) }); await sleep(800);

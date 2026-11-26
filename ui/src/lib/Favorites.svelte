@@ -3,7 +3,8 @@
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import { send } from './bridge';
   import type { FavInfo } from './messages';
-  import { glyphColor, hostOf, letterOf } from './glyph';
+  import Globe from '@lucide/svelte/icons/globe';
+  import { glyphColor, hostOf } from './glyph';
 
   // The favorites grid under the address row (DESIGN.md "Favorites grid"): square tiles in
   // `repeat(auto-fill, minmax(48px, 1fr))`, at most two rows and then a `+N` tile. A favorite is
@@ -196,24 +197,14 @@
   }
 
   /**
-   * The pointer is at x, y while dragging a tab row: open a slot when it is over the grid.
-   * With no favorites there is no grid yet: a single slot appears once the pointer is above the
-   * top of the tab list (`listTop`), where the grid would be, and goes when it comes back down.
-   * Either way only the pointer inside the grid (or the slot) drops: overshooting the top of the
-   * list while reordering never promotes a tab.
+   * The pointer is at x, y while dragging a tab row: open a slot when it is over the grid. With
+   * no favorites there is no grid and nothing to drop on, as in the concept (the grid is hidden
+   * until it has a tile); a favorite is then added from the tab's right-click menu. Only the
+   * pointer inside the grid drops: overshooting the top of the list while reordering never
+   * promotes a tab.
    */
-  export function tabMove(x: number, y: number, listTop: number): boolean {
-    if (ordered.length === 0) {
-      const bottom = grid?.getBoundingClientRect().bottom ?? 0;
-      const near = placeholder ? y <= bottom + 8 : y < listTop;
-      if (near !== placeholder) placeholder = near;
-      if (!placeholder || !grid) return false; // the slot is drawn on the next move
-      // The slot may stay drawn a little below the grid, but only the pointer inside it drops.
-      const r = grid.getBoundingClientRect();
-      const over = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
-      tabOver = over ? 0 : null;
-      return over;
-    }
+  export function tabMove(x: number, y: number, _listTop: number): boolean {
+    if (ordered.length === 0) return false;
     if (!grid) return false;
     const r = grid.getBoundingClientRect();
     const over = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
@@ -271,7 +262,7 @@
   }
 </script>
 
-{#if favs.length || placeholder}
+{#if favs.length}
   <!-- The list only forwards its tiles' pointer and key events (drag, arrows, Delete); the tiles are the buttons. -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div bind:this={grid} class="favs" class:is-dragging={dragging} role="list" aria-label="Favorites" onpointerdown={down} onkeydown={key}>
@@ -307,7 +298,7 @@
             {#if f.favicon}
               <img class="fav__img" src={f.favicon} alt="" width="22" height="22" draggable="false" />
             {:else}
-              <span class="fav__mark" style:--c={glyphColor(f.url)} aria-hidden="true">{letterOf(f.url, f.title)}</span>
+              <span class="fav__mark" style:--c={glyphColor(f.url)} aria-hidden="true"><Globe size={20} strokeWidth={1.8} /></span>
             {/if}
             {#if f.loaded && !f.active}<span class="fav__dot" aria-hidden="true"></span>{/if}
           </button>
@@ -327,7 +318,7 @@
       {#if f.favicon}
         <img class="fav__img" src={f.favicon} alt="" width="22" height="22" />
       {:else}
-        <span class="fav__mark" style:--c={glyphColor(f.url)}>{letterOf(f.url, f.title)}</span>
+        <span class="fav__mark" style:--c={glyphColor(f.url)}><Globe size={20} strokeWidth={1.8} /></span>
       {/if}
     </div>
   {/if}
@@ -357,19 +348,7 @@
   .fav__b:hover { background: var(--well-2); transition: background-color var(--t-hover) var(--ease-out); }
   .fav.is-active .fav__b { background: var(--moss-tint); box-shadow: inset 0 0 0 1.5px var(--moss); }
   .fav__img { width: 22px; height: 22px; border-radius: 5px; object-fit: contain; pointer-events: none; }
-  .fav__mark {
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    border-radius: 7px;
-    background: var(--c);
-    color: var(--on-moss);
-    font-size: 13px;
-    font-weight: var(--w-bold);
-    line-height: 1;
-    pointer-events: none;
-  }
+  .fav__mark { display: grid; place-items: center; color: var(--c); pointer-events: none; }
   .fav__dot {
     position: absolute;
     bottom: 6px;

@@ -75,6 +75,8 @@ const openSettings = async () => {
   if (!setWin()) { await key('ctrl+comma', 100); await until(() => setWin(), 'Settings', 5000); }
   st = st || (await attach('#settings'));
   await sleep(1200); // the scan
+  // Phase 8: the page shows one section at a time; the import is in Search and Box.
+  await st.eval(`document.querySelector('.set__nl[data-sec="search"]').click()`); await sleep(400);
 };
 const leave = async () => { if (setWin()) { await key('Escape', 100); await until(() => !setWin(), 'Settings to close', 5000); } await sleep(300); };
 const start = async (home, log) => {
@@ -132,7 +134,7 @@ try {
   // nothing found
   await openSettings();
   const none = await stEval(`document.querySelector('[data-imports="none"]')?.textContent ?? ''`);
-  check('G-06 with no browsers found the page says so calmly and has no Import button', none === 'No Chrome or Firefox bookmarks found.' && (await stEval(`document.querySelectorAll('[data-import-btn]').length`)) === 0, none);
+  check('G-06 with no browsers found the page says so calmly and has both Import buttons off', none === 'No Chrome or Firefox bookmarks found.' && (await stEval(`Array.from(document.querySelectorAll('[data-import-btn]')).every((b) => b.disabled)`)), none);
   await bridge('settings.import', { browser: 'chrome' }); await sleep(900);
   check('G-06 ...and an import asked for anyway says "No Chrome bookmarks found." and changes nothing', (await note('import-chrome')) === 'No Chrome bookmarks found.' && itemCount() === 5 && colCount() === 2, await note('import-chrome'));
   await leave();
