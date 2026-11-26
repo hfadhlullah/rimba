@@ -5,13 +5,15 @@
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { sleep, sh, cdp, bridge, check, startRimba, stopRimba, until, serve, webPages, sidebarTabs, mainWin, geometry, move, hoverEdge, named, dbRows, attach, logText, click, TMP } from './lib.mjs';
+import { panelRect } from './panel-lib.mjs';
+const cardW = (w) => w - (Math.min(320, Math.max(240, Math.floor(w / 5))) + 16) - 8; // pinned: the page is a card, 8 px from the edges and the sidebar
 
 const PORT = 8139;
 const srv = serve(PORT);
 const data = mkdtempSync(join(TMP, 'rimba-g36-'));
 let h = startRimba({ data, args: [`http://localhost:${PORT}/demo.html`] });
 const win0 = () => mainWin();
-const px = (x, y) => sh(`xwd -root -silent | magick xwd:- -crop 1x1+${x}+${y} +repage txt:- | tail -1`).match(/#([0-9A-F]{6})/)?.[1] ?? '';
+const px = (x, y) => sh(`magick import -window root -crop 1x1+${x}+${y} +repage txt:- | tail -1`).match(/#([0-9A-F]{6})/)?.[1] ?? '';
 const sbGeo = () => { const w = named('Rimba sidebar'); return w ? geometry(w) : null; };
 const iw = () => cdp(`localhost:${PORT}`, 'window.innerWidth');
 const key = (k) => sh(`xdotool key --clearmodifiers ${k}`);
@@ -68,12 +70,12 @@ try {
   await hideSidebar(g);
   check('G-04 hover reveal does not move the page', (await iw()) === g.w);
   await bridge('sidebar.pin', { on: '1' }); await sleep(900);
-  check('G-04 pinned: the page keeps the full window width (the sidebar floats over it)', Math.abs((await iw()) - g.w) <= 1, `${await iw()} vs ${g.w}`);
+  check('G-04 pinned: the page is the card, window less the sidebar and 8 px gaps (Zen layout)', Math.abs((await iw()) - cardW(g.w)) <= 1, `${await iw()} vs ${g.w}`);
   await bridge('sidebar.pin', { on: '0' }); await sleep(500);
   check('G-04 unpin with the bridge: the page has its full width within 400 ms (S4)', (await iw()) === g.w, String(await iw()));
   move(g.x + 700, g.y + 400); await sleep(1200);
   key('ctrl+s'); await sleep(800);
-  check('G-04 Ctrl+S pins: the page is still full width', Math.abs((await iw()) - g.w) <= 1 && !!named('Rimba sidebar'), String(await iw()));
+  check('G-04 Ctrl+S pins: the page is the card', Math.abs((await iw()) - cardW(g.w)) <= 1 && !!named('Rimba sidebar'), String(await iw()));
   await click(g.x + 700, g.y + 500); await sleep(300);
   key('ctrl+s'); await sleep(700);
   check('G-04 Ctrl+S unpins: the page is full width again, no strip left', (await iw()) === g.w, String(await iw()));
@@ -152,7 +154,7 @@ try {
   // ---- G-12 toast and command bar
   await hideSidebar(g);
   await bridge('drop.item', { kind: 'text', data: 'Toast width' }); await sleep(900);
-  const tw = named('Rimba toast'); const tgm = tw ? geometry(tw) : null;
+  const tw = named('Rimba toast'); const tgm = tw ? panelRect(tw) : null;
   check('G-12 the toast is as wide as its text, under 380, centred, 24 px above the bottom', !!tgm && tgm.w < 380 && tgm.w >= 160 && Math.abs(tgm.x + tgm.w / 2 - (g.x + g.w / 2)) <= 3 && Math.abs(g.y + g.h - (tgm.y + tgm.h) - 24) <= 3, JSON.stringify(tgm));
   check('G-12 the toast is shaped', !!tw && shaped(tw));
   await bridge('toast.hide'); await sleep(300);
@@ -231,5 +233,5 @@ try {
   const rows = setRows();
   check('G-13 every new setting is stored and survives a restart', rows.shelf_count === '9' && rows.reveal === 'relaxed' && rows.start_pinned === '1', JSON.stringify(rows));
   const sw2 = Math.min(320, Math.max(240, Math.floor(g2.w / 5)));
-  check('G-13 start pinned: the sidebar is shown at the start and the page is full width', (await iw()) === g2.w && !!named('Rimba sidebar'), `${await iw()} vs ${g2.w}`);
+  check('G-13 start pinned: the sidebar is shown at the start and the page is the card', Math.abs((await iw()) - cardW(g2.w)) <= 1 && !!named('Rimba sidebar'), `${await iw()} vs ${g2.w}`);
 } catch (e) { console.log('FAIL script error —', e.stack || e.message); } finally { await stopRimba(h); srv.close(); }

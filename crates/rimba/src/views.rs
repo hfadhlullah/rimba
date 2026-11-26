@@ -206,6 +206,12 @@ fn overlays_allowed(ui: &Ui) -> bool {
 /// A held item's flyer is above everything else Rimba draws: raised again after any other
 /// overlay was shown or placed (the sidebar, the drop zone, the hint).
 pub fn raise_flyer() {
+    if crate::panel::enabled(crate::panel::Kind::Flyer) {
+        if with_ui(|ui| ui.flyer_open) {
+            crate::panel::raise(crate::panel::Kind::Flyer);
+        }
+        return;
+    }
     let w = with_ui(|ui| ui.flyer_open.then(|| ui.flyer_win.clone()).flatten());
     if let Some(w) = w {
         w.bring_to_top();
@@ -262,6 +268,11 @@ pub fn apply_surface() {
     for w in wins {
         w.set_background_color(c);
     }
+    // The tab windows too: the margins around the page card are the window colour.
+    for w in crate::tabs::tab_windows() {
+        w.set_background_color(c);
+    }
+    crate::panel::recolor_corners(c);
 }
 
 /// Size, place and shape an overlay window while it is still unmapped, so the first frame it
@@ -309,15 +320,114 @@ pub fn window_rect() -> Rect {
     with_ui(|ui| win_bounds(ui))
 }
 
-/// The strip a pinned sidebar covers on the left (the panel, its inset and a 24 px gap). The page is
-/// never pushed by it: it runs under the sidebar at full width. Only the Box, Settings and the
-/// toast, which are windows of their own, keep clear of it so the sidebar does not hide them.
-pub fn pin_strip(ui: &Ui) -> i32 {
-    if ui.pinned && !ui.fullscreen {
-        sidebar_width(win_bounds(ui).width) + SIDE_INSET + 24
-    } else {
-        0
+/// Gap between the page card and the tab window's edges (the Zen layout: the page is a rounded
+/// card on a sidebar-coloured window, pinned only), and the card's corner radius (`--r-window`).
+pub const CARD_INSET: i32 = 8;
+pub const CARD_RADIUS: i32 = 10;
+
+/// Whether the page is a card now: the sidebar is pinned and a page is shown, not fullscreen. The
+/// new-tab window (no page) keeps its floating look; unpinned the page runs edge to edge.
+pub fn card_active(ui: &Ui) -> bool {
+    ui.pinned && !ui.fullscreen && ui.page.is_some()
+}
+
+/// The page card in screen coordinates: the tab window less 8 px on every side and, pinned, the
+/// sidebar and a gap of 8 px on the left. The whole tab window when the page is not a card.
+pub fn card_rect(ui: &Ui) -> Rect {
+    let b = win_bounds(ui);
+    if !card_active(ui) {
+        return b;
     }
+    let left = CARD_INSET + sidebar_width(b.width) + CARD_INSET;
+    Rect {
+        x: b.x + left,
+        y: b.y + CARD_INSET,
+        width: (b.width - left - CARD_INSET).max(1),
+        height: (b.height - 2 * CARD_INSET).max(1),
+    }
+}
+
+thread_local! {
+    /// The card insets last given to each tab window (by X id), so an unchanged one is not laid
+    /// out again.
+    static CARDS: RefCell<std::collections::HashMap<u64, (i32, i32, i32, i32)>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
+/// Insets (top, left, bottom, right) of the page inside its tab window: the card's, or none.
+fn card_insets(ui: &Ui, has_page: bool, width: i32) -> (i32, i32, i32, i32) {
+    if ui.pinned && !ui.fullscreen && has_page {
+        (
+            CARD_INSET,
+            CARD_INSET + sidebar_width(width) + CARD_INSET,
+            CARD_INSET,
+            CARD_INSET,
+        )
+    } else {
+        (0, 0, 0, 0)
+    }
+}
+
+/// Lay a tab window out for the page card (or edge to edge): the page view gets the insets and
+/// fills the rest. `width` is the window's width (the sidebar's width follows it).
+pub fn apply_card_to(window: &Window, has_page: bool, width: i32) {
+    let ins = with_ui(|ui| card_insets(ui, has_page, width));
+    let xid = window.window_handle();
+    if CARDS.with(|c| c.borrow().get(&xid) == Some(&ins)) {
+        return;
+    }
+    CARDS.with(|c| c.borrow_mut().insert(xid, ins));
+    let settings = BoxLayoutSettings {
+        horizontal: 1,
+        cross_axis_alignment: AxisAlignment::STRETCH,
+        inside_border_insets: Insets {
+            top: ins.0,
+            left: ins.1,
+            bottom: ins.2,
+            right: ins.3,
+        },
+        ..Default::default()
+    };
+    let layout = window.set_to_box_layout(Some(&settings));
+    if let (Some(layout), Some(mut page)) = (layout, window.child_view_at(0)) {
+        layout.set_flex_for_view(Some(&mut page), 1);
+    }
+    window.layout();
+}
+
+/// The shown tab window takes the card insets of the current state (pin, size, fullscreen).
+pub fn apply_card() {
+    let shown = with_ui(|ui| {
+        ui.window
+            .clone()
+            .map(|w| (w, ui.page.is_some(), win_bounds(ui).width))
+    });
+    if let Some((w, has_page, width)) = shown {
+        apply_card_to(&w, has_page, width);
+    }
+}
+
+/// The corners of the page card follow it (or go away when it is not a card).
+fn sync_corners() {
+    let st = with_ui(|ui| {
+        (card_active(ui) && overlays_allowed(ui)).then(|| {
+            (
+                card_rect(ui),
+                ui.window.as_ref().map_or(0, |w| w.window_handle()),
+            )
+        })
+    });
+    match st {
+        Some((r, parent)) => {
+            crate::panel::show_corners((r.x, r.y, r.width, r.height), parent, surface_color())
+        }
+        None => crate::panel::hide_corners(),
+    }
+}
+
+/// The page card of the shown tab window, in screen coordinates.
+pub fn card_window_rect() -> Rect {
+    with_ui(|ui| card_rect(ui))
 }
 
 /// Gap between the sidebar panel and the tab window's edges, and the panel's corner radius
@@ -348,6 +458,8 @@ fn place_sidebar(ui: &Ui) {
             rect.x, rect.y, rect.width, rect.height, ui.slide
         );
     }
+    // Flat on the window colour, pinned beside the page card: no rounded corners.
+    let radius = if card_active(ui) { 0 } else { SIDE_RADIUS };
     let shown = (visible > 0 || ui.pinned) && overlays_allowed(ui);
     // Show first, then place: mapping a window can move it (the window manager places it by its
     // own rules), so the bounds are set once it is mapped.
@@ -358,14 +470,14 @@ fn place_sidebar(ui: &Ui) {
     };
     if shown {
         // Shaped before it is mapped (the first frame of a reveal is its first slide frame).
-        prepare(sb, &rect, visible.max(1), SIDE_RADIUS, corners, 0);
+        prepare(sb, &rect, visible.max(1), radius, corners, 0);
         show_overlay(sb, ui.window.as_ref());
     }
     sb.set_bounds(Some(&rect));
     if shown {
         crate::platform::place_window(sb, &rect);
         // Only the right corners are rounded while the left edge is still sliding out of view.
-        crate::platform::set_shape(sb, visible.max(1), rect.height, SIDE_RADIUS, corners, 0);
+        crate::platform::set_shape(sb, visible.max(1), rect.height, radius, corners, 0);
         if let Some(v) = &ui.sidebar {
             emit(
                 v,
@@ -381,10 +493,10 @@ fn place_sidebar(ui: &Ui) {
     }
 }
 
-/// The command bar's window: centred on the tab window, 14% from the top, 640 px wide (less in
+/// The command bar's window: centred on the page card, 14% from the top, 640 px wide (less in
 /// a narrow window), as tall as its content up to 60% of the window.
 pub fn cmd_rect(ui: &Ui) -> Rect {
-    let b = win_bounds(ui);
+    let b = card_rect(ui);
     let width = CMD_W.min(b.width - 2 * CMD_MARGIN).max(320);
     let height = ui
         .cmd_h
@@ -469,19 +581,17 @@ pub fn hide_cmd() {
     }
 }
 
-/// The toast's window: as wide as its content (up to a limit), centred over the page area (right
-/// of a pinned sidebar), 24 px above the bottom.
+/// The toast's window: as wide as its content (up to a limit), centred over the page card, 24 px
+/// above its bottom.
 fn toast_rect(ui: &Ui) -> Rect {
-    let b = win_bounds(ui);
-    let strip = pin_strip(ui);
-    let area = b.width - strip;
+    let b = card_rect(ui);
     let width = ui
         .toast_w
         .clamp(160, TOAST_MAX_W)
-        .min(area - 2 * CMD_MARGIN)
+        .min(b.width - 2 * CMD_MARGIN)
         .max(160);
     Rect {
-        x: b.x + strip + (area - width) / 2,
+        x: b.x + (b.width - width) / 2,
         y: b.y + b.height - TOAST_H - TOAST_BOTTOM,
         width,
         height: TOAST_H,
@@ -504,6 +614,21 @@ pub fn set_toast_width(w: i32) {
 /// withdrawn (it is not shown again: its time is nearly up anyway).
 fn place_toast(ui: &mut Ui) {
     if !ui.toast_open {
+        return;
+    }
+    if crate::panel::enabled(crate::panel::Kind::Toast) {
+        if !overlays_allowed(ui) {
+            crate::panel::hide(crate::panel::Kind::Toast);
+            ui.toast_open = false;
+            return;
+        }
+        let r = toast_rect(ui);
+        let b = win_bounds(ui);
+        crate::panel::place(
+            crate::panel::Kind::Toast,
+            (r.x, r.y, r.width, r.height),
+            (b.x, b.y, b.width, b.height),
+        );
         return;
     }
     let Some(tw) = ui.toast_win.clone() else {
@@ -530,6 +655,34 @@ fn place_toast(ui: &mut Ui) {
 /// Show the toast window without taking the keyboard from the page. False when it cannot be
 /// shown (no window yet, or the tab window is fullscreen or minimised).
 pub fn show_toast_window() -> bool {
+    if crate::panel::enabled(crate::panel::Kind::Toast) {
+        let shown = with_ui(|ui| {
+            if !overlays_allowed(ui) {
+                return None;
+            }
+            ui.toast_open = true;
+            Some((toast_rect(ui), ui.window.clone(), win_bounds(ui)))
+        });
+        let Some((r, win, b)) = shown else {
+            return false;
+        };
+        let parent = win.map_or(0, |w| w.window_handle());
+        if !crate::panel::show(
+            crate::panel::Kind::Toast,
+            (r.x, r.y, r.width, r.height),
+            parent,
+            (b.x, b.y, b.width, b.height),
+        ) {
+            with_ui(|ui| ui.toast_open = false);
+            return false;
+        }
+        crate::panel::raise(crate::panel::Kind::Toast);
+        // The window takes no keyboard (it is never focusable); a window mapped around the same
+        // time (the sidebar) may, so give it back to the page, now and shortly after.
+        crate::tabs::refocus();
+        crate::bridge::post_ui_delayed(80, crate::tabs::refocus);
+        return true;
+    }
     let shown = with_ui(|ui| {
         if !overlays_allowed(ui) {
             return None;
@@ -567,6 +720,11 @@ pub fn show_toast_window() -> bool {
 }
 
 pub fn hide_toast_window() {
+    if crate::panel::enabled(crate::panel::Kind::Toast) {
+        with_ui(|ui| ui.toast_open = false);
+        crate::panel::hide(crate::panel::Kind::Toast);
+        return;
+    }
     let tw = with_ui(|ui| {
         ui.toast_open = false;
         ui.toast_win.clone()
@@ -576,10 +734,10 @@ pub fn hide_toast_window() {
     }
 }
 
-/// The hint's window: flush with the right edge of the tab window, at its vertical centre
+/// The hint's window: flush with the right edge of the page card, at its vertical centre
 /// (fixed: it does not follow the pointer).
 fn hint_rect(ui: &Ui) -> Rect {
-    let b = win_bounds(ui);
+    let b = card_rect(ui);
     let top = ((b.height - HINT_H) / 2).max(0);
     Rect {
         x: b.x + b.width - HINT_W,
@@ -605,6 +763,20 @@ fn place_hint(ui: &mut Ui) {
     if !ui.hint_open {
         return;
     }
+    if crate::panel::enabled(crate::panel::Kind::Hint) {
+        if !hint_allowed(ui) {
+            crate::panel::hide(crate::panel::Kind::Hint);
+            ui.hint_open = false;
+            return;
+        }
+        let (r, b) = (hint_rect(ui), win_bounds(ui));
+        crate::panel::place(
+            crate::panel::Kind::Hint,
+            (r.x, r.y, r.width, r.height),
+            (b.x, b.y, b.width, b.height),
+        );
+        return;
+    }
     let Some(hw) = ui.hint_win.clone() else {
         return;
     };
@@ -628,6 +800,35 @@ fn place_hint(ui: &mut Ui) {
 
 /// Show the hint at the centre of the right edge. False when it may not show.
 pub fn show_hint_window() -> bool {
+    if crate::panel::enabled(crate::panel::Kind::Hint) {
+        let shown = with_ui(|ui| {
+            if !hint_allowed(ui) {
+                return None;
+            }
+            let newly = !ui.hint_open;
+            ui.hint_open = true;
+            Some((hint_rect(ui), ui.window.clone(), win_bounds(ui), newly))
+        });
+        let Some((r, win, b, newly)) = shown else {
+            return false;
+        };
+        let parent = win.map_or(0, |w| w.window_handle());
+        if !crate::panel::show(
+            crate::panel::Kind::Hint,
+            (r.x, r.y, r.width, r.height),
+            parent,
+            (b.x, b.y, b.width, b.height),
+        ) {
+            with_ui(|ui| ui.hint_open = false);
+            return false;
+        }
+        crate::panel::raise(crate::panel::Kind::Hint);
+        if newly {
+            crate::tabs::refocus();
+            crate::bridge::post_ui_delayed(80, crate::tabs::refocus);
+        }
+        return true;
+    }
     let shown = with_ui(|ui| {
         if !hint_allowed(ui) {
             return None;
@@ -661,6 +862,11 @@ pub fn show_hint_window() -> bool {
 }
 
 pub fn hide_hint_window() {
+    if crate::panel::enabled(crate::panel::Kind::Hint) {
+        with_ui(|ui| ui.hint_open = false);
+        crate::panel::hide(crate::panel::Kind::Hint);
+        return;
+    }
     let hw = with_ui(|ui| {
         ui.hint_open = false;
         ui.hint_win.clone()
@@ -670,15 +876,9 @@ pub fn hide_hint_window() {
     }
 }
 
-/// The Box's window: the shown tab window, less the pinned sidebar's strip.
+/// The Box's window: the page card.
 fn box_rect(ui: &Ui) -> Rect {
-    let b = win_bounds(ui);
-    Rect {
-        x: b.x + pin_strip(ui),
-        y: b.y,
-        width: (b.width - pin_strip(ui)).max(1),
-        height: b.height,
-    }
+    card_rect(ui)
 }
 
 /// Keep an open Settings window on the tab window; one whose tab window went fullscreen or
@@ -801,6 +1001,10 @@ pub fn raise_above_box() {
     if let Some(w) = tw {
         w.bring_to_top();
     }
+    crate::panel::raise_corners();
+    if with_ui(|ui| ui.toast_open) && crate::panel::enabled(crate::panel::Kind::Toast) {
+        crate::panel::raise(crate::panel::Kind::Toast);
+    }
 }
 
 pub fn hide_box_window() {
@@ -824,7 +1028,7 @@ pub fn layout() {
         }
         place_sidebar(ui);
         if let Some(dw) = &ui.drop_win {
-            let rect = zone_rect(&b);
+            let rect = zone_rect(&card_rect(ui));
             if ui.drop_visible && overlays_allowed(ui) {
                 prepare(dw, &rect, rect.width, 16, crate::platform::ALL_CORNERS, 0);
                 show_overlay(dw, ui.window.as_ref());
@@ -857,12 +1061,39 @@ pub fn layout() {
                     sidebar_width: sw,
                     pinned: ui.pinned,
                     expanded: ui.expanded,
+                    flat: card_active(ui),
                 }),
             )
         })
     });
     if let Some((view, json)) = sidebar_event {
         emit(&view, "layout", &json);
+    }
+    apply_card();
+    sync_corners();
+    apply_window_corners();
+}
+
+/// Radius of the main window's corners when it is not maximised or fullscreen (a 1-bit shape:
+/// CEF 156 cannot make a window see-through, so the outer edge is stepped, not anti-aliased).
+pub const WINDOW_RADIUS: i32 = 8;
+
+/// Round the shown tab window's corners; square when maximised or fullscreen.
+fn apply_window_corners() {
+    let st = with_ui(|ui| {
+        ui.window.clone().map(|w| {
+            let b = win_bounds(ui);
+            let square = w.is_maximized() == 1 || w.is_fullscreen() == 1 || ui.fullscreen;
+            (w, b.width, b.height, square)
+        })
+    });
+    if let Some((w, width, height, square)) = st {
+        let radius = if square || std::env::var_os("RIMBA_SQUARE").is_some() {
+            0
+        } else {
+            WINDOW_RADIUS
+        };
+        crate::platform::set_shape(&w, width, height, radius, crate::platform::ALL_CORNERS, 0);
     }
 }
 
@@ -1216,15 +1447,36 @@ pub fn emit_overlays(name: &str, json: &str) {
     for v in views.into_iter().flatten() {
         emit(&v, name, json);
     }
+    for kind in [
+        crate::panel::Kind::Toast,
+        crate::panel::Kind::Hint,
+        crate::panel::Kind::Flyer,
+    ] {
+        if crate::panel::enabled(kind) {
+            crate::panel::emit(kind, name, json);
+        }
+    }
 }
 
 pub fn emit_hint(name: &str, json: &str) {
+    if crate::panel::enabled(crate::panel::Kind::Hint) {
+        crate::panel::emit(crate::panel::Kind::Hint, name, json);
+        return;
+    }
     if let Some(view) = with_ui(|ui| ui.hint.clone()) {
         emit(&view, name, json);
     }
 }
 
 pub fn emit_toast(name: &str, json: &str) {
+    if crate::panel::enabled(crate::panel::Kind::Toast) {
+        // A hidden page does not run its animation frames: wake it before it is told to show.
+        if name == "toast.show" {
+            crate::panel::wake(crate::panel::Kind::Toast);
+        }
+        crate::panel::emit(crate::panel::Kind::Toast, name, json);
+        return;
+    }
     if let Some(view) = with_ui(|ui| ui.toast.clone()) {
         emit(&view, name, json);
     }
@@ -1286,6 +1538,7 @@ pub fn attach_overlays() {
         )
     });
     if let Some(p) = parent {
+        crate::panel::set_parent(p.window_handle());
         for w in overlays.iter().flatten() {
             crate::platform::set_transient_for(w, &p);
             if w.is_visible() == 1 && !crate::platform::is_mapped(w) {
@@ -2217,6 +2470,16 @@ pub enum Overlay {
 }
 
 impl Overlay {
+    /// The off-screen panel that replaces this overlay window, when there is one.
+    pub fn panel(self) -> Option<crate::panel::Kind> {
+        match self {
+            Overlay::Toast => Some(crate::panel::Kind::Toast),
+            Overlay::Hint => Some(crate::panel::Kind::Hint),
+            Overlay::Flyer => Some(crate::panel::Kind::Flyer),
+            _ => None,
+        }
+    }
+
     pub fn route(self) -> &'static str {
         match self {
             Overlay::Sidebar => "sidebar",
@@ -2245,6 +2508,7 @@ pub fn close_overlays() {
             ui.flyer_win.take(),
         )
     });
+    crate::panel::close_all();
     for w in [a, b, c, d, e, f, g, h].into_iter().flatten() {
         w.close();
     }

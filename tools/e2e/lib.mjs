@@ -80,7 +80,7 @@ export async function hoverEdge(wid, y = 400) {
   }
 }
 
-export const shot = (path) => sh(`xwd -root -silent | magick xwd:- ${path}`);
+export const shot = (path) => sh(`magick import -window root ${path}`);
 export const results = [];
 export function check(name, ok, detail = '') {
   results.push({ name, ok, detail });

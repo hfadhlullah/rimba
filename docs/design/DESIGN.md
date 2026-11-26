@@ -80,7 +80,8 @@ Rules: max two faces in chrome; no Instrument Serif on controls; tabular numbers
 - Nothing repeats except progress spinners.
 
 ## Layout
-- Window: frameless; content edge to edge; sidebar overlays (hover) or pushes (pinned).
+- Window: frameless; content edge to edge while the sidebar is hidden (it floats over the page on hover). Pinned (Zen layout): the window is the sidebar colour, the page is a card inset 8 px from the window's edges and 8 px right of the sidebar, with 10 px corners (`--r-window`; four small corner windows draw the part outside the arc in the window colour: anti-aliased with a compositor, stepped without), and the sidebar sits flat on the window colour (no panel, radius, shadow or ring). Panels that centre or dock to the page (toast, Save hint, Save zone, command bar, Box, Settings) follow the card. The window has 8 px corners when not maximised or fullscreen (a 1-bit shape: stepped, since CEF 156 cannot make a window see-through).
+- **See-through panels** (toast, Save hint, drag chip; the rest follow): drawn off-screen by CEF into a window of Rimba's own (`panel.rs`, `xsurface.rs`). With a compositor (`_NET_WM_CM_S0` owned) the window is 32-bit ARGB with a 56 px margin: smooth corners and the `--sh-float` / `--lift-shadow` shadow on the page; the margin takes no pointer and is cut at the tab window's edge. Without one it is a 24-bit window the size of the panel, cut to the rounded shape (stepped, as before). `RIMBA_PANELS=views` brings back the CEF windows; `RIMBA_PANELS=osr:toast,hint` picks panels.
 - Check widths: **1280×800 and 1440×900** always; also 1024×700 and 1920×1080.
 - Settings: two columns, stacked when narrow. Box masonry: column count by width.
 

@@ -17,6 +17,7 @@ mod flyer;
 mod hint;
 mod import;
 mod messages;
+mod panel;
 mod platform;
 mod scheme;
 mod settingsview;
@@ -24,6 +25,7 @@ mod tabs;
 mod toast;
 mod views;
 mod window;
+mod xsurface;
 
 use cef::*;
 
@@ -62,6 +64,8 @@ fn main() {
         root_cache_path: CefString::from(cache.to_string_lossy().as_ref()),
         cache_path: CefString::from(cache.to_string_lossy().as_ref()),
         log_severity: LogSeverity::WARNING,
+        // Off-screen panels (panel.rs) are windowless browsers.
+        windowless_rendering_enabled: 1,
         ..Default::default()
     };
     assert_eq!(

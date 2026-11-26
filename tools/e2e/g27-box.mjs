@@ -140,7 +140,7 @@ try {
   await until(() => bwin(), 'the Box from "Box N"', 5000); await sleep(700);
   const pw = await cdp('#sidebar', `document.querySelector('.side').getBoundingClientRect().width`);
   const bg2 = geometry(bwin());
-  check('G-08 "Box N" in the Shelf opens it, beside a pinned sidebar', Math.abs(bg2.x - (g.x + pw + 32)) <= 3 && Math.abs(bg2.w - (g.w - pw - 32)) <= 3, `box ${JSON.stringify(bg2)} sidebar ${pw}`);
+  check('G-08 "Box N" in the Shelf opens it, beside a pinned sidebar', Math.abs(bg2.x - (g.x + pw + 16)) <= 3 && Math.abs(bg2.w - (g.w - pw - 24)) <= 3, `box ${JSON.stringify(bg2)} sidebar ${pw}`);
   bx = await attach('#box');
   check('G-08 the Box window is not among the sidebar\'s tabs, and no tab shows it', !(await sidebarTabs()).some((t) => /^Rimba Box$/.test(t.title || '')) && (await sidebarTabs()).length === tabsList.length);
 

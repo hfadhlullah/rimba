@@ -13,6 +13,7 @@ import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync, exists
 import { join } from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, mainWin, named, dbRows, attach, makePng, TMP, ROOT } from './lib.mjs';
+import { panelRect } from './panel-lib.mjs';
 
 const PORT = 8160;
 const data = mkdtempSync(join(TMP, 'rimba-g25-'));
@@ -203,7 +204,7 @@ try {
   for (const [dx, dy] of [[-120, -30], [-60, -10], [0, 0]]) { move(picA.x + dx, picA.y + dy); await sleep(80); }
   await until(() => hintWin(), 'the hint', 3000);
   await sleep(400);
-  const hw = hintWin(), gh = geometry(hw), gm = geometry(mainWin());
+  const hw = hintWin(), gh = panelRect(hw, 'hint'), gm = geometry(mainWin());
   check('G-05 the hint appears beside a hovered picture, flush with the right edge, fixed at its vertical centre', Math.abs(gh.x + gh.w - (gm.x + gm.w)) <= 2 && Math.abs(gh.y + gh.h / 2 - (gm.y + gm.h / 2)) <= 2, `hint ${JSON.stringify(gh)}, window ${JSON.stringify(gm)}, pointer y ${picA.y}`);
   check('G-05 the hint never takes the keyboard (focus is not in it; typing reaches the page)', !/hint/i.test(focused()) && (await typed('box-page.html', 3)) === 3, focused());
   check('G-05 it is out of the taskbar and pager', /SKIP_TASKBAR/.test(sh(`xprop -id ${hw} _NET_WM_STATE`)) && /SKIP_PAGER/.test(sh(`xprop -id ${hw} _NET_WM_STATE`)));
@@ -220,7 +221,7 @@ try {
   move(g.x + 600, g.y + 700); await sleep(300);
   for (const [dx, dy] of [[-60, 20], [-20, 6], [0, 0]]) { move(lnkA.x + dx, lnkA.y + dy); await sleep(80); }
   await until(() => hintWin(), 'the hint for the link', 3000); await sleep(400);
-  const gl = geometry(hintWin());
+  const gl = panelRect(hintWin(), 'hint');
   check('G-05 the hint stays at the centre for a link too', Math.abs(gl.y + gl.h / 2 - (gm.y + gm.h / 2)) <= 2, `hint y ${gl.y + gl.h / 2}, pointer y ${lnkA.y}`);
   await click(gl.x + gl.w / 2, gl.y + gl.h / 2);
   await waitRows(n0 + 2, 'the link saved from the hint');

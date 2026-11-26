@@ -6,6 +6,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { depthOf, panelRect, pageLike } from './panel-lib.mjs';
 import { sleep, sh, move, cdp, bridge, mainWin, geometry, named, hoverEdge, until, startRimba, stopRimba, check, results, TMP } from './lib.mjs';
 
 const PORT = 8431;
@@ -20,7 +21,8 @@ const px = (x, y) => sh(`magick ${shotPath} -crop 1x1+${x}+${y} +repage -format 
 const snap = () => sh(`magick import -window root ${shotPath}`);
 
 function corners(win, kind) {
-  const g = geometry(win);
+  // A see-through panel window also holds its shadow margin: probe the panel itself.
+  const g = panelRect(win, kind);
   const all = { tl: [g.x, g.y], tr: [g.x + g.w - 1, g.y], bl: [g.x, g.y + g.h - 1], br: [g.x + g.w - 1, g.y + g.h - 1] };
   const want = kind === 'hint' ? ['tl', 'bl'] : Object.keys(all);
   return want.map((k) => [k, ...all[k]]);
@@ -29,7 +31,10 @@ async function probe(label, theme, win) {
   snap();
   for (const [k, x, y] of corners(win, label)) {
     const p = px(x, y);
-    check(`${label} ${k} corner pixel is the page (${theme})`, p === 'ff00ff', `${p} at ${x},${y}`);
+    // Under a compositor the pixel outside the curve may carry the panel's shadow (page-like).
+    const seeThrough = depthOf(win) === 32;
+    const ok = seeThrough ? pageLike([parseInt(p.slice(0, 2), 16), parseInt(p.slice(2, 4), 16), parseInt(p.slice(4, 6), 16)]) : p === 'ff00ff';
+    check(`${label} ${k} corner pixel is the page (${theme})`, ok, `${p} at ${x},${y}`);
   }
 }
 try {

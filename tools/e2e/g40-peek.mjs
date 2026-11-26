@@ -33,7 +33,7 @@ async function peekCase(label, theme, g, win) {
   check(`peek height fits the content: head + one tile row (${tag})`, s.h < 170, `h ${s.h}`);
   check(`no tooltip on the grip (${tag})`, !cs.endsWith('|') ? false : true, cs);
   const out = join(OUT, 'app', `shelf-peek-${label}-${theme}-1280.png`);
-  sh(`xwd -root -silent | magick xwd:- -crop ${g.w}x${g.h}+${g.x}+${g.y} +repage ${out}`);
+  sh(`magick import -window root -crop ${g.w}x${g.h}+${g.x}+${g.y} +repage ${out}`);
   const proto = join(PROTO, `shelf-peek-hover-1280-${theme}.png`);
   if (existsSync(proto)) execFileSync('magick', [proto, out, '-background', '#333', '-gravity', 'north', '+append', join(OUT, 'pairs', `shelf-peek-${label}-${theme}-1280.png`)]);
   move(g.x + g.w / 2, g.y + g.h / 2); await sleep(500);

@@ -39,7 +39,7 @@ try {
   move(px - 40, py + 20); await sleep(400); move(px, py); await sleep(500);
   const names2 = stacking().filter((id) => mapped(id) && /^Rimba|^Aust/.test(nameOf(id))).map(nameOf);
   check('still topmost after the Save zone and the sidebar were placed again', names2.at(-1) === 'Rimba flyer', names2.join(' < '));
-  sh(`xwd -root -silent | magick xwd:- -crop ${g.w}x${g.h}+${g.x}+${g.y} +repage ${join(OUT, 'app', 'tab-out-flyer.png')}`);
+  sh(`magick import -window root -crop ${g.w}x${g.h}+${g.x}+${g.y} +repage ${join(OUT, 'app', 'tab-out-flyer.png')}`);
   sh('xdotool key Escape'); await sleep(300); sh('xdotool mouseup 1'); await sleep(600);
 } catch (e) {
   check('g44 ran to the end', false, e.message);

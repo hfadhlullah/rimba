@@ -39,6 +39,8 @@ pub struct Layout {
     pub sidebar_width: i32,
     pub pinned: bool,
     pub expanded: bool,
+    /// The sidebar sits flat on the window colour next to the page card (pinned with a page).
+    pub flat: bool,
 }
 
 /// `slide`: how far the sidebar page is slid left inside its window (CSS px, 0 or less).

@@ -45,6 +45,8 @@ wrap_window_delegate! {
                     layout.set_flex_for_view(Some(&mut view), 1);
                 }
             }
+            // The window colour: the margins around the page card (pinned) are this colour.
+            window.set_background_color(views::surface_color());
             window.set_title(Some(&CefString::from("Rimba")));
             // Left out of the taskbar and pager until it is the active window.
             crate::platform::set_skip_taskbar(window, true);
@@ -255,6 +257,13 @@ pub fn create_overlay_windows() {
         views::Overlay::Settings,
         views::Overlay::Flyer,
     ] {
+        // Drawn off-screen into a window of Rimba's own (see panel.rs).
+        if let Some(k) = kind.panel() {
+            if crate::panel::enabled(k) {
+                crate::panel::create(k);
+                continue;
+            }
+        }
         let Some(view) = views::create_overlay_view(kind) else {
             continue;
         };

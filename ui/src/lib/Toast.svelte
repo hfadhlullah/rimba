@@ -4,12 +4,16 @@
 
   // The toast window (DESIGN.md "Toast"): one line and, when something can be undone, Undo.
   // Rust shows and hides the window and times it out (6 s with Undo); this page fills it. The
-  // window is solid `--toast-bg` (an overlay view cannot be see-through), so only the content
+  // window is solid `--toast-bg` unless it is drawn off-screen (see below), so only the content
   // moves: it rises and fades in.
   let text = $state('');
   let undo = $state(false);
   let shown = $state(false);
   let box: HTMLElement | undefined = $state();
+
+  // Drawn off-screen into a window of Rimba's own (`?osr`): the page is see-through outside the
+  // pill, and Rust sets `glass` and the shadow margins (--pm-*) when a compositor is running.
+  if (location.search.includes('osr')) document.documentElement.classList.add('osr');
 
   // The window is as wide as the toast's text and Undo: say how wide that is (Rust sizes it).
   async function report() {
@@ -46,9 +50,10 @@
 
 <style>
   :global(html), :global(body) { background: var(--toast-bg); }
+  :global(html.osr), :global(html.osr body) { background: transparent; }
   .toast {
     position: absolute;
-    inset: 0;
+    inset: var(--pm-t, 0px) var(--pm-r, 0px) var(--pm-b, 0px) var(--pm-l, 0px);
     display: flex;
     align-items: center;
     gap: var(--s-2);
@@ -61,6 +66,7 @@
     transition: transform var(--t-toast) var(--ease-out), opacity var(--t-toast) var(--ease-out);
   }
   .toast.is-on { opacity: 1; transform: none; }
+  :global(html.glass) .toast { box-shadow: var(--sh-float); }
   .toast__in { display: flex; align-items: center; gap: var(--s-2); height: 100%; width: max-content; }
   .toast__t { flex: 1; min-width: 0; white-space: nowrap; }
   .toast__undo {

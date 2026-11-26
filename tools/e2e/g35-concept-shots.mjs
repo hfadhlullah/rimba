@@ -43,7 +43,7 @@ let win, g;
 function cap(name, theme, proto) {
   const out = join(OUT, 'app', `${name}-${theme}-${SZ}.png`);
   g = geometry(win);
-  sh(`xwd -root -silent | magick xwd:- -crop ${g.w}x${g.h}+${g.x}+${g.y} +repage ${out}`);
+  sh(`magick import -window root -crop ${g.w}x${g.h}+${g.x}+${g.y} +repage ${out}`);
   const p = proto && join(PROTO, `${proto}-${SZ === '1440' ? '1440' : '1280'}-${theme}.png`);
   if (p && existsSync(p)) {
     execFileSync('magick', [p, out, '-background', '#333', '-gravity', 'north', '+append', join(OUT, 'pairs', `${name}-${theme}-${SZ}.png`)]);

@@ -777,6 +777,18 @@ pub fn is_active_window(w: &Window) -> bool {
     views::with_ui(|ui| ui.window.clone()).is_some_and(|a| same_window(&a, w))
 }
 
+/// Every tab window that exists (normal tabs and loaded favorites), for what applies to all of
+/// them, such as the window colour.
+pub fn tab_windows() -> Vec<Window> {
+    with_tabs(|t| {
+        t.list
+            .iter()
+            .chain(t.favtabs.iter())
+            .filter_map(|x| x.window.clone())
+            .collect()
+    })
+}
+
 /// A tab's window exists (called from its delegate). `show` makes it the active window.
 pub fn on_window_created(tab: u32, window: Window, view: Option<BrowserView>, show: bool) {
     let known = with_tabs(|t| {
@@ -1006,6 +1018,9 @@ fn present(target: &Window, view: Option<&BrowserView>, id: Option<u32>) {
     if prev.as_ref().is_some_and(|p| same_window(p, target)) {
         return;
     }
+    // The page is a card in a pinned window: the incoming window is laid out like that before it
+    // is mapped, so its first frame is not a full-size page.
+    let mut card_width = 1280;
     // Where the incoming window must be: the outgoing one's exact place, kept after the map.
     let mut keep: Option<cef::Rect> = None;
     match &prev {
@@ -1013,6 +1028,7 @@ fn present(target: &Window, view: Option<&BrowserView>, id: Option<u32>) {
             // The old window's own bounds even when maximised: the window manager places the
             // maximised window on the monitor those bounds are on.
             let at = crate::platform::window_bounds(p).unwrap_or_else(|| p.bounds_in_screen());
+            card_width = at.width;
             if p.is_maximized() == 1 {
                 target.set_bounds(Some(&at));
                 crate::platform::pin_position(target, &at);
@@ -1031,6 +1047,7 @@ fn present(target: &Window, view: Option<&BrowserView>, id: Option<u32>) {
             height: 800,
         })),
     }
+    views::apply_card_to(target, view.is_some(), card_width);
     // A window that was parked as a splash window becomes a normal one before it is mapped.
     crate::platform::set_background_type(target, false);
     crate::platform::set_skip_taskbar(target, false);

@@ -15,7 +15,7 @@ const srv = createServer((req, res) => { const p = req.url.split('?')[0]; const 
 srv.listen(8139, '127.0.0.1');
 const data = mkdtempSync(join(TMP, 'rimba-g39-'));
 const h = startRimba({ data, args: ['http://127.0.0.1:8139/blog.html'] });
-const crop = (name) => { const g = geometry(mainWin()); const out = join(OUT, `${name}.png`); sh(`xwd -root -silent | magick xwd:- -crop 40x${g.h}+${g.x + g.w - 40}+${g.y} +repage ${out}`); return out; };
+const crop = (name) => { const g = geometry(mainWin()); const out = join(OUT, `${name}.png`); sh(`magick import -window root -crop 40x${g.h}+${g.x + g.w - 40}+${g.y} +repage ${out}`); return out; };
 // the share of pixels in the strip that differ from the page's own background (the bar and its track)
 const marks = (png) => +execFileSync('magick', [png, '-crop', '16x600+24+100', '+repage', '-format', '%[fx:standard_deviation]', 'info:'], { encoding: 'utf8' });
 try {

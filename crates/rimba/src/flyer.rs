@@ -28,6 +28,30 @@ const NEAR_PX: f32 = 380.0;
 // ---------------------------------------------------------------- the window
 
 pub fn show(what: &FlyerShow, rect: &Rect) {
+    if crate::panel::enabled(crate::panel::Kind::Flyer) {
+        crate::panel::wake(crate::panel::Kind::Flyer);
+        crate::panel::emit(
+            crate::panel::Kind::Flyer,
+            "flyer.show",
+            &messages::to_json(what),
+        );
+        let newly = with_ui(|ui| !std::mem::replace(&mut ui.flyer_open, true));
+        let parent = with_ui(|ui| ui.window.clone()).map_or(0, |w| w.window_handle());
+        let (r, b) = (clamped(rect), views::window_rect());
+        crate::panel::show(
+            crate::panel::Kind::Flyer,
+            (r.x, r.y, r.width, r.height),
+            parent,
+            (b.x, b.y, b.width, b.height),
+        );
+        crate::panel::raise(crate::panel::Kind::Flyer);
+        if newly {
+            // Mapping a window can move the keyboard to it: give it back to the page.
+            crate::tabs::refocus();
+            crate::bridge::post_ui_delayed(80, crate::tabs::refocus);
+        }
+        return;
+    }
     let Some(w) = with_ui(|ui| ui.flyer_win.clone()) else {
         return;
     };
@@ -49,18 +73,33 @@ pub fn show(what: &FlyerShow, rect: &Rect) {
     }
 }
 
-/// Move the flyer (and keep its rounded shape).
-pub fn place(rect: &Rect, radius: i32) {
-    let Some(w) = with_ui(|ui| ui.flyer_win.clone()) else {
-        return;
-    };
-    // The flyer never leaves the tab window: its position is clamped into the window's rect.
+/// The flyer never leaves the tab window: its position is clamped into the window's rect.
+fn clamped(rect: &Rect) -> Rect {
     let b = views::window_rect();
-    let rect = &Rect {
+    Rect {
         x: rect.x.clamp(b.x, (b.x + b.width - rect.width).max(b.x)),
         y: rect.y.clamp(b.y, (b.y + b.height - rect.height).max(b.y)),
         ..*rect
+    }
+}
+
+/// Move the flyer (and keep its rounded shape).
+pub fn place(rect: &Rect, radius: i32) {
+    if crate::panel::enabled(crate::panel::Kind::Flyer) {
+        // Only the X window moves; the page is not drawn again (its size rarely changes).
+        let (r, b) = (clamped(rect), views::window_rect());
+        crate::panel::place(
+            crate::panel::Kind::Flyer,
+            (r.x, r.y, r.width, r.height),
+            (b.x, b.y, b.width, b.height),
+        );
+        crate::panel::raise(crate::panel::Kind::Flyer);
+        return;
+    }
+    let Some(w) = with_ui(|ui| ui.flyer_win.clone()) else {
+        return;
     };
+    let rect = &clamped(rect);
     w.set_bounds(Some(rect));
     crate::platform::place_window(&w, rect);
     crate::platform::set_shape(
@@ -82,6 +121,9 @@ pub fn hide() {
         ui.flyer_open = false;
         ui.flyer_win.clone()
     });
+    if crate::panel::enabled(crate::panel::Kind::Flyer) {
+        crate::panel::hide(crate::panel::Kind::Flyer);
+    }
     if let Some(w) = w {
         w.hide();
     }
@@ -92,6 +134,14 @@ pub fn hide() {
 }
 
 fn rect_now() -> Option<Rect> {
+    if crate::panel::enabled(crate::panel::Kind::Flyer) {
+        return crate::panel::rect(crate::panel::Kind::Flyer).map(|r| Rect {
+            x: r.0,
+            y: r.1,
+            width: r.2,
+            height: r.3,
+        });
+    }
     let w = with_ui(|ui| ui.flyer_win.clone())?;
     crate::platform::window_bounds(&w)
 }
@@ -215,7 +265,7 @@ pub fn throw(image: &str, title: &str, kind: &str, land: Box<dyn FnOnce()>) {
         return land();
     }
     let (ox, oy) = origin.unwrap_or_else(|| {
-        let z = views::zone_rect(&b);
+        let z = views::zone_rect(&views::card_window_rect());
         (z.x + z.width / 2, z.y + z.height * 42 / 100)
     });
     // The slot, in screen coordinates: the sidebar window is 8 px inside the tab window.
@@ -284,7 +334,7 @@ fn emit_drop(name: &str, json: &str) {
 
 /// How near (0 to 1) and whether over the zone, for a pointer at x, y.
 pub fn zone_state(x: i32, y: i32) -> (f32, bool) {
-    let z = views::zone_rect(&views::window_rect());
+    let z = views::zone_rect(&views::card_window_rect());
     let dx = (z.x - x).max(0).max(x - (z.x + z.width)) as f32;
     let dy = (z.y - y).max(0).max(y - (z.y + z.height)) as f32;
     let near = (1.0 - dx.hypot(dy) / NEAR_PX).clamp(0.0, 1.0);
@@ -450,8 +500,9 @@ fn tabs_screen_rect() -> Option<Rect> {
 fn emit_tabs_target(on: bool, over: bool) {
     let b = views::window_rect();
     let sw = views::sidebar_width(b.width);
-    let push = with_ui(|ui| views::pin_strip(ui));
-    let edge = views::SIDE_INSET + sw - push;
+    // Where the sidebar's right edge is, from the Box's left edge (the page card when pinned).
+    let box_left = views::card_window_rect().x - b.x;
+    let edge = views::SIDE_INSET + sw - box_left;
     let json = messages::to_json(&messages::TabsTarget { on, over, edge });
     views::emit_sidebar("tabs.target", &json);
     views::emit_box("tabs.target", &json);

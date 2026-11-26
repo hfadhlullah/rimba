@@ -8,13 +8,14 @@ import { mkdtempSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { sleep, sh, cdp, check, startRimba, stopRimba, until, serve, webPages, sidebarTabs, mainWin, geometry, move, hoverEdge, bridge, named, dbRows, TMP, ROOT } from './lib.mjs';
+import { panelRect } from './panel-lib.mjs';
 
 const OUT = process.env.OUT || join(ROOT, 'target/e2e-tmp/g38');
 mkdirSync(OUT, { recursive: true });
 const srv = serve(8138);
 const data = mkdtempSync(join(TMP, 'rimba-g38-'));
 const h = startRimba({ data, args: ['http://localhost:8138/demo.html'] });
-const geo = (w) => (w ? geometry(w) : null);
+const geo = (w) => (w ? panelRect(w) : null);
 const boxCount = () => dbRows(data, "SELECT COUNT(*) FROM box_items")[0][0];
 try {
   await until(async () => (await webPages()).length === 1 && (await sidebarTabs()).length === 1, 'page');
@@ -54,7 +55,7 @@ try {
   // the pair: the out-of-sidebar state
   const shotOut = join(OUT, 'tab-out-light-1280.png');
   g = geometry(win);
-  sh(`xwd -root -silent | magick xwd:- -crop ${g.w}x${g.h}+${g.x}+${g.y} +repage ${shotOut}`);
+  sh(`magick import -window root -crop ${g.w}x${g.h}+${g.x}+${g.y} +repage ${shotOut}`);
   execFileSync('magick', [join(ROOT, '.preview/konsep/canopy/review/state-tab-out-save-1280-light.png'), shotOut, '-background', '#333', '-gravity', 'north', '+append', join(OUT, 'pair-tab-out-light-1280.png')]);
 
   // ---- release on the zone: saved, thrown into the Shelf

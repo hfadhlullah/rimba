@@ -22,6 +22,8 @@
 
   let open = $state(false);
   let pinned = $state(false);
+  // Pinned beside the page card: the sidebar sits flat on the window colour, with no panel of its own.
+  let flat = $state(false);
   let sidebarWidth = $state(280);
   let url = $state('');
   let title = $state('');
@@ -147,6 +149,7 @@
       on('layout', (d) => {
         sidebarWidth = d.sidebarWidth;
         if (d.pinned !== pinned) setPinned(d.pinned);
+        flat = d.flat;
       }),
       on('slide', (d) => document.documentElement.style.setProperty('--slide-x', `${d.x}px`)),
       on('page.url', (d) => (url = d.url)),
@@ -186,6 +189,7 @@
 <aside
   bind:this={side}
   class="side"
+  class:is-flat={flat}
   class:is-loading={loading}
   style:--side-w="{sidebarWidth}px"
   aria-label="Browser"
@@ -292,6 +296,8 @@
     overflow: hidden;
     transform: translateX(var(--slide-x, 0px));
   }
+  /* Pinned next to the page card (Zen): the content sits right on the window colour. */
+  .side.is-flat { border-radius: 0; background: var(--sidebar-solid); box-shadow: none; }
   .side > :global(*:not(.ghost, .menu, .menu-scrim, .shelf.is-collapsed)) { position: relative; }
 
   .side__nav { display: flex; align-items: center; }

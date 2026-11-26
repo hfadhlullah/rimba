@@ -11,6 +11,10 @@
   let title = $state('');
   let src = $state('');
 
+  // Drawn off-screen into a window of Rimba's own (`?osr`): rounded and anti-aliased, with the
+  // lifted item's shadow when a compositor runs (Rust sets `glass` and the margins --pm-*).
+  if (location.search.includes('osr')) document.documentElement.classList.add('osr');
+
   onMount(() => {
     const off = on('flyer.show', (d) => {
       kind = d.kind;
@@ -35,9 +39,11 @@
 
 <style>
   :global(html), :global(body) { background: var(--chip); }
+  :global(html.osr), :global(html.osr body) { background: transparent; }
   .fly {
     position: absolute;
-    inset: 0;
+    inset: var(--pm-t, 0px) var(--pm-r, 0px) var(--pm-b, 0px) var(--pm-l, 0px);
+    border-radius: 8px;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -47,6 +53,8 @@
     box-shadow: inset 0 0 0 3px var(--chip), inset 0 0 0 4px var(--img-line);
     overflow: hidden;
   }
+  :global(html.glass) .fly { box-shadow: var(--lift-shadow), inset 0 0 0 3px var(--chip), inset 0 0 0 4px var(--img-line); }
+  :global(html.glass) .fly.is-pic { box-shadow: var(--lift-shadow), inset 0 0 0 3px var(--chip); }
   .fly.is-pic { padding: 0; box-shadow: inset 0 0 0 3px var(--chip); }
   .fly img:not(.ic) { width: 100%; height: 100%; object-fit: cover; display: block; }
   .ic { flex: 0 0 16px; width: 16px; height: 16px; border-radius: 3px; object-fit: contain; }

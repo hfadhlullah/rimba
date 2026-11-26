@@ -24,12 +24,29 @@ for _ in $(seq 60); do [ -S "/tmp/.X11-unix/X$num" ] && break; sleep 0.2; done
 sleep 1
 openbox --config-file "$here/openbox-rc.xml" >/dev/null 2>&1 & wm=$!
 sleep 1
+# A compositing manager (E2E_COMPOSITOR=xcompmgr|picom) makes 32-bit windows see-through; the
+# default (none) is the fallback the panels must also handle.
+comp="${E2E_COMPOSITOR:-none}"; cm=""
+case "$comp" in
+  xcompmgr) xcompmgr -n >/dev/null 2>&1 & cm=$! ;;
+  picom) picom --backend xrender --config /dev/null --no-fading-openclose >/dev/null 2>&1 & cm=$! ;;
+esac
+if [ -n "$cm" ]; then
+  for _ in $(seq 50); do
+    python3 -I -c "
+from Xlib import display
+d = display.Display()
+raise SystemExit(0 if d.get_selection_owner(d.intern_atom('_NET_WM_CM_S0')) != 0 else 1)" 2>/dev/null && break
+    sleep 0.2
+  done
+fi
+export E2E_COMPOSITOR="$comp"
 rc=0
 for check in "$@"; do
   echo "### $check"
   (cd "$here" && node "$check") || rc=1
 done
-kill "$wm" "$xvfb" 2>/dev/null
+kill $cm "$wm" "$xvfb" 2>/dev/null
 wait 2>/dev/null
-echo "leftover: $(pgrep -c -x Xvfb) Xvfb, $(pgrep -c -x rimba) rimba"
+echo "leftover: $(pgrep -c -x Xvfb) Xvfb, $(pgrep -c -x rimba) rimba, $(pgrep -c "^(xcompmgr|picom)$") compositor"
 exit $rc

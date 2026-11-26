@@ -21,7 +21,7 @@ try {
   let g = geometry(win);
   const shot = async (n, theme) => {
     await hoverEdge(win, 300); await sleep(700); move(g.x + 150, g.y + 300); await sleep(500);
-    sh(`xwd -root -silent | magick xwd:- -crop ${g.w}x${g.h}+${g.x}+${g.y} +repage ${join(OUT, 'app', `empty-${n}tabs-${theme}.png`)}`);
+    sh(`magick import -window root -crop ${g.w}x${g.h}+${g.x}+${g.y} +repage ${join(OUT, 'app', `empty-${n}tabs-${theme}.png`)}`);
     move(g.x + g.w / 2, g.y + g.h / 2); await sleep(500);
   };
   for (const theme of ['light', 'dark']) {

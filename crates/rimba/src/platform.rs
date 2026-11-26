@@ -264,12 +264,14 @@ mod edges {
                         // the overlays follow the shown tab window.
                         ConfigureNotify | MapNotify | UnmapNotify => {
                             let w = ev.any.window;
-                            if is_shaped(w) {
-                                // An overlay: Chromium may have cleared its shape.
-                                if ev.get_type() != UnmapNotify && !reshape.contains(&w) {
-                                    reshape.push(w);
-                                }
-                            } else {
+                            let shaped = is_shaped(w);
+                            // A shaped window (an overlay, or a tab window with rounded corners):
+                            // Chromium may have cleared its shape.
+                            if shaped && ev.get_type() != UnmapNotify && !reshape.contains(&w) {
+                                reshape.push(w);
+                            }
+                            // A tab window moved: the overlays follow it.
+                            if !shaped || conn.strips.iter().any(|(p, _)| *p == w) {
                                 follow = true;
                             }
                         }
@@ -622,6 +624,47 @@ mod edges {
         apply_shape(&xlib, xid, key);
     }
 
+    /// The rectangles of a rounded rectangle clipped to `x >= clip_left`, one per run of rows with
+    /// the same insets (the pieces of an X shape region).
+    pub fn shape_rects(
+        w: i32,
+        h: i32,
+        radius: i32,
+        corners: i32,
+        clip_left: i32,
+    ) -> Vec<x11_dl::xlib::XRectangle> {
+        let rows = row_insets(w, h, radius, corners);
+        let mut rects: Vec<x11_dl::xlib::XRectangle> = Vec::new();
+        let mut y0 = 0usize;
+        while y0 < rows.len() {
+            let mut y1 = y0 + 1;
+            while y1 < rows.len() && rows[y1] == rows[y0] {
+                y1 += 1;
+            }
+            let x0 = rows[y0].0.max(clip_left);
+            let x1 = w - rows[y0].1;
+            if x1 > x0 {
+                rects.push(x11_dl::xlib::XRectangle {
+                    x: x0 as i16,
+                    y: y0 as i16,
+                    width: (x1 - x0) as u16,
+                    height: (y1 - y0) as u16,
+                });
+            }
+            y0 = y1;
+        }
+        if rects.is_empty() {
+            // Nothing of the window is inside the clip: a one pixel shape far outside.
+            rects.push(x11_dl::xlib::XRectangle {
+                x: (w - 1) as i16,
+                y: 0,
+                width: 1,
+                height: 1,
+            });
+        }
+        rects
+    }
+
     fn apply_shape(xlib: &Xlib, xid: u64, key: [i32; 5]) {
         let [w, h, radius, corners, clip_left] = key;
         let Ok(xf) = x11_dl::xfixes::Xlib::open() else {
@@ -639,41 +682,19 @@ mod edges {
             }
             // Ask for the window's own moves, resizes and maps (the event thread re-applies
             // the shape the moment Chromium clears it, see `reapply_now`).
-            (xlib.XSelectInput)(display, xid, StructureNotifyMask);
+            // (A tab window also reports its state changes, see `install`.)
+            let mask = if conn.strips.iter().any(|(p, _)| *p == xid) {
+                StructureNotifyMask | PropertyChangeMask
+            } else {
+                StructureNotifyMask
+            };
+            (xlib.XSelectInput)(display, xid, mask);
             if radius <= 0 && clip_left <= 0 {
                 (xf.XFixesSetWindowShapeRegion)(display, xid, 0, 0, 0, 0);
                 (xlib.XFlush)(display);
                 return;
             }
-            let rows = row_insets(w, h, radius, corners);
-            let mut rects: Vec<x11_dl::xlib::XRectangle> = Vec::new();
-            let mut y0 = 0usize;
-            while y0 < rows.len() {
-                let mut y1 = y0 + 1;
-                while y1 < rows.len() && rows[y1] == rows[y0] {
-                    y1 += 1;
-                }
-                let x0 = rows[y0].0.max(clip_left);
-                let x1 = w - rows[y0].1;
-                if x1 > x0 {
-                    rects.push(x11_dl::xlib::XRectangle {
-                        x: x0 as i16,
-                        y: y0 as i16,
-                        width: (x1 - x0) as u16,
-                        height: (y1 - y0) as u16,
-                    });
-                }
-                y0 = y1;
-            }
-            if rects.is_empty() {
-                // Nothing of the window is inside the clip: a one pixel shape far outside.
-                rects.push(x11_dl::xlib::XRectangle {
-                    x: (w - 1) as i16,
-                    y: 0,
-                    width: 1,
-                    height: 1,
-                });
-            }
+            let mut rects = shape_rects(w, h, radius, corners, clip_left);
             let region = (xf.XFixesCreateRegion)(display, rects.as_mut_ptr(), rects.len() as i32);
             (xf.XFixesSetWindowShapeRegion)(display, xid, 0, 0, 0, region);
             (xf.XFixesDestroyRegion)(display, region);
@@ -1240,6 +1261,10 @@ pub fn set_shape(window: &Window, w: i32, h: i32, radius: i32, corners: i32, cli
 #[cfg(not(target_os = "linux"))]
 pub fn set_shape(_window: &Window, _w: i32, _h: i32, _radius: i32, _corners: i32, _clip_left: i32) {
 }
+
+/// The pieces of a rounded rectangle as an X shape region (the off-screen panels use it).
+#[cfg(target_os = "linux")]
+pub use edges::shape_rects;
 
 /// Raise an overlay window above every other window of the application.
 #[cfg(target_os = "linux")]

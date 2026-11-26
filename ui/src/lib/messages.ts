@@ -1,6 +1,10 @@
 // Generated from crates/rimba/src/messages.rs by `just types`. Do not edit.
 
-export type Layout = { sidebarWidth: number, pinned: boolean, expanded: boolean, };
+export type Layout = { sidebarWidth: number, pinned: boolean, expanded: boolean, 
+/**
+ * The sidebar sits flat on the window colour next to the page card (pinned with a page).
+ */
+flat: boolean, };
 
 export type Slide = { x: number, };
 

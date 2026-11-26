@@ -11,6 +11,7 @@ import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { sleep, sh, move, cdp, bridge, mainWin, geometry, named, hoverEdge, until, startRimba, stopRimba, check, results, TMP, DISPLAY } from './lib.mjs';
+import { panelRect } from './panel-lib.mjs';
 
 const PORT = 8432;
 const N = +(process.env.N || 20);
@@ -83,7 +84,7 @@ try {
     await sleep(700);
     const hw = named('Rimba hint');
     if (!hw) { check(`hint shown at pointer height ${dy}`, false); continue; }
-    const hg = geometry(hw);
+    const hg = panelRect(hw, 'hint');
     const diff = Math.abs(hg.y + hg.h / 2 - (g.y + g.h / 2));
     check(`hint y-centre == window y-centre +-2 px (pointer ${dy})`, diff <= 2 && hg.x + hg.w === g.x + g.w, `hint ${JSON.stringify(hg)} window ${JSON.stringify(g)}`);
   }
