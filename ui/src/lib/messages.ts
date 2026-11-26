@@ -96,7 +96,11 @@ export type FindResult = { count: number, active: number, };
 
 export type EngineInfo = { id: string, name: string, };
 
-export type SettingsState = { theme: string, search: string, adblock: boolean, favInBar: boolean, allow: Array<string>, engines: Array<EngineInfo>, site: string, };
+export type SettingsState = { theme: string, search: string, adblock: boolean, favInBar: boolean, 
+/**
+ * Minutes in the background before a tab sleeps; 0 is never.
+ */
+sleepMin: number, allow: Array<string>, engines: Array<EngineInfo>, site: string, };
 
 export type ImportProfile = { name: string, count: number, 
 /**

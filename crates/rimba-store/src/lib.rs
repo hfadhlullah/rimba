@@ -1311,9 +1311,10 @@ mod tests {
                 get("theme"),
                 get("search"),
                 get("adblock"),
-                get("fav_in_bar")
+                get("fav_in_bar"),
+                get("sleep_min")
             ],
-            ["system", "duckduckgo", "1", "1"]
+            ["system", "duckduckgo", "1", "1", "15"]
         );
         assert!(s.allow_list().unwrap().is_empty());
     }
@@ -1358,6 +1359,8 @@ mod tests {
         assert!(s.setting_set("search", "x").is_err());
         assert!(s.setting_set("adblock", "2").is_err());
         assert!(s.setting_set("fav_in_bar", "yes").is_err());
+        assert!(s.setting_set("sleep_min", "7").is_err());
+        assert!(s.setting_set("sleep_min", "").is_err());
         assert!(s.setting_set("nope", "1").is_err());
         assert_eq!(s.settings_all().unwrap()[0].1, "system");
         for (k, v) in [
@@ -1365,6 +1368,7 @@ mod tests {
             ("search", "brave"),
             ("adblock", "0"),
             ("fav_in_bar", "0"),
+            ("sleep_min", "0"),
         ] {
             s.setting_set(k, v).unwrap();
         }
@@ -1376,7 +1380,7 @@ mod tests {
             .into_iter()
             .map(|(_, v)| v)
             .collect();
-        assert_eq!(v, ["light", "brave", "0", "0"]);
+        assert_eq!(v, ["light", "brave", "0", "0", "0"]);
     }
 
     #[test]

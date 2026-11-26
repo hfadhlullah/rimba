@@ -18,6 +18,8 @@ struct State {
     reserved: HashSet<PathBuf>,
     /// Download id to the path reserved for it, released when it ends.
     by_id: HashMap<u32, PathBuf>,
+    /// Download id to the browser that started it, while it runs (such a tab never sleeps).
+    running: HashMap<u32, i32>,
 }
 
 thread_local! {
@@ -87,6 +89,11 @@ fn reserve(dir: &Path, name: &str, id: u32) -> PathBuf {
     })
 }
 
+/// Whether a download started by this browser is still running.
+pub fn browser_downloading(browser_id: i32) -> bool {
+    STATE.with(|s| s.borrow().running.values().any(|&b| b == browser_id))
+}
+
 fn release(id: u32) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -106,7 +113,7 @@ wrap_download_handler! {
 
         fn on_before_download(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             item: Option<&mut DownloadItem>,
             suggested_name: Option<&CefString>,
             callback: Option<&mut BeforeDownloadCallback>,
@@ -116,6 +123,10 @@ wrap_download_handler! {
             let _ = std::fs::create_dir_all(&dir);
             let id = item.map(|i| i.id()).unwrap_or(0);
             let path = reserve(&dir, &name.to_string(), id);
+            if let Some(b) = browser {
+                let bid = b.identifier();
+                STATE.with(|s| s.borrow_mut().running.insert(id, bid));
+            }
             eprintln!("[download] saving to {}", path.display());
             callback.cont(Some(&CefString::from(path.to_string_lossy().as_ref())), 0);
             1
@@ -132,6 +143,7 @@ wrap_download_handler! {
             if item.is_in_progress() != 1 {
                 // Finished, cancelled or failed: its path is free for the next one.
                 release(id);
+                STATE.with(|s| s.borrow_mut().running.remove(&id));
             }
             if item.is_complete() != 1 {
                 return;

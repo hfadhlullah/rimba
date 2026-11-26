@@ -13,6 +13,8 @@ pub fn valid(key: &str, value: &str) -> bool {
         "theme" => matches!(value, "system" | "light" | "dark"),
         "search" => ENGINES.contains(&value),
         "adblock" | "fav_in_bar" => matches!(value, "0" | "1"),
+        // Minutes in the background before a tab sleeps; 0 is never.
+        "sleep_min" => matches!(value, "0" | "5" | "15" | "30" | "60"),
         _ => false,
     }
 }
@@ -22,6 +24,7 @@ pub fn default_of(key: &str) -> &'static str {
     match key {
         "theme" => "system",
         "search" => "duckduckgo",
+        "sleep_min" => "15",
         _ => "1",
     }
 }
@@ -51,10 +54,10 @@ pub struct Imported {
 }
 
 impl Store {
-    /// Every setting, defaults filled in: `(key, value)` for theme, search, adblock, fav_in_bar.
+    /// Every setting, defaults filled in: `(key, value)` for theme, search, adblock, fav_in_bar, sleep_min.
     pub fn settings_all(&self) -> Result<Vec<(String, String)>, Error> {
         let mut out = Vec::new();
-        for key in ["theme", "search", "adblock", "fav_in_bar"] {
+        for key in ["theme", "search", "adblock", "fav_in_bar", "sleep_min"] {
             let v: Option<String> =
                 match self
                     .conn

@@ -125,6 +125,8 @@ pub struct SettingsState {
     pub search: String,
     pub adblock: bool,
     pub fav_in_bar: bool,
+    /// Minutes in the background before a tab sleeps; 0 is never.
+    pub sleep_min: u32,
     pub allow: Vec<String>,
     pub engines: Vec<EngineInfo>,
     pub site: String,

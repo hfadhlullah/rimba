@@ -42,6 +42,7 @@ struct State {
     search: String,
     adblock: bool,
     fav_in_bar: bool,
+    sleep_min: u32,
     allow: Vec<String>,
 }
 
@@ -50,6 +51,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     search: String::new(),
     adblock: true,
     fav_in_bar: true,
+    sleep_min: 15,
     allow: Vec::new(),
 });
 
@@ -82,22 +84,29 @@ pub fn load() {
             "search" => st.search = v,
             "adblock" => st.adblock = v == "1",
             "fav_in_bar" => st.fav_in_bar = v == "1",
+            "sleep_min" => st.sleep_min = v.parse().unwrap_or(15),
             _ => {}
         }
     }
     st.allow = allow;
     eprintln!(
-        "[settings] theme={} search={} adblock={} fav_in_bar={} allow={}",
+        "[settings] theme={} search={} adblock={} fav_in_bar={} sleep_min={} allow={}",
         st.theme,
         st.search,
         st.adblock,
         st.fav_in_bar,
+        st.sleep_min,
         st.allow.len()
     );
 }
 
 pub fn theme() -> String {
     state().theme
+}
+
+/// Minutes a tab may stay in the background before it sleeps (0: never).
+pub fn sleep_min() -> u32 {
+    STATE.lock().unwrap().sleep_min
 }
 
 pub fn fav_in_bar() -> bool {
@@ -158,6 +167,7 @@ fn state_json() -> String {
         search: st.search,
         adblock: st.adblock,
         fav_in_bar: st.fav_in_bar,
+        sleep_min: st.sleep_min,
         allow: st.allow,
         engines: ENGINES
             .iter()
@@ -212,6 +222,7 @@ pub fn set(key: &str, value: &str) {
             "search" => st.search = value.into(),
             "adblock" => st.adblock = value == "1",
             "fav_in_bar" => st.fav_in_bar = value == "1",
+            "sleep_min" => st.sleep_min = value.parse().unwrap_or(15),
             _ => {}
         }
     }

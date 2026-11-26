@@ -7,6 +7,7 @@
   import X from '@lucide/svelte/icons/x';
   import Plus from '@lucide/svelte/icons/plus';
   import Download from '@lucide/svelte/icons/download';
+  import Moon from '@lucide/svelte/icons/moon';
   import SettingsSection from './SettingsSection.svelte';
   import { on, send } from './bridge';
   import type { EngineInfo, ImportBrowser } from './messages';
@@ -20,6 +21,13 @@
     { id: 'light', label: 'Light' },
     { id: 'dark', label: 'Dark' }
   ];
+  const SLEEPS = [
+    { id: 0, label: 'Never' },
+    { id: 5, label: '5 min' },
+    { id: 15, label: '15 min' },
+    { id: 30, label: '30 min' },
+    { id: 60, label: '1 hour' }
+  ];
   const CLEARS = [
     { what: 'history', title: 'History', ask: 'Delete all browsing history? Tabs, favorites and your Box are kept.', done: 'Clear history' },
     { what: 'cookies', title: 'Cookies', ask: 'Delete all cookies? You will be signed out of sites.', done: 'Clear cookies' },
@@ -30,6 +38,7 @@
   let search = $state('duckduckgo');
   let adblock = $state(true);
   let favInBar = $state(true);
+  let sleepMin = $state(15);
   let allow = $state<string[]>([]);
   let engines = $state<EngineInfo[]>([]);
   let site = $state('');
@@ -92,6 +101,7 @@
         search = d.search;
         adblock = d.adblock;
         favInBar = d.favInBar;
+        sleepMin = d.sleepMin;
         allow = d.allow;
         engines = d.engines;
         site = d.site;
@@ -135,6 +145,18 @@
             <div class="seg" role="radiogroup" aria-label="Theme">
               {#each THEMES as t}
                 <button class="seg__b" role="radio" aria-checked={theme === t.id} data-theme-id={t.id} onclick={() => set('theme', t.id)}>{t.label}</button>
+              {/each}
+            </div>
+          </div>
+        </SettingsSection>
+
+        <SettingsSection title="Memory">
+          {#snippet icon()}<Moon size={18} strokeWidth={1.6} />{/snippet}
+          <div class="row row--col">
+            <div class="row__t"><span class="lbl">Put inactive tabs to sleep</span><span class="sub">A tab you have not looked at for this long frees its memory and reloads when you open it.</span></div>
+            <div class="seg seg--wrap" role="radiogroup" aria-label="Put inactive tabs to sleep">
+              {#each SLEEPS as o (o.id)}
+                <button class="seg__b" role="radio" aria-checked={sleepMin === o.id} data-sleep={o.id} onclick={() => set('sleep_min', String(o.id))}>{o.label}</button>
               {/each}
             </div>
           </div>

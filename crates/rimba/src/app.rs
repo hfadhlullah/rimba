@@ -45,6 +45,21 @@ wrap_app! {
             // The Chrome runtime asks for a keychain / wallet on startup; Rimba has none.
             cl.append_switch(Some(&CefString::from("use-mock-keychain")));
             cl.append_switch(Some(&CefString::from("password-store=basic")));
+            // Hardware video decode (VA-API) on Linux; Chromium falls back to software when the
+            // driver or the display cannot do it.
+            let features = CefString::from("enable-features");
+            let mut list = CefString::from(&cl.switch_value(Some(&features))).to_string();
+            for f in [
+                "AcceleratedVideoDecodeLinuxGL",
+                "AcceleratedVideoDecodeLinuxZeroCopyGL",
+            ] {
+                if !list.is_empty() {
+                    list.push(',');
+                }
+                list.push_str(f);
+            }
+            cl.append_switch_with_value(Some(&features), Some(&CefString::from(list.as_str())));
+            cl.append_switch(Some(&CefString::from("ignore-gpu-blocklist")));
             // Unpacked extension directory (Bitwarden), see extensions.rs.
             if let Some(dirs) = crate::extensions::load_extension_arg() {
                 cl.append_switch_with_value(
@@ -69,6 +84,7 @@ wrap_browser_process_handler! {
         fn on_context_initialized(&self) {
             crate::scheme::register();
             crate::window::open_main_window();
+            crate::tabs::start_sleep_timer();
         }
     }
 }

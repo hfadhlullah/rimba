@@ -15,9 +15,16 @@
 //! run it without, and stops (exit 3, keeping the runs already written) if Rimba's log
 //! shows no list loaded.
 //!
+//! Other Rimba rows: `rimba-sleep` (inactive tabs sleep after `--sleep-secs`, shorter than
+//! `--settle`, so the sample is "tabs already asleep"), `rimba-psite` (`--process-per-site`) and
+//! `rimba-limit6` (`--renderer-process-limit=6`), the last two experiments only.
+//! The JSON also holds the mean PSS and process count by process type (`by_type`).
+//! `--cold-start N` instead starts Rimba N times on a fresh profile with a local page and prints
+//! the time to the first mapped window and to the first contentful paint.
+//!
 //! Usage: rimba-bench [--only rimba,rimba-noblock,chrome,chrome-windows,firefox] [--reps 3] [--settle 60]
 //!        [--sample 30] [--out bench/results/run] [--rimba target/bundle] [--chrome PATH]
-//!        [--firefox PATH] [--sites bench/sites.txt]
+//!        [--firefox PATH] [--sites bench/sites.txt] [--sleep-secs 20] [--cold-start N]
 
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -39,6 +46,8 @@ struct Opts {
     chrome: PathBuf,
     firefox: PathBuf,
     sites: PathBuf,
+    sleep_secs: u64,
+    cold_start: usize,
 }
 
 fn parse() -> Opts {
@@ -58,6 +67,8 @@ fn parse() -> Opts {
         chrome: PathBuf::from("bench/work/chrome/opt/google/chrome/chrome"),
         firefox: PathBuf::from("bench/work/firefox/firefox"),
         sites: PathBuf::from("bench/sites.txt"),
+        sleep_secs: 20,
+        cold_start: 0,
     };
     let mut args = std::env::args().skip(1);
     let abs = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
@@ -73,6 +84,8 @@ fn parse() -> Opts {
             "--chrome" => o.chrome = next().into(),
             "--firefox" => o.firefox = next().into(),
             "--sites" => o.sites = next().into(),
+            "--sleep-secs" => o.sleep_secs = next().parse().unwrap(),
+            "--cold-start" => o.cold_start = next().parse().unwrap(),
             other => panic!("unknown option {other}"),
         }
     }
@@ -128,6 +141,45 @@ fn pss_kib(pids: &[u32]) -> u64 {
                 .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
         })
         .sum()
+}
+
+/// The process type of `pid`, from its command line. CEF's zygote forks keep the name
+/// `--type=zygote`, so a fork is told by its parent: a child of the sandboxed zygote is a
+/// renderer, a child of the unsandboxed one is the GPU or a utility process.
+fn kind_of(pid: u32, ppid: u32) -> String {
+    let cmd = |p: u32| fs::read(format!("/proc/{p}/cmdline")).unwrap_or_default();
+    let text = String::from_utf8_lossy(&cmd(pid)).replace('\0', " ");
+    let ty = |t: &str| {
+        t.split_whitespace()
+            .find_map(|w| w.strip_prefix("--type=").map(String::from))
+    };
+    match ty(&text) {
+        None => "browser".into(),
+        Some(t) if t == "zygote" => {
+            let parent = String::from_utf8_lossy(&cmd(ppid)).replace('\0', " ");
+            if ty(&parent).as_deref() != Some("zygote") {
+                "zygote".into()
+            } else if parent.contains("--no-zygote-sandbox") {
+                "gpu-or-utility".into()
+            } else {
+                "renderer".into()
+            }
+        }
+        Some(t) => t,
+    }
+}
+
+/// PSS in KiB and count by process type over the tree.
+fn breakdown(pids: &[u32]) -> HashMap<String, (u64, usize)> {
+    let mut out: HashMap<String, (u64, usize)> = HashMap::new();
+    for &p in pids {
+        let Some(ppid) = ppid_of(p) else { continue };
+        let kib = pss_kib(&[p]);
+        let e = out.entry(kind_of(p, ppid)).or_default();
+        e.0 += kib;
+        e.1 += 1;
+    }
+    out
 }
 
 /// user + system clock ticks of the tree.
@@ -325,7 +377,7 @@ fn launch(kind: &str, o: &Opts, n: usize, port: u16) -> (Run, Instant) {
     let urls = sites(&o.sites);
     let t0 = Instant::now();
     let browser = match kind {
-        "rimba" | "rimba-noblock" => {
+        k if k.starts_with("rimba") => {
             // Private data dir; keep the downloaded filter lists via a symlink.
             let rimba_dir = profile.join("rimba");
             fs::create_dir_all(&rimba_dir).unwrap();
@@ -340,8 +392,20 @@ fn launch(kind: &str, o: &Opts, n: usize, port: u16) -> (Run, Instant) {
                 .arg(format!("--remote-debugging-port={port}"))
                 .arg(format!("--bench-sites={}", o.sites.canonicalize().unwrap().display()))
                 .arg(&urls[0]);
-            if kind == "rimba-noblock" {
-                c.env("RIMBA_NO_ADBLOCK", "1");
+            match kind {
+                "rimba-noblock" => {
+                    c.env("RIMBA_NO_ADBLOCK", "1");
+                }
+                "rimba-sleep" => {
+                    c.env("RIMBA_SLEEP_SECS", o.sleep_secs.to_string());
+                }
+                "rimba-psite" => {
+                    c.arg("--process-per-site");
+                }
+                "rimba-limit6" => {
+                    c.arg("--renderer-process-limit=6");
+                }
+                _ => {}
             }
             c
         }
@@ -414,7 +478,13 @@ fn open_chrome_windows(o: &Opts, run: &Run) {
 
 fn main() {
     let o = parse();
-    if o.only.iter().any(|k| k == "rimba") {
+    if o.cold_start > 0 {
+        return cold_start(&o);
+    }
+    if o.only
+        .iter()
+        .any(|k| k.starts_with("rimba") && k != "rimba-noblock")
+    {
         require_filters(); // before any Xvfb or browser starts
     }
     fs::create_dir_all(o.out.parent().unwrap_or(Path::new("."))).ok();
@@ -434,7 +504,7 @@ fn main() {
                 open_chrome_windows(&o, &run);
             }
             sleep(Duration::from_secs(o.settle));
-            if kind == "rimba" && !filters_loaded(kind) {
+            if kind.starts_with("rimba") && kind != "rimba-noblock" && !filters_loaded(kind) {
                 drop(run); // stops the browser and Xvfb, removes the profile
                 invalid = true;
                 break 'all;
@@ -443,12 +513,34 @@ fn main() {
             let (ticks0, t_start) = (cpu_ticks(&pids0), Instant::now());
             let mut pss_samples = vec![];
             let mut procs = 0;
+            let mut by_type: HashMap<String, (u64, usize, usize)> = HashMap::new();
             while t_start.elapsed() < Duration::from_secs(o.sample) {
                 let pids = tree(root);
                 procs = procs.max(pids.len());
                 pss_samples.push(pss_kib(&pids));
+                for (k, (kib, n)) in breakdown(&pids) {
+                    let e = by_type.entry(k).or_default();
+                    e.0 += kib;
+                    e.1 += n;
+                    e.2 += 1;
+                }
                 sleep(Duration::from_secs(3));
             }
+            let slept =
+                fs::read_to_string(std::env::temp_dir().join(format!("rimba-bench-{kind}.log")))
+                    .map(|l| l.matches(": sleeping").count())
+                    .unwrap_or(0);
+            let by_type: Value = by_type
+                .into_iter()
+                .map(|(k, (kib, n, samples))| {
+                    let m = samples.max(1) as f64;
+                    (
+                        k,
+                        json!({"pss_mib_mean": (kib as f64 / m / 1024.0 * 10.0).round() / 10.0, "processes_mean": (n as f64 / m * 10.0).round() / 10.0}),
+                    )
+                })
+                .collect::<serde_json::Map<_, _>>()
+                .into();
             let pids1 = tree(root);
             let ticks1 = cpu_ticks(&pids1);
             let cpu_pct =
@@ -472,6 +564,8 @@ fn main() {
                 "pss_mib_samples": pss_samples.iter().map(|k| k / 1024).collect::<Vec<_>>(),
                 "cpu_percent_of_one_core": (cpu_pct * 10.0).round() / 10.0,
                 "processes_max": procs,
+                "by_type": by_type,
+                "tabs_slept": slept,
                 "load_times": loads,
             }));
             drop(run);
@@ -489,4 +583,96 @@ fn main() {
         // Completed runs are already in the results file; the invalid one is not.
         std::process::exit(3);
     }
+}
+
+/// `--cold-start N`: Rimba started N times on a fresh profile with a local page; the time from
+/// the process start to the first mapped window and to the page's first contentful paint.
+fn cold_start(o: &Opts) {
+    let mut rows = vec![];
+    for i in 1..=o.cold_start {
+        let display = format!(":{}", 90 + i % 5);
+        let xvfb = start_xvfb(&display);
+        let profile = std::env::temp_dir().join(format!("rimba-bench-cold-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&profile);
+        fs::create_dir_all(&profile).unwrap();
+        // With the filter lists in place, as in daily use (parsing them is part of the start).
+        if let Some(src) = std::env::var_os("RIMBA_FILTERS") {
+            let dir = profile.join("rimba");
+            fs::create_dir_all(&dir).unwrap();
+            let _ = std::os::unix::fs::symlink(src, dir.join("filters"));
+        }
+        let port = 9500 + i as u16;
+        let epoch0 = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64()
+            * 1000.0;
+        let t0 = Instant::now();
+        let browser = Command::new(o.rimba.join("rimba"))
+            .current_dir(&o.rimba)
+            .env("DISPLAY", &display)
+            .env("XDG_DATA_HOME", &profile)
+            .env_remove("WAYLAND_DISPLAY")
+            .args(["--ozone-platform=x11"])
+            .arg(format!("--remote-debugging-port={port}"))
+            .arg("data:text/html,<title>cold</title><h1>cold start</h1>")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("rimba");
+        let mut run = Run {
+            xvfb,
+            browser,
+            display: display.clone(),
+            profile,
+        };
+        let window = wait_window(&display, t0);
+        let mut fcp = None;
+        while t0.elapsed() < Duration::from_secs(20) && fcp.is_none() {
+            if let Some(list) =
+                http_get(port, "/json").and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            {
+                for t in list.as_array().cloned().unwrap_or_default() {
+                    if t["type"] != "page" || !t["url"].as_str().unwrap_or("").starts_with("data:")
+                    {
+                        continue;
+                    }
+                    let Some(ws) = t["webSocketDebuggerUrl"].as_str() else {
+                        continue;
+                    };
+                    let Ok((mut sock, _)) = tungstenite::connect(ws) else {
+                        continue;
+                    };
+                    let expr = "(()=>{const f=performance.getEntriesByName('first-contentful-paint')[0];return f?performance.timeOrigin+f.startTime:0})()";
+                    let msg = json!({"id":1,"method":"Runtime.evaluate","params":{"expression":expr,"returnByValue":true}});
+                    if sock
+                        .send(tungstenite::Message::Text(msg.to_string()))
+                        .is_ok()
+                        && let Ok(tungstenite::Message::Text(r)) = sock.read()
+                    {
+                        let v: Value = serde_json::from_str(&r).unwrap_or_default();
+                        let abs = v["result"]["result"]["value"].as_f64().unwrap_or(0.0);
+                        if abs > 0.0 {
+                            fcp = Some((abs - epoch0).round());
+                        }
+                    }
+                    let _ = sock.close(None);
+                }
+            }
+            sleep(Duration::from_millis(100));
+        }
+        eprintln!(
+            "[bench] cold start {i}/{}: first window {window:?} ms, first paint {fcp:?} ms",
+            o.cold_start
+        );
+        rows.push(json!({"run": i, "first_window_ms": window, "first_paint_ms": fcp}));
+        // Drop kills the whole tree, removes the profile and stops Xvfb.
+        let _ = &mut run;
+        drop(run);
+    }
+    fs::write(
+        o.out.with_extension("json"),
+        serde_json::to_string_pretty(&json!({"cold_start": rows})).unwrap(),
+    )
+    .unwrap();
 }

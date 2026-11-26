@@ -1140,6 +1140,11 @@ wrap_display_handler! {
                 crate::bridge::post_ui(move || crate::hint::ended(tab));
                 return 1;
             }
+            if let Some(v) = text.strip_prefix(crate::tabs::MSG_SLEEP_PROBE) {
+                let busy = v != "0";
+                crate::bridge::post_ui(move || crate::tabs::on_sleep_probe(tab, busy));
+                return 1;
+            }
             if text.starts_with(crate::box_store::MSG_OG) {
                 crate::bridge::post_ui(move || crate::box_store::og_reported(tab, &text));
                 return 1;

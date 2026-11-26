@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Sleep page</title>
+<body style="font:20px system-ui;margin:2rem">
+<h1 id="name"></h1>
+<input id="field" placeholder="type here">
+<script>
+  // sleep-page.html?name=A[&bu=1][&audio=1]: a name, a counter in sessionStorage, and
+  // optionally an "unsaved changes" prompt (bu) or a running audio context (audio).
+  const q = new URLSearchParams(location.search), name = q.get('name') || 'page';
+  document.title = 'Sleep ' + name;
+  document.getElementById('name').textContent = 'Sleep ' + name;
+  sessionStorage.setItem('n', String(+(sessionStorage.getItem('n') || 0) + 1));
+  if (q.get('bu')) addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = ''; });
+  if (q.get('audio')) {
+    // A looping one-second silent WAV in an <audio> element that is really playing.
+    const n = 8000, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf), w = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+    w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+    const a = new Audio(URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }))); a.loop = true; document.body.append(a);
+    a.play().catch(() => {}); window.__audio = a;
+  }
+</script>

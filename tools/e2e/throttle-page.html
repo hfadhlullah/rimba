@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Throttle page</title>
+<script>
+  // throttle-page.html?name=T: counts 10 ms timer ticks and animation frames.
+  window.__t = 0; window.__raf = 0;
+  setInterval(() => { window.__t++; }, 10);
+  const f = () => { window.__raf++; requestAnimationFrame(f); };
+  requestAnimationFrame(f);
+</script>

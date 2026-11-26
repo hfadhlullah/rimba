@@ -28,3 +28,13 @@ loaded, so a run with blocking silently off cannot be recorded as "on": it stops
 up its browser and display, keeps the runs already written to the results file, and exits 3.
 
 `chrome-windows` is Chrome with each of the ten sites in its own window (the phase-1 comparison, kept for reference). `chrome` is the usual ten tabs in one window; compare Rimba with that. Run with `--only rimba,rimba-noblock,chrome`.
+
+Since phase 7: the JSON has the mean PSS and process count by process type (`by_type`: browser,
+renderer, gpu-or-utility, ...). Rimba's zygote forks keep the name `--type=zygote`, so a fork is
+told by its parent (see `kind_of`). Extra Rimba rows: `rimba-sleep` (`RIMBA_SLEEP_SECS` set to
+`--sleep-secs`, default 20, shorter than `--settle`, so the sample is "inactive tabs already asleep";
+`tabs_slept` counts them from the log), and the experiments `rimba-psite` (`--process-per-site`) and
+`rimba-limit6` (`--renderer-process-limit=6`; not shipped, it puts pages of different sites in one
+process). `--cold-start N` starts Rimba N times on a fresh profile with a local page and prints the
+time to the first mapped window and the first contentful paint (`RIMBA_FILTERS` is linked in when set).
+Set `TMPDIR` to a folder on the home disk (`target/e2e-tmp/...`): each run's profile is 100-150 MB.

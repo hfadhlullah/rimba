@@ -27,6 +27,41 @@ const SAVE_DEBOUNCE_MS: i64 = 500;
 const HIDE_OLD_MS: i64 = 60;
 /// The new window is mapped below the old one and given this long to paint before it is raised.
 const RAISE_MS: i64 = 25;
+/// How often idle tabs are looked for when no test delay is set.
+const SLEEP_TICK_MS: i64 = 30_000;
+/// A page that does not answer the sleep probe by now is left awake.
+const PROBE_WAIT_MS: i64 = 3000;
+/// The page's answer to `SLEEP_PROBE`: `1` when it must stay awake, `0` when it may sleep.
+pub const MSG_SLEEP_PROBE: &str = "__rimba:sleepprobe__";
+
+/// Run in a background tab before it sleeps: says `1` for a page with edited form fields, a
+/// beforeunload handler that wants a prompt, or a media element playing, which stays awake. (Sound from Web Audio
+/// alone is not seen: CEF's audio handler would have to be on every page to hear it.)
+const SLEEP_PROBE: &str = r#"(()=>{
+  let busy = false;
+  try {
+    for (const m of document.querySelectorAll('video,audio')) if (!m.paused && !m.ended && !m.muted && m.volume > 0 && m.readyState > 2) busy = true;
+    if (typeof window.onbeforeunload === 'function') busy = true;
+    // Unsaved form input stays awake.
+    for (const el of document.querySelectorAll('input,textarea,select')) {
+      if (el.type === 'hidden' || el.type === 'password') continue;
+      if (el.tagName === 'SELECT') { for (const o of el.options) if (o.selected !== o.defaultSelected) busy = true; }
+      else if (el.type === 'checkbox' || el.type === 'radio') { if (el.checked !== el.defaultChecked) busy = true; }
+      else if (el.value !== el.defaultValue) busy = true;
+    }
+    for (const el of document.querySelectorAll('[contenteditable=""],[contenteditable="true"]')) if (document.activeElement === el || el.contains(document.activeElement)) busy = true;
+    // Listeners added with addEventListener can't be listed, so ask them only when nothing
+    // above said busy: one that wants a prompt cancels the event or sets returnValue. This runs
+    // the page's beforeunload handlers once (accepted: losing unsaved work is worse).
+    if (!busy) {
+      const e = new Event('beforeunload', { cancelable: true });
+      Object.defineProperty(e, 'returnValue', { get() { return ''; }, set() { busy = true; } });
+      window.dispatchEvent(e);
+      if (e.defaultPrevented) busy = true;
+    }
+  } catch (_) {}
+  console.debug('__rimba:sleepprobe__' + (busy ? '1' : '0'));
+})();"#;
 
 pub struct Tab {
     pub id: u32,
@@ -53,6 +88,12 @@ pub struct Tab {
     pub visited: Option<String>,
     /// The favorite this tab is the page of (it is in `favtabs`, not in `list`).
     pub fav: Option<u32>,
+    /// When the tab was last the shown one (or opened): sleeping counts from here.
+    pub last_shown: Instant,
+    /// Its window was closed to free the page's memory; showing it creates the window again.
+    pub sleeping: bool,
+    /// Asked its page whether it may sleep; the answer is awaited.
+    pub probing: bool,
 }
 
 struct Closed {
@@ -150,6 +191,9 @@ impl Tabs {
             skip_visit: false,
             visited: None,
             fav: None,
+            last_shown: Instant::now(),
+            sleeping: false,
+            probing: false,
         }
     }
 }
@@ -751,6 +795,7 @@ pub fn on_window_created(
                 x.window = Some(window.clone());
                 x.view = view.clone();
                 x.spacer = spacer;
+                x.sleeping = false;
                 true
             }
             None => false,
@@ -823,13 +868,22 @@ pub fn on_empty_window_destroyed() {
 }
 
 pub fn on_window_destroyed(tab: u32) {
+    let mut slept = false;
     with_tabs(|t| {
         t.closing.remove(&tab);
         if let Some(x) = t.tab(tab) {
             x.window = None;
             x.view = None;
+            x.spacer = None;
+            if x.sleeping {
+                x.probing = false;
+                slept = true;
+            }
         }
     });
+    if slept {
+        emit_list();
+    }
     after_window_gone();
 }
 
@@ -997,6 +1051,13 @@ fn present(target: &Window, view: Option<&BrowserView>, id: Option<u32>) {
     }
     views::set_active(Some(target), view, id);
     with_tabs(|t| {
+        let now = Instant::now();
+        let old = t.active;
+        for i in [old, id].into_iter().flatten() {
+            if let Some(x) = t.tab(i) {
+                x.last_shown = now;
+            }
+        }
         t.active = id;
         if let Some(i) = id.filter(|i| !t.is_fav_tab(*i)) {
             t.last_normal = Some(i);
@@ -1157,6 +1218,11 @@ pub fn activate(id: u32) {
     let Some((window, view, url)) = target else {
         return;
     };
+    if window.is_some() && with_tabs(|t| t.tab(id).is_some_and(|x| x.sleeping)) {
+        // Its window is closing to sleep: show it once the window is gone and made again.
+        crate::bridge::post_ui_delayed(100, move || activate(id));
+        return;
+    }
     if active_id() == Some(id) && views::shown_tab() == Some(id) {
         // The tab is shown already: if the Box or Settings is over it, this is the way back.
         crate::settingsview::dismiss();
@@ -1175,6 +1241,113 @@ pub fn activate(id: u32) {
     }
     emit_list();
     mark_dirty();
+}
+
+// ------------------------------------------------------------------ sleeping
+
+/// How long a tab may stay in the background before it sleeps: `RIMBA_SLEEP_SECS` (tests) or
+/// the setting; None for Never.
+fn sleep_delay() -> Option<std::time::Duration> {
+    let min = crate::settingsview::sleep_min();
+    if min == 0 {
+        return None;
+    }
+    let secs = std::env::var("RIMBA_SLEEP_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(min as u64 * 60);
+    Some(std::time::Duration::from_secs(secs))
+}
+
+/// Start the repeating check for idle tabs (once, when the browser is up).
+pub fn start_sleep_timer() {
+    let tick = std::env::var("RIMBA_SLEEP_SECS")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok())
+        .map_or(SLEEP_TICK_MS, |s| (s * 250).max(500));
+    sleep_tick(tick);
+}
+
+fn sleep_tick(tick: i64) {
+    crate::bridge::post_ui_delayed(tick, move || {
+        check_sleepers();
+        sleep_tick(tick);
+    });
+}
+
+/// Ask the page of every tab idle for too long whether it may sleep.
+fn check_sleepers() {
+    let Some(delay) = sleep_delay() else { return };
+    let due: Vec<u32> = with_tabs(|t| {
+        if t.quitting {
+            return Vec::new();
+        }
+        let active = t.active;
+        t.list
+            .iter_mut()
+            .filter(|x| {
+                Some(x.id) != active
+                    && x.window.is_some()
+                    && x.view.is_some()
+                    && !x.sleeping
+                    && !x.probing
+                    && !x.loading
+                    && !x
+                        .browser_id
+                        .is_some_and(crate::downloads::browser_downloading)
+                    && x.last_shown.elapsed() >= delay
+            })
+            .map(|x| {
+                x.probing = true;
+                x.id
+            })
+            .collect()
+    });
+    for id in due {
+        with_tab_browser(id, |b| {
+            if let Some(f) = b.main_frame() {
+                f.execute_java_script(Some(&CefString::from(SLEEP_PROBE)), None, 0);
+            }
+        });
+        // A page that never answers (a hung renderer) stays awake.
+        crate::bridge::post_ui_delayed(PROBE_WAIT_MS, move || {
+            with_tabs(|t| {
+                if let Some(x) = t.tab(id) {
+                    x.probing = false;
+                }
+            })
+        });
+    }
+}
+
+/// The page's answer to the sleep probe: `busy` keeps it awake for another delay.
+pub fn on_sleep_probe(tab: u32, busy: bool) {
+    let go = with_tabs(|t| {
+        let active = t.active;
+        let closing = t.closing.contains(&tab);
+        let x = t.tab(tab)?;
+        if !x.probing {
+            return None;
+        }
+        x.probing = false;
+        if busy {
+            x.last_shown = Instant::now();
+            return None;
+        }
+        let ok = Some(tab) != active && !closing && !x.loading && !x.sleeping && x.fav.is_none();
+        ok.then(|| x.window.clone()).flatten()
+    });
+    let Some(window) = go else { return };
+    eprintln!("[tabs] tab {tab}: sleeping");
+    with_tabs(|t| {
+        t.closing.insert(tab);
+        if let Some(x) = t.tab(tab) {
+            x.sleeping = true;
+            // The next load is the page coming back, not a new visit.
+            x.restored = true;
+        }
+    });
+    window.close();
 }
 
 /// Open `url` in a new tab. `after` places it next to that tab, otherwise at the end.

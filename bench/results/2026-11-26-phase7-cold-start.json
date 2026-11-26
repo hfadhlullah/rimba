@@ -1,0 +1,54 @@
+{
+  "cold_start": [
+    {
+      "first_paint_ms": 314.0,
+      "first_window_ms": 180,
+      "run": 1
+    },
+    {
+      "first_paint_ms": 359.0,
+      "first_window_ms": 205,
+      "run": 2
+    },
+    {
+      "first_paint_ms": 388.0,
+      "first_window_ms": 206,
+      "run": 3
+    },
+    {
+      "first_paint_ms": 392.0,
+      "first_window_ms": 206,
+      "run": 4
+    },
+    {
+      "first_paint_ms": 359.0,
+      "first_window_ms": 207,
+      "run": 5
+    },
+    {
+      "first_paint_ms": 318.0,
+      "first_window_ms": 204,
+      "run": 6
+    },
+    {
+      "first_paint_ms": 363.0,
+      "first_window_ms": 206,
+      "run": 7
+    },
+    {
+      "first_paint_ms": 337.0,
+      "first_window_ms": 207,
+      "run": 8
+    },
+    {
+      "first_paint_ms": 319.0,
+      "first_window_ms": 205,
+      "run": 9
+    },
+    {
+      "first_paint_ms": 360.0,
+      "first_window_ms": 205,
+      "run": 10
+    }
+  ]
+}

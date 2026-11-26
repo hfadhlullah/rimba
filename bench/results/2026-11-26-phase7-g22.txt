@@ -1,0 +1,69 @@
+### g22-cmdbar-speed.mjs
+   seeded 100000 history rows in 5.9 s (db 52 MB)
+   open, Rust key handler to the bar's first frame with the field focused: n=30 median 3.7 ms, p95 6.9 ms, max 26.4 ms, min 1.7 ms
+   open, xdotool started to the first frame (includes starting xdotool): n=30 median 13.7 ms, p95 16.0 ms, max 35.4 ms, min 11.7 ms
+   open, request to the window being shown (Rust side): n=30 median 2.8 ms, p95 7.2 ms, max 12.6 ms, min 2.2 ms
+   open, xdotool started to the first pixel change on screen: n=10 median 14.3 ms, p95 17.9 ms, max 17.9 ms, min 13.1 ms
+   open, xdotool started to the last pixel change (bar settled): n=10 median 14.3 ms, p95 17.9 ms, max 17.9 ms, min 13.1 ms
+   [typing] key "e" #23: 417 ms
+   keystroke to history rows painted (key event in the page to frame), 50 keystrokes: n=50 median 21.9 ms, p95 40.2 ms, max 416.8 ms, min 6.5 ms
+   keystroke, xdotool started to rows painted (upper bound): n=50 median 24.3 ms, p95 43.4 ms, max 419.0 ms, min 9.7 ms
+   while 30 pages loaded and were recorded behind the bar (31 burst visits in the table), keystroke to rows painted: n=50 median 23.3 ms, p95 39.3 ms, max 44.6 ms, min 5.1 ms
+   delayed answers: 18 answers, 9 dropped as older than the question asked since (9 arrived late), 43 samples of the rows while typing
+PASS G-10 while typing with every other answer 200 ms late, the rows on screen always match the text in the field — 0 of 43 samples had a row that did not match
+PASS G-10 answers older than the newest question were really delivered late and dropped — 9 dropped, 9 late
+PASS G-10 the sequence numbers shown only ever go up — 3,5,7,9,11,13,15,17,19
+PASS G-10 at the end the history rows are the answer to the final text — ["recipe garden docs page 1602","recipe garden docs page 57602","docs garden recipe page 804"]
+PASS G-10 and the answer that was shown last is the one for the last question — last shown seq 19 last question 19
+PASS G-09 the bar opens (key to first frame, field focused) in under 50 ms median — n=30 median 3.7 ms, p95 6.9 ms, max 26.4 ms, min 1.7 ms
+PASS G-09 on screen too (first pixel change after the key press, xdotool start included) — n=10 median 14.3 ms, p95 17.9 ms, max 17.9 ms, min 13.1 ms
+PASS G-09 each keystroke shows its history rows in under 50 ms median — n=50 median 21.9 ms, p95 40.2 ms, max 416.8 ms, min 6.5 ms
+PASS G-09 ...and under 100 ms at the 95th percentile — n=50 median 21.9 ms, p95 40.2 ms, max 416.8 ms, min 6.5 ms
+PASS G-11 a burst of 30 visits while typing keeps keystrokes under 50 ms median and 100 ms p95 — 31 visits recorded; n=50 median 23.3 ms, p95 39.3 ms, max 44.6 ms, min 5.1 ms
+data: /var/home/rzr/Projects/Rimba/target/e2e-tmp/run-SXl1as/rimba-speed-2liTbP
+### g22-cmdbar-speed.mjs
+   seeded 100000 history rows in 5.9 s (db 52 MB)
+   open, Rust key handler to the bar's first frame with the field focused: n=30 median 3.5 ms, p95 8.2 ms, max 15.3 ms, min 1.8 ms
+   open, xdotool started to the first frame (includes starting xdotool): n=30 median 13.5 ms, p95 17.2 ms, max 25.3 ms, min 11.6 ms
+   open, request to the window being shown (Rust side): n=30 median 2.9 ms, p95 6.8 ms, max 12.4 ms, min 2.3 ms
+   open, xdotool started to the first pixel change on screen: n=10 median 14.6 ms, p95 18.0 ms, max 18.0 ms, min 13.3 ms
+   open, xdotool started to the last pixel change (bar settled): n=10 median 14.6 ms, p95 18.0 ms, max 18.0 ms, min 13.3 ms
+   [typing] key "e" #23: 76 ms
+   keystroke to history rows painted (key event in the page to frame), 50 keystrokes: n=50 median 22.0 ms, p95 54.6 ms, max 76.3 ms, min 6.5 ms
+   keystroke, xdotool started to rows painted (upper bound): n=50 median 24.6 ms, p95 57.8 ms, max 78.5 ms, min 8.7 ms
+   while 30 pages loaded and were recorded behind the bar (31 burst visits in the table), keystroke to rows painted: n=50 median 23.4 ms, p95 43.0 ms, max 55.2 ms, min 7.1 ms
+   delayed answers: 18 answers, 9 dropped as older than the question asked since (9 arrived late), 43 samples of the rows while typing
+PASS G-10 while typing with every other answer 200 ms late, the rows on screen always match the text in the field — 0 of 43 samples had a row that did not match
+PASS G-10 answers older than the newest question were really delivered late and dropped — 9 dropped, 9 late
+PASS G-10 the sequence numbers shown only ever go up — 3,5,7,9,11,13,15,17,19
+PASS G-10 at the end the history rows are the answer to the final text — ["recipe garden docs page 1602","recipe garden docs page 57602","docs garden recipe page 804"]
+PASS G-10 and the answer that was shown last is the one for the last question — last shown seq 19 last question 19
+PASS G-09 the bar opens (key to first frame, field focused) in under 50 ms median — n=30 median 3.5 ms, p95 8.2 ms, max 15.3 ms, min 1.8 ms
+PASS G-09 on screen too (first pixel change after the key press, xdotool start included) — n=10 median 14.6 ms, p95 18.0 ms, max 18.0 ms, min 13.3 ms
+PASS G-09 each keystroke shows its history rows in under 50 ms median — n=50 median 22.0 ms, p95 54.6 ms, max 76.3 ms, min 6.5 ms
+PASS G-09 ...and under 100 ms at the 95th percentile — n=50 median 22.0 ms, p95 54.6 ms, max 76.3 ms, min 6.5 ms
+PASS G-11 a burst of 30 visits while typing keeps keystrokes under 50 ms median and 100 ms p95 — 31 visits recorded; n=50 median 23.4 ms, p95 43.0 ms, max 55.2 ms, min 7.1 ms
+data: /var/home/rzr/Projects/Rimba/target/e2e-tmp/run-SXl1as/rimba-speed-BvKX5i
+### g22-cmdbar-speed.mjs
+   seeded 100000 history rows in 5.9 s (db 52 MB)
+   open, Rust key handler to the bar's first frame with the field focused: n=30 median 3.7 ms, p95 8.6 ms, max 15.5 ms, min 2.0 ms
+   open, xdotool started to the first frame (includes starting xdotool): n=30 median 13.7 ms, p95 17.6 ms, max 25.5 ms, min 12.0 ms
+   open, request to the window being shown (Rust side): n=30 median 2.8 ms, p95 7.0 ms, max 13.2 ms, min 2.3 ms
+   open, xdotool started to the first pixel change on screen: n=10 median 14.4 ms, p95 18.0 ms, max 18.0 ms, min 13.5 ms
+   open, xdotool started to the last pixel change (bar settled): n=10 median 14.4 ms, p95 18.0 ms, max 18.0 ms, min 13.5 ms
+   keystroke to history rows painted (key event in the page to frame), 50 keystrokes: n=50 median 21.7 ms, p95 46.0 ms, max 52.2 ms, min 5.4 ms
+   keystroke, xdotool started to rows painted (upper bound): n=50 median 24.5 ms, p95 48.2 ms, max 54.4 ms, min 7.6 ms
+   while 30 pages loaded and were recorded behind the bar (31 burst visits in the table), keystroke to rows painted: n=50 median 23.5 ms, p95 44.1 ms, max 49.6 ms, min 7.9 ms
+   delayed answers: 18 answers, 9 dropped as older than the question asked since (9 arrived late), 43 samples of the rows while typing
+PASS G-10 while typing with every other answer 200 ms late, the rows on screen always match the text in the field — 0 of 43 samples had a row that did not match
+PASS G-10 answers older than the newest question were really delivered late and dropped — 9 dropped, 9 late
+PASS G-10 the sequence numbers shown only ever go up — 3,5,7,9,11,13,15,17,19
+PASS G-10 at the end the history rows are the answer to the final text — ["recipe garden docs page 1602","recipe garden docs page 57602","docs garden recipe page 804"]
+PASS G-10 and the answer that was shown last is the one for the last question — last shown seq 19 last question 19
+PASS G-09 the bar opens (key to first frame, field focused) in under 50 ms median — n=30 median 3.7 ms, p95 8.6 ms, max 15.5 ms, min 2.0 ms
+PASS G-09 on screen too (first pixel change after the key press, xdotool start included) — n=10 median 14.4 ms, p95 18.0 ms, max 18.0 ms, min 13.5 ms
+PASS G-09 each keystroke shows its history rows in under 50 ms median — n=50 median 21.7 ms, p95 46.0 ms, max 52.2 ms, min 5.4 ms
+PASS G-09 ...and under 100 ms at the 95th percentile — n=50 median 21.7 ms, p95 46.0 ms, max 52.2 ms, min 5.4 ms
+PASS G-11 a burst of 30 visits while typing keeps keystrokes under 50 ms median and 100 ms p95 — 31 visits recorded; n=50 median 23.5 ms, p95 44.1 ms, max 49.6 ms, min 7.9 ms
+data: /var/home/rzr/Projects/Rimba/target/e2e-tmp/run-SXl1as/rimba-speed-bEdjae
+leftover: 0 Xvfb, 15 rimba

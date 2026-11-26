@@ -55,6 +55,7 @@ fn main() {
         eprintln!("[data] cannot secure {}: {e}", data_dir.display());
     }
     let _ = std::fs::create_dir_all(&cache);
+    clear_stale_lock(&cache);
     let settings = Settings {
         no_sandbox: 1,
         root_cache_path: CefString::from(cache.to_string_lossy().as_ref()),
@@ -75,4 +76,33 @@ fn main() {
 
     run_message_loop();
     shutdown();
+}
+
+/// Chromium's profile lock is a link `SingletonLock -> <hostname>-<pid>`. A Rimba that ran in the
+/// toolbox (hostname "toolbx") and ended without cleaning up leaves a lock the host build reads
+/// as "in use on another computer" and asks to unlock. The toolbox shares the host's process
+/// ids, so a lock whose process is gone, or is no Rimba, is left over: remove it.
+fn clear_stale_lock(profile: &std::path::Path) {
+    let lock = profile.join("SingletonLock");
+    let Ok(target) = std::fs::read_link(&lock) else {
+        return;
+    };
+    let target = target.to_string_lossy().into_owned();
+    let Some(pid) = target
+        .rsplit('-')
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+    else {
+        return;
+    };
+    let live = std::fs::read(format!("/proc/{pid}/cmdline"))
+        .map(|c| String::from_utf8_lossy(&c).contains("rimba"))
+        .unwrap_or(false);
+    if live {
+        return;
+    }
+    eprintln!("[profile] removing a stale lock ({target})");
+    for f in ["SingletonLock", "SingletonCookie", "SingletonSocket"] {
+        let _ = std::fs::remove_file(profile.join(f));
+    }
 }
