@@ -26,6 +26,8 @@ pub fn open(focus: Option<u32>) {
     if !ready {
         return;
     }
+    // Settings and the Box do not stack.
+    crate::settingsview::dismiss();
     // Tell the page first: it renders while the window is being mapped.
     views::emit_box("box.open", &messages::to_json(&BoxOpen { focus }));
     if !views::show_box() {

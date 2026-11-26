@@ -8,6 +8,7 @@
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import Lock from '@lucide/svelte/icons/lock';
   import LockOpen from '@lucide/svelte/icons/lock-open';
+  import SettingsIcon from '@lucide/svelte/icons/settings';
   import Puzzle from '@lucide/svelte/icons/puzzle';
   import ShieldCheck from '@lucide/svelte/icons/shield-check';
   import Search from '@lucide/svelte/icons/search';
@@ -247,9 +248,11 @@
 
   <Shelf />
 
-  <!-- Phase 1 test controls. They give way to Settings in phase 6. -->
   <div class="side__foot">
     <span class="foot-meta" title="Requests blocked by the built-in blocker"><ShieldCheck size={16} strokeWidth={1.8} /> <span class="num">{blocked}</span> blocked</span>
+    <button class="ib ib--sm" aria-label="Settings" title="Settings (Ctrl+,)" onclick={() => send('settings.open')}>
+      <SettingsIcon size={18} strokeWidth={1.8} />
+    </button>
     <button class="ib ib--sm" aria-label="Extensions" title="Extensions" onclick={() => send('ext.popup')}>
       <Puzzle size={18} strokeWidth={1.8} />
     </button>

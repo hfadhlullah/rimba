@@ -122,6 +122,14 @@ impl History {
             .map_err(classify)
     }
 
+    /// Delete every visited page (and its search index). Tabs, favorites and the Box stay.
+    pub fn clear(&self) -> Result<(), Error> {
+        self.conn
+            .execute("DELETE FROM history", [])
+            .map(|_| ())
+            .map_err(classify)
+    }
+
     /// The page's title arrived or changed.
     pub fn set_title(&self, url: &str, title: &str) -> Result<(), Error> {
         let url = url.split('#').next().unwrap_or(url);

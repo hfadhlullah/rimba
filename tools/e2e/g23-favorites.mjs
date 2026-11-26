@@ -392,7 +392,7 @@ c.execute('pragma user_version = 2'); c.commit()
   await until(async () => (await sidebarTabs()).length === 2, 'restored tabs', 20000);
   await sleep(2000);
   check('G-08 schema 2 upgrades: both saved tabs come back, the active one loads', (await sidebarTabs()).map((t) => t.title).length === 2 && (await sidebarTabs())[0].active, JSON.stringify((await sidebarTabs()).map((t) => t.title)));
-  check('G-08 ...the schema is now 4 with the favorites table, empty, and no grid is drawn', JSON.stringify(py(db2, 'pragma user_version')) === '[[4]]' && py(db2, "select count(*) from sqlite_master where name = 'favorites'")[0][0] === 1 && py(db2, 'select count(*) from favorites')[0][0] === 0 && (await sb(`document.querySelector('.favs')`)) === null);
+  check('G-08 ...the schema is now 5 with the favorites table, empty, and no grid is drawn', JSON.stringify(py(db2, 'pragma user_version')) === '[[5]]' && py(db2, "select count(*) from sqlite_master where name = 'favorites'")[0][0] === 1 && py(db2, 'select count(*) from favorites')[0][0] === 0 && (await sb(`document.querySelector('.favs')`)) === null);
   check('G-08 ...history is intact (the old row, and the page just visited)', py(db2, "select title from history where url = 'http://old.test/x'")[0]?.[0] === 'Old page' && py(db2, 'select count(*) from history')[0][0] >= 1, JSON.stringify(py(db2, 'select url from history')));
   check('G-08 ...and pinned is kept', py(db2, "select value from ui_state where key = 'pinned'")[0]?.[0] === '1');
   await stopRimba(h);

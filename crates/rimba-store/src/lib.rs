@@ -1,6 +1,6 @@
 //! Rimba's local storage: a SQLite database in the data directory (tabs, interface state and
 //! the history of visited pages, see `history.rs`, the favorites, see `favorites.rs`, and the
-//! Box with its collections, see `box_items.rs`).
+//! Box with its collections, see `box_items.rs`, and the settings, see `settings.rs`).
 //!
 //! Numbered migrations live in `migrations/` and run in order; `PRAGMA user_version` is the
 //! schema version. A database written by a newer Rimba is never touched (`Error::Newer`), and a
@@ -9,10 +9,14 @@
 mod box_items;
 mod favorites;
 mod history;
+mod settings;
 
 pub use box_items::{BoxCounts, BoxItem, CollectionRow, Shelf};
 pub use favorites::FavoriteRow;
 pub use history::{History, HistoryHit, host_of, recordable};
+pub use settings::{
+    ENGINES, Imported, clean_host, default_of, firefox_bookmarks, valid as setting_valid,
+};
 
 use rusqlite::{Connection, OpenFlags, params};
 use std::path::{Path, PathBuf};
@@ -23,6 +27,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0002_history.sql"),
     include_str!("../migrations/0003_favorites.sql"),
     include_str!("../migrations/0004_box.sql"),
+    include_str!("../migrations/0005_settings.sql"),
 ];
 
 /// The schema version this build writes.
@@ -1087,7 +1092,7 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 4);
+        assert_eq!(v, SCHEMA_VERSION);
         assert_eq!(urls_of(&s), ["https://f.test/"]);
         let hits = History::reader(&path)
             .unwrap()
@@ -1254,6 +1259,228 @@ mod tests {
         assert!(Store::open_or_recover_with(&path, &broken).is_err());
         let s = Store::open(&path).unwrap();
         assert_eq!(s.box_list(Shelf::All, 10, 0).unwrap().len(), 1);
+    }
+
+    /// A database as phase 5 wrote it: schema 4 with tabs, history, a favorite and Box items.
+    fn phase5_db(path: &Path) {
+        phase4_db(path);
+        let c = Connection::open(path).unwrap();
+        c.execute_batch(include_str!("../migrations/0004_box.sql"))
+            .unwrap();
+        c.pragma_update(None, "user_version", 4).unwrap();
+        c.execute(
+            "INSERT INTO box_items (kind, title, url, added_ms) VALUES ('link', 'kept', 'https://k.test/', 1)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO collections (name, position) VALUES ('Work', 0)",
+            [],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_phase_5_database_upgrades_with_everything_intact_and_default_settings() {
+        let dir = temp_dir("v4");
+        let path = dir.join("rimba.db");
+        phase5_db(&path);
+        let (s, rows, note) = Store::open_and_load(&path).unwrap();
+        assert!(note.is_none());
+        assert_eq!(rows.len(), 2);
+        assert_eq!(urls_of(&s), ["https://f.test/"]);
+        assert_eq!(s.box_list(Shelf::All, 10, 0).unwrap().len(), 1);
+        assert_eq!(s.collections().unwrap().len(), 1);
+        assert_eq!(
+            History::reader(&path)
+                .unwrap()
+                .search("a page", 5, 2000)
+                .unwrap()
+                .len(),
+            1
+        );
+        let v: i64 = s
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, 5);
+        let all = s.settings_all().unwrap();
+        let get = |k: &str| all.iter().find(|(a, _)| a == k).unwrap().1.clone();
+        assert_eq!(
+            [
+                get("theme"),
+                get("search"),
+                get("adblock"),
+                get("fav_in_bar")
+            ],
+            ["system", "duckduckgo", "1", "1"]
+        );
+        assert!(s.allow_list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_database_from_a_newer_rimba_is_left_alone() {
+        let dir = temp_dir("v6");
+        let path = dir.join("rimba.db");
+        {
+            let s = Store::open(&path).unwrap();
+            s.conn.pragma_update(None, "user_version", 6).unwrap();
+        }
+        assert!(matches!(
+            Store::open(&path),
+            Err(Error::Newer { found: 6, .. })
+        ));
+    }
+
+    #[test]
+    fn a_failed_migration_after_settings_rolls_back_whole() {
+        let dir = temp_dir("setbad");
+        let path = dir.join("rimba.db");
+        {
+            let s = Store::open(&path).unwrap();
+            s.setting_set("theme", "dark").unwrap();
+            s.allow_add("a.test").unwrap();
+        }
+        let mut broken: Vec<&str> = MIGRATIONS.to_vec();
+        broken.push("CREATE TABLE half_done (a); INSERT INTO no_such_table VALUES (1);");
+        assert!(Store::open_or_recover_with(&path, &broken).is_err());
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.settings_all().unwrap()[0].1, "dark");
+        assert_eq!(s.allow_list().unwrap(), ["a.test"]);
+    }
+
+    #[test]
+    fn settings_refuse_unknown_keys_and_bad_values() {
+        let dir = temp_dir("setvals");
+        let path = dir.join("rimba.db");
+        let s = Store::open(&path).unwrap();
+        assert!(s.setting_set("theme", "x").is_err());
+        assert!(s.setting_set("search", "x").is_err());
+        assert!(s.setting_set("adblock", "2").is_err());
+        assert!(s.setting_set("fav_in_bar", "yes").is_err());
+        assert!(s.setting_set("nope", "1").is_err());
+        assert_eq!(s.settings_all().unwrap()[0].1, "system");
+        for (k, v) in [
+            ("theme", "light"),
+            ("search", "brave"),
+            ("adblock", "0"),
+            ("fav_in_bar", "0"),
+        ] {
+            s.setting_set(k, v).unwrap();
+        }
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        let v: Vec<String> = s
+            .settings_all()
+            .unwrap()
+            .into_iter()
+            .map(|(_, v)| v)
+            .collect();
+        assert_eq!(v, ["light", "brave", "0", "0"]);
+    }
+
+    #[test]
+    fn the_allow_list_keeps_plain_lowercase_hosts_only() {
+        let dir = temp_dir("allow");
+        let s = Store::open(&dir.join("rimba.db")).unwrap();
+        assert_eq!(s.allow_add("  Example.COM ").unwrap(), "example.com");
+        s.allow_add("example.com").unwrap();
+        s.allow_add("127.0.0.1").unwrap();
+        for bad in [
+            "a/b",
+            "https://a.test",
+            "a.test:80",
+            "",
+            "a b",
+            ".a",
+            "a..b",
+            "a.test/",
+        ] {
+            assert!(s.allow_add(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(s.allow_list().unwrap(), ["127.0.0.1", "example.com"]);
+        s.allow_remove("EXAMPLE.com").unwrap();
+        assert_eq!(s.allow_list().unwrap(), ["127.0.0.1"]);
+    }
+
+    #[test]
+    fn clearing_history_keeps_tabs_favorites_and_the_box() {
+        let dir = temp_dir("clearhist");
+        let path = dir.join("rimba.db");
+        let s = Store::open(&path).unwrap();
+        s.save_tabs(&[row("https://a.test/", true)]).unwrap();
+        s.favorite_insert(0, "https://f.test/", "F", "").unwrap();
+        saved(&s, "link", "a", 1);
+        let h = History::writer(&path).unwrap();
+        h.record_visit("https://visited.test/", "Visited", false, 5)
+            .unwrap();
+        h.clear().unwrap();
+        assert!(h.search("visited", 5, 10).unwrap().is_empty());
+        assert_eq!(s.load_tabs().unwrap().len(), 1);
+        assert_eq!(s.favorites().unwrap().len(), 1);
+        assert_eq!(s.box_list(Shelf::All, 10, 0).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn importing_links_skips_what_is_already_in_the_collection() {
+        let dir = temp_dir("import");
+        let s = Store::open(&dir.join("rimba.db")).unwrap();
+        let l = |u: &str, t: &str| (u.to_string(), t.to_string());
+        let links = vec![
+            l("https://a.test/", "A"),
+            l("https://b.test/x", "B"),
+            l("https://a.test/", "A again"),
+        ];
+        let r = s.import_links("Imported from Chrome", &links, 100).unwrap();
+        assert_eq!((r.added, r.skipped), (2, 1));
+        let r2 = s.import_links("Imported from Chrome", &links, 200).unwrap();
+        assert_eq!((r2.added, r2.skipped), (0, 3));
+        assert_eq!(r.collection, r2.collection);
+        assert_eq!(s.collections().unwrap().len(), 1);
+        let items = s.box_list(Shelf::Collection(r.collection), 10, 0).unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(
+            items
+                .iter()
+                .all(|i| i.kind == "link" && i.source_host.ends_with(".test"))
+        );
+        // The same address in another browser's collection is not a duplicate.
+        let r3 = s
+            .import_links("Imported from Firefox", &links[..1], 300)
+            .unwrap();
+        assert_eq!(r3.added, 1);
+        assert_eq!(s.collections().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn firefox_bookmarks_are_read_from_a_copy_without_folders_or_other_schemes() {
+        let dir = temp_dir("ff");
+        let path = dir.join("places.sqlite");
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(
+            "CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT, title TEXT);
+             CREATE TABLE moz_bookmarks (id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER, title TEXT);
+             INSERT INTO moz_places VALUES (1,'https://a.test/','Page A'),(2,'place:sort=8','Recent'),(3,'javascript:alert(1)','js'),(4,'http://b.test/','');
+             INSERT INTO moz_bookmarks VALUES (1,2,NULL,'Folder'),(2,1,1,'Mark A'),(3,1,2,'Smart'),(4,1,3,'Bookmarklet'),(5,1,4,'');",
+        )
+        .unwrap();
+        drop(c);
+        assert_eq!(
+            firefox_bookmarks(&path).unwrap(),
+            [
+                ("https://a.test/".to_string(), "Mark A".to_string()),
+                ("http://b.test/".to_string(), String::new())
+            ]
+        );
+        // Not a database, and a missing file, are errors, never a panic.
+        let bad = dir.join("bad.sqlite");
+        std::fs::write(
+            &bad,
+            b"not a database at all, just text, padding padding padding padding",
+        )
+        .unwrap();
+        assert!(firefox_bookmarks(&bad).is_err());
+        assert!(firefox_bookmarks(&dir.join("missing.sqlite")).is_err());
     }
 
     #[cfg(unix)]

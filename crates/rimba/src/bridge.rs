@@ -1,6 +1,6 @@
 //! The contract between the Svelte interface and Rust.
 //!
-//! Only Rimba's own views (sidebar, drop zone, command bar, toast, hint, Box) may call it: the scheme handler refuses
+//! Only Rimba's own views (sidebar, drop zone, command bar, toast, hint, Box, Settings) may call it: the scheme handler refuses
 //! any other browser (see `scheme.rs`).
 //!
 //! Interface to Rust: `fetch("rimba://ui/_bridge/<cmd>?<query>", { method: "POST" })`.
@@ -197,6 +197,26 @@ fn dispatch(cmd: &str, query: &str) {
         "shelf.collapse" => {
             crate::box_store::set_shelf_collapsed(param(query, "on").as_deref() == Some("1"))
         }
+        "settings.get" => crate::settingsview::get(),
+        "settings.open" => crate::settingsview::open(),
+        "settings.close" => {
+            crate::settingsview::close(param(query, "back").as_deref() != Some("0"))
+        }
+        "settings.set" => crate::settingsview::set(
+            &param(query, "key").unwrap_or_default(),
+            &param(query, "value").unwrap_or_default(),
+        ),
+        "settings.allow_add" => {
+            crate::settingsview::allow_add(&param(query, "host").unwrap_or_default())
+        }
+        "settings.allow_remove" => {
+            crate::settingsview::allow_remove(&param(query, "host").unwrap_or_default())
+        }
+        "settings.scan" => crate::settingsview::scan(),
+        "settings.import" => {
+            crate::settingsview::import(&param(query, "browser").unwrap_or_default())
+        }
+        "settings.clear" => crate::settingsview::clear(&param(query, "what").unwrap_or_default()),
         "hint.save" => crate::hint::save(),
         "hint.hold" => crate::hint::hold(),
         "hint.leave" => crate::hint::leave(),
@@ -325,6 +345,6 @@ pub fn normalize_url(input: &str) -> String {
         format!("https://{t}")
     } else {
         let q = CefString::from(&uriencode(Some(&CefString::from(t)), 0)).to_string();
-        format!("https://duckduckgo.com/?q={q}")
+        crate::settingsview::search_url(&q)
     }
 }

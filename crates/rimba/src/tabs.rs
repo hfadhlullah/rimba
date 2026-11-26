@@ -1024,6 +1024,24 @@ pub fn refocus() {
     if views::with_ui(|ui| ui.cmd_open) {
         return;
     }
+    // Settings owns the keyboard while it is open.
+    let settings = views::with_ui(|ui| {
+        ui.settings_open
+            .then(|| (ui.settings_win.clone(), ui.settings_view.clone()))
+    });
+    if let Some((sw, sv)) = settings {
+        if let Some(sw) = sw {
+            sw.activate();
+        }
+        if let Some(sv) = sv {
+            sv.request_focus();
+        }
+        views::raise_above_box();
+        for ms in [60, 200] {
+            crate::bridge::post_ui_delayed(ms, views::raise_above_box);
+        }
+        return;
+    }
     // The Box owns the keyboard while it is open.
     let boxed = views::with_ui(|ui| {
         ui.box_open
@@ -1140,11 +1158,13 @@ pub fn activate(id: u32) {
         return;
     };
     if active_id() == Some(id) && views::shown_tab() == Some(id) {
-        // The tab is shown already: if the Box is over it, this is the way back.
+        // The tab is shown already: if the Box or Settings is over it, this is the way back.
+        crate::settingsview::dismiss();
         crate::boxview::close(true);
         return;
     }
     crate::boxview::dismiss();
+    crate::settingsview::dismiss();
     with_tabs(|t| t.activate_started = Some(Instant::now()));
     match window {
         Some(w) => present(&w, view.as_ref(), Some(id)),
@@ -1359,6 +1379,7 @@ pub enum Action {
     Pin,
     SavePage,
     Box,
+    Settings,
     Quit,
 }
 
@@ -1409,6 +1430,7 @@ pub fn run(action: Action) {
         Action::Pin => views::toggle_pin(),
         Action::SavePage => crate::box_store::save_page(),
         Action::Box => crate::boxview::toggle(),
+        Action::Settings => crate::settingsview::toggle(),
         Action::Quit => quit(),
     }
 }
@@ -1439,6 +1461,7 @@ pub fn shortcut_table() -> Vec<(Action, i32, bool, bool, bool)> {
         (Action::Pin, 0x53, false, true, false),
         (Action::SavePage, 0x44, false, true, false),
         (Action::Box, 0x42, false, true, false),
+        (Action::Settings, 0xBC, false, true, false),
         (Action::Quit, 0x51, false, true, false),
     ];
     for n in 0..8usize {

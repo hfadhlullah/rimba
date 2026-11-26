@@ -62,6 +62,10 @@ pub struct Ui {
     pub box_view: Option<BrowserView>,
     pub box_win: Option<Window>,
     pub box_open: bool,
+    /// The Settings window and page; `settings_open` while it is shown over the tab window.
+    pub settings_view: Option<BrowserView>,
+    pub settings_win: Option<Window>,
+    pub settings_open: bool,
     pub expanded: bool,
     pub pinned: bool,
     pub drop_visible: bool,
@@ -376,7 +380,7 @@ fn hint_rect(ui: &Ui) -> Rect {
 /// Whether the hint may show now: not in fullscreen or minimised, not during a drag, not with the
 /// command bar open.
 fn hint_allowed(ui: &Ui) -> bool {
-    overlays_allowed(ui) && !ui.drop_visible && !ui.cmd_open && !ui.box_open
+    overlays_allowed(ui) && !ui.drop_visible && !ui.cmd_open && !ui.box_open && !ui.settings_open
 }
 
 /// Keep a shown hint on the tab window; one that may not show any more is withdrawn.
@@ -442,6 +446,63 @@ fn box_rect(ui: &Ui) -> Rect {
         y: b.y,
         width: (b.width - ui.push).max(1),
         height: b.height,
+    }
+}
+
+/// Keep an open Settings window on the tab window; one whose tab window went fullscreen or
+/// minimised closes.
+fn place_settings(ui: &Ui) {
+    if !ui.settings_open {
+        return;
+    }
+    let Some(sw) = &ui.settings_win else { return };
+    if !overlays_allowed(ui) {
+        crate::bridge::post_ui(|| crate::settingsview::close(false));
+        return;
+    }
+    let rect = box_rect(ui);
+    sw.set_bounds(Some(&rect));
+    crate::platform::place_window(sw, &rect);
+}
+
+/// Map Settings over the tab window and give it the keyboard. False when it cannot be shown.
+pub fn show_settings() -> bool {
+    let shown = with_ui(|ui| {
+        if !overlays_allowed(ui) {
+            return None;
+        }
+        let win = ui.settings_win.clone()?;
+        ui.settings_open = true;
+        Some((win, ui.settings_view.clone(), box_rect(ui)))
+    });
+    let Some((win, view, rect)) = shown else {
+        return false;
+    };
+    win.show();
+    crate::platform::set_skip_taskbar(&win, true);
+    crate::platform::set_above(&win, true);
+    win.set_bounds(Some(&rect));
+    crate::platform::place_window(&win, &rect);
+    win.bring_to_top();
+    win.activate();
+    if let Some(view) = view {
+        view.request_focus();
+        if let Some(h) = view.browser().and_then(|b| b.host()) {
+            h.set_focus(1);
+        }
+    }
+    layout();
+    raise_above_box();
+    true
+}
+
+pub fn hide_settings_window() {
+    let sw = with_ui(|ui| {
+        ui.settings_open = false;
+        ui.settings_win.clone()
+    });
+    if let Some(w) = sw {
+        w.hide();
     }
 }
 
@@ -558,6 +619,7 @@ pub fn layout() {
         place_toast(ui);
         place_hint(ui);
         place_box(ui);
+        place_settings(ui);
         (
             ui.sidebar.clone().map(|v| {
                 (
@@ -854,6 +916,30 @@ pub fn emit_box(name: &str, json: &str) {
     }
 }
 
+pub fn emit_settings(name: &str, json: &str) {
+    if let Some(view) = with_ui(|ui| ui.settings_view.clone()) {
+        emit(&view, name, json);
+    }
+}
+
+/// Send an event to every one of Rimba's own views (a setting changed).
+pub fn emit_overlays(name: &str, json: &str) {
+    let views = with_ui(|ui| {
+        [
+            ui.sidebar.clone(),
+            ui.drop.clone(),
+            ui.cmd.clone(),
+            ui.toast.clone(),
+            ui.hint.clone(),
+            ui.box_view.clone(),
+            ui.settings_view.clone(),
+        ]
+    });
+    for v in views.into_iter().flatten() {
+        emit(&v, name, json);
+    }
+}
+
 pub fn emit_hint(name: &str, json: &str) {
     if let Some(view) = with_ui(|ui| ui.hint.clone()) {
         emit(&view, name, json);
@@ -890,6 +976,7 @@ pub fn set_active(window: Option<&Window>, page: Option<&BrowserView>, id: Optio
     crate::hint::hide();
     // Another tab is shown: the Box leaves (the tab's own refocus gives the keyboard back).
     crate::boxview::dismiss();
+    crate::settingsview::dismiss();
     with_ui(|ui| {
         ui.window = window.cloned();
         ui.page = page.cloned();
@@ -1084,7 +1171,7 @@ wrap_resource_request_handler! {
     impl ResourceRequestHandler {
         fn on_before_resource_load(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             _callback: Option<&mut Callback>,
@@ -1102,6 +1189,16 @@ wrap_resource_request_handler! {
                 return ReturnValue::CONTINUE; // never block the page the user typed
             }
             let source = frame.map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
+            // Settings: blocking is off, or off on this page's site (the tab's own address,
+            // not that of an ad frame inside it).
+            let page = browser
+                .and_then(|b| b.main_frame())
+                .map(|f| CefString::from(&f.url()).to_string())
+                .filter(|u| !u.is_empty())
+                .unwrap_or_else(|| source.clone());
+            if crate::settingsview::adblock_skips(&page) {
+                return ReturnValue::CONTINUE;
+            }
             if blocker.check(&url, &source, kind_name) == rimba_adblock::Decision::Block {
                 let n = blocker.blocked();
                 eprintln!("[adblock] blocked #{n} {kind_name} {url}");
@@ -1495,7 +1592,7 @@ wrap_keyboard_handler! {
                 return 0;
             }
             match crate::tabs::action_for_key(event) {
-                Some(a @ (crate::tabs::Action::NewTab | crate::tabs::Action::EditAddress | crate::tabs::Action::Quit)) => {
+                Some(a @ (crate::tabs::Action::NewTab | crate::tabs::Action::EditAddress | crate::tabs::Action::Quit | crate::tabs::Action::Settings)) => {
                     crate::bridge::post_ui(move || crate::tabs::dispatch(a));
                     1
                 }
@@ -1529,7 +1626,7 @@ wrap_keyboard_handler! {
                     crate::bridge::post_ui(|| crate::boxview::close(true));
                     1
                 }
-                Some(a @ (Action::NewTab | Action::EditAddress | Action::Quit | Action::Next | Action::Prev | Action::Nth(_))) => {
+                Some(a @ (Action::NewTab | Action::EditAddress | Action::Quit | Action::Next | Action::Prev | Action::Nth(_) | Action::Settings)) => {
                     crate::bridge::post_ui(move || crate::tabs::dispatch(a));
                     1
                 }
@@ -1545,6 +1642,48 @@ wrap_client! {
     impl Client {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(OverlayLifeSpanHandler::new()) }
         fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(BoxKeyboardHandler::new()) }
+    }
+}
+
+// Settings takes the same few shortcuts as the Box: Ctrl+, Ctrl+W leave it, Ctrl+T, Ctrl+L,
+// Ctrl+Tab and Ctrl+1..9 do what they do anywhere, Ctrl+Q quits.
+wrap_keyboard_handler! {
+    struct SettingsKeyboardHandler;
+
+    impl KeyboardHandler {
+        fn on_pre_key_event(
+            &self,
+            _browser: Option<&mut Browser>,
+            event: Option<&KeyEvent>,
+            _os_event: Option<&mut sys::XEvent>,
+            _is_keyboard_shortcut: Option<&mut i32>,
+        ) -> i32 {
+            let Some(event) = event else { return 0 };
+            if event.type_ != KeyEventType::RAWKEYDOWN {
+                return 0;
+            }
+            use crate::tabs::Action;
+            match crate::tabs::action_for_key(event) {
+                Some(Action::CloseTab | Action::Settings) => {
+                    crate::bridge::post_ui(|| crate::settingsview::close(true));
+                    1
+                }
+                Some(a @ (Action::NewTab | Action::EditAddress | Action::Quit | Action::Next | Action::Prev | Action::Nth(_) | Action::Box)) => {
+                    crate::bridge::post_ui(move || crate::tabs::dispatch(a));
+                    1
+                }
+                _ => 0,
+            }
+        }
+    }
+}
+
+wrap_client! {
+    pub struct SettingsClient;
+
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(OverlayLifeSpanHandler::new()) }
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(SettingsKeyboardHandler::new()) }
     }
 }
 
@@ -1659,6 +1798,7 @@ pub(crate) fn create_overlay_view(kind: Overlay) -> Option<BrowserView> {
         Overlay::Cmd => CmdClient::new(),
         Overlay::Drop => DropClient::new(),
         Overlay::Box => BoxClient::new(),
+        Overlay::Settings => SettingsClient::new(),
         _ => OverlayClient::new(),
     };
     let mut delegate = ChromeBrowserViewDelegate::new(RuntimeStyle::ALLOY);
@@ -1708,6 +1848,10 @@ pub fn overlay_window_ready(kind: Overlay, window: Window, view: Option<BrowserV
             ui.box_win = Some(window);
             ui.box_view = view;
         }
+        Overlay::Settings => {
+            ui.settings_win = Some(window);
+            ui.settings_view = view;
+        }
     });
 }
 
@@ -1720,6 +1864,7 @@ pub enum Overlay {
     Toast,
     Hint,
     Box,
+    Settings,
 }
 
 impl Overlay {
@@ -1731,13 +1876,14 @@ impl Overlay {
             Overlay::Toast => "toast",
             Overlay::Hint => "hint",
             Overlay::Box => "box",
+            Overlay::Settings => "settings",
         }
     }
 }
 
 /// Close the overlay windows (at quit).
 pub fn close_overlays() {
-    let (a, b, c, d, e, f) = with_ui(|ui| {
+    let (a, b, c, d, e, f, g) = with_ui(|ui| {
         (
             ui.sidebar_win.take(),
             ui.drop_win.take(),
@@ -1745,9 +1891,10 @@ pub fn close_overlays() {
             ui.toast_win.take(),
             ui.hint_win.take(),
             ui.box_win.take(),
+            ui.settings_win.take(),
         )
     });
-    for w in [a, b, c, d, e, f].into_iter().flatten() {
+    for w in [a, b, c, d, e, f, g].into_iter().flatten() {
         w.close();
     }
 }

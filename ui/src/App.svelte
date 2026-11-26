@@ -5,8 +5,9 @@
   import Toast from './lib/Toast.svelte';
   import Hint from './lib/Hint.svelte';
   import BoxPage from './lib/BoxPage.svelte';
+  import SettingsPage from './lib/SettingsPage.svelte';
 
-  // One bundle, six overlay views: Rimba opens rimba://ui/index.html#sidebar, #dropzone, #cmdbar, #toast, #hint or #box.
+  // One bundle, seven overlay views: Rimba opens rimba://ui/index.html#sidebar, #dropzone, #cmdbar, #toast, #hint, #box or #settings.
   const route = location.hash.replace('#', '');
 </script>
 
@@ -20,6 +21,8 @@
   <Hint />
 {:else if route === 'box'}
   <BoxPage />
+{:else if route === 'settings'}
+  <SettingsPage />
 {:else}
   <Sidebar />
 {/if}

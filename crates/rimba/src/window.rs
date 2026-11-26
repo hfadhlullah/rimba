@@ -170,7 +170,7 @@ wrap_window_delegate! {
             }
             use crate::tabs::Action;
             match crate::tabs::action_for_key(event) {
-                Some(a @ (Action::NewTab | Action::EditAddress | Action::Reopen | Action::Pin | Action::Quit)) => {
+                Some(a @ (Action::NewTab | Action::EditAddress | Action::Reopen | Action::Pin | Action::Settings | Action::Quit)) => {
                     crate::bridge::post_ui(move || crate::tabs::dispatch(a));
                     1
                 }
@@ -211,7 +211,7 @@ wrap_window_delegate! {
                 views::Overlay::Cmd => Size { width: 640, height: 120 },
                 views::Overlay::Toast => Size { width: 380, height: 52 },
                 views::Overlay::Hint => Size { width: views::HINT_W, height: 72 },
-                views::Overlay::Box => Size { width: 1280, height: 800 },
+                views::Overlay::Box | views::Overlay::Settings => Size { width: 1280, height: 800 },
             }
         }
     }
@@ -236,6 +236,7 @@ wrap_window_delegate! {
                 views::Overlay::Toast => "Rimba toast",
                 views::Overlay::Hint => "Rimba hint",
                 views::Overlay::Box => "Rimba Box",
+                views::Overlay::Settings => "Rimba Settings",
             })));
             // Never listed: not in the taskbar, not in the pager.
             crate::platform::set_skip_taskbar(window, true);
@@ -268,6 +269,7 @@ pub fn create_overlay_windows() {
         views::Overlay::Toast,
         views::Overlay::Hint,
         views::Overlay::Box,
+        views::Overlay::Settings,
     ] {
         let Some(view) = views::create_overlay_view(kind) else {
             continue;
@@ -337,6 +339,7 @@ pub fn open_main_window() {
         crate::app::DEFAULT_URL,
     );
     crate::box_store::init();
+    crate::settingsview::load();
     views::with_ui(|ui| ui.pinned = startup.pinned);
     create_overlay_windows();
     match &startup.active {

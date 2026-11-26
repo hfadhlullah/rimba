@@ -71,13 +71,13 @@ try {
   await bridge('fav.add'); await sleep(1000);
   await quit(h);
   const before = { tabs: count('tabs'), history: count('history'), favorites: count('favorites') };
-  dbExec(data, 'DROP TABLE box_items; DROP TABLE collections; PRAGMA user_version = 3;');
+  dbExec(data, 'DROP TABLE box_items; DROP TABLE collections; DROP TABLE settings; DROP TABLE adblock_allow; PRAGMA user_version = 3;');
   check('G-12 setup: the database is a phase 4 one (schema 3, no Box tables)', dbRows(data, 'PRAGMA user_version')[0][0] === 3 && dbRows(data, "SELECT count(*) FROM sqlite_master WHERE name IN ('box_items','collections')")[0][0] === 0 && before.tabs >= 2 && before.favorites === 1 && before.history >= 3, JSON.stringify(before));
   h = startRimba({ data, args: [], env, log: join(data, 'run2.log') });
   await until(async () => (await sidebarTabs()).length >= before.tabs, 'the restored tabs', 20000);
   await sleep(2000);
   const after = { tabs: count('tabs'), history: count('history'), favorites: count('favorites') };
-  check('G-12 the upgrade to schema 4 keeps the tabs, history and favorites', dbRows(data, 'PRAGMA user_version')[0][0] === 4 && after.tabs === before.tabs && after.history >= before.history && after.favorites === before.favorites, `${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
+  check('G-12 the upgrade to schema 5 keeps the tabs, history and favorites', dbRows(data, 'PRAGMA user_version')[0][0] === 5 && after.tabs === before.tabs && after.history >= before.history && after.favorites === before.favorites, `${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
   check('G-12 ...and the Box tables are there, empty', count('box_items') === 0 && count('collections') === 0);
   check('G-12 ...and the browser shows its tabs and favorite as before', (await sidebarTabs()).length === before.tabs && (await cdp('#sidebar', `document.querySelectorAll('.favs [data-fav]').length`)) === 1);
 

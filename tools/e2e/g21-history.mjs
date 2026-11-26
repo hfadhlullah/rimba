@@ -61,7 +61,7 @@ try {
   await until(async () => (await sidebarTabs()).some((t) => t.active), 'the active row', 15000);
   check('G-08 a phase 2 database opens: all three tabs are restored, the middle one active', (await sidebarTabs()).map((t) => t.title + (t.active ? '*' : '')).join() === 'Tab P1,Tab P2*,Tab P3', JSON.stringify((await sidebarTabs()).map((t) => t.title)));
   await sleep(1500);
-  check('G-08 the schema is now 4, with the history table', JSON.stringify(py(db, 'pragma user_version')) === '[[4]]' && py(db, "select count(*) from sqlite_master where name in ('history','history_fts')")[0][0] === 2);
+  check('G-08 the schema is now 5, with the history table', JSON.stringify(py(db, 'pragma user_version')) === '[[5]]' && py(db, "select count(*) from sqlite_master where name in ('history','history_fts')")[0][0] === 2);
   check('G-08 the saved tabs are still in the file', py(db, 'select count(*) from tabs')[0][0] === 3, JSON.stringify(py(db, 'select position, url from tabs')));
 
   // ===== G-05 / G-06: visit pages =====
@@ -159,7 +159,7 @@ try {
   h = startRimba({ data: bad2, args: ['http://localhost:8141/b.html'] });
   await sleep(6000);
   const aside = readdirSync(join(bad2, 'rimba')).filter((f) => f.includes('.damaged-'));
-  check('G-08 a corrupt file is moved aside, not deleted, and a fresh database with history is made', aside.length === 1 && readFileSync(join(bad2, 'rimba', aside[0]), 'utf8').startsWith('this is not') && py(join(bad2, 'rimba/rimba.db'), 'pragma user_version')[0][0] === 4, aside.join());
+  check('G-08 a corrupt file is moved aside, not deleted, and a fresh database with history is made', aside.length === 1 && readFileSync(join(bad2, 'rimba', aside[0]), 'utf8').startsWith('this is not') && py(join(bad2, 'rimba/rimba.db'), 'pragma user_version')[0][0] === 5, aside.join());
   check('G-05 the fresh database already records the page that loaded', py(join(bad2, 'rimba/rimba.db'), 'select count(*) from history')[0][0] >= 1);
   await stopRimba(h);
   void countBefore;

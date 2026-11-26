@@ -50,6 +50,7 @@ enum Write {
         url: String,
         title: String,
     },
+    Clear,
 }
 
 struct Query {
@@ -82,6 +83,7 @@ pub fn start_history(path: &Path) {
                         at,
                     } => h.record_visit(url, title, *typed, *at),
                     Write::Title { url, title } => h.set_title(url, title),
+                    Write::Clear => h.clear(),
                 };
                 match result {
                     Ok(()) if debug() => match job {
@@ -91,6 +93,7 @@ pub fn start_history(path: &Path) {
                         Write::Title { url, title } => {
                             eprintln!("[history] title {url} = {title:?}")
                         }
+                        Write::Clear => eprintln!("[history] cleared"),
                     },
                     Ok(()) => {}
                     // Only the first failure of a run is logged.
@@ -182,6 +185,13 @@ pub fn record_visit(url: &str, title: &str, typed: bool) {
     }
 }
 
+/// Settings: delete all history (the worker does it, after the writes already queued).
+pub fn clear_history() {
+    if let Some(tx) = WRITER.lock().unwrap().as_ref() {
+        let _ = tx.send(Write::Clear);
+    }
+}
+
 /// The title of a page already recorded arrived or changed.
 pub fn set_title(url: &str, title: &str) {
     if let Some(tx) = WRITER.lock().unwrap().as_ref() {
@@ -227,6 +237,8 @@ pub fn open(mode: Mode) {
             prefill,
             pinned,
             can_fav,
+            fav_in_bar: crate::settingsview::fav_in_bar(),
+            engine: crate::settingsview::engine_name(),
         }),
     );
     // The window is shown when the page has rendered and reported its height (`size`), so the
@@ -360,6 +372,11 @@ pub fn action(name: &str) {
     if name == "save" {
         close(true);
         return crate::box_store::save_page();
+    }
+    if name == "settings" {
+        // Settings takes the keyboard itself.
+        close(false);
+        return crate::settingsview::open();
     }
     if name == "box" {
         // The Box takes the keyboard itself.

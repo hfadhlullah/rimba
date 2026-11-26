@@ -1,0 +1,532 @@
+//! Settings: a trusted overlay window (route `#settings`) laid over the shown tab's page, built
+//! the way the Box is: created hidden at start, shown on demand (Ctrl+, the sidebar's gear, or
+//! "Open settings" in the command bar), outside the tab list, the session and the taskbar. Esc,
+//! Ctrl+W or Ctrl+, leave it, and it closes by itself when another tab is shown.
+//!
+//! The values live in the database (`rimba-store`, `settings.rs`) and in `STATE` here, which
+//! any thread may read (the scheme handler paints the theme into each page it serves; the ad
+//! blocker asks `adblock_skips` for every request). A change is checked, saved, stored in
+//! `STATE`, applied and sent to every view of Rimba as `settings.changed`.
+//!
+//! Only Rimba's own views reach `settings.*` (the scheme handler checks the calling browser).
+//! Values are checked here and in the store; nothing the page sends becomes a path or a command.
+
+use std::sync::Mutex;
+
+use crate::import::{self, Browser};
+use crate::messages::{
+    self, Empty, EngineInfo, ImportBrowser, ImportProfile, ImportScan, SettingsNote, SettingsState,
+};
+use crate::{bridge, tabs, toast, views};
+use cef::*;
+
+/// `(id, name, address that a search is appended to)`. The ids are the store's `ENGINES`.
+pub const ENGINES: [(&str, &str, &str); 4] = [
+    ("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q="),
+    ("google", "Google", "https://www.google.com/search?q="),
+    (
+        "brave",
+        "Brave Search",
+        "https://search.brave.com/search?q=",
+    ),
+    (
+        "startpage",
+        "Startpage",
+        "https://www.startpage.com/do/search?q=",
+    ),
+];
+
+#[derive(Clone)]
+struct State {
+    theme: String,
+    search: String,
+    adblock: bool,
+    fav_in_bar: bool,
+    allow: Vec<String>,
+}
+
+static STATE: Mutex<State> = Mutex::new(State {
+    theme: String::new(),
+    search: String::new(),
+    adblock: true,
+    fav_in_bar: true,
+    allow: Vec::new(),
+});
+
+fn state() -> State {
+    let mut s = STATE.lock().unwrap().clone();
+    // Before `load` (and without a database) the defaults apply.
+    if s.theme.is_empty() {
+        s.theme = "system".into();
+    }
+    if s.search.is_empty() {
+        s.search = "duckduckgo".into();
+    }
+    s
+}
+
+/// Read the settings from the database (once the store is open).
+pub fn load() {
+    let Some((all, allow)) = tabs::with_store(|s| {
+        (
+            s.settings_all().unwrap_or_default(),
+            s.allow_list().unwrap_or_default(),
+        )
+    }) else {
+        return;
+    };
+    let mut st = STATE.lock().unwrap();
+    for (k, v) in all {
+        match k.as_str() {
+            "theme" => st.theme = v,
+            "search" => st.search = v,
+            "adblock" => st.adblock = v == "1",
+            "fav_in_bar" => st.fav_in_bar = v == "1",
+            _ => {}
+        }
+    }
+    st.allow = allow;
+    eprintln!(
+        "[settings] theme={} search={} adblock={} fav_in_bar={} allow={}",
+        st.theme,
+        st.search,
+        st.adblock,
+        st.fav_in_bar,
+        st.allow.len()
+    );
+}
+
+pub fn theme() -> String {
+    state().theme
+}
+
+pub fn fav_in_bar() -> bool {
+    state().fav_in_bar
+}
+
+pub fn engine_name() -> String {
+    let id = state().search;
+    ENGINES
+        .iter()
+        .find(|e| e.0 == id)
+        .map_or("DuckDuckGo", |e| e.1)
+        .to_string()
+}
+
+/// The address of a search for `encoded` (already percent-encoded) with the chosen engine.
+pub fn search_url(encoded: &str) -> String {
+    let id = state().search;
+    let base = ENGINES
+        .iter()
+        .find(|e| e.0 == id)
+        .map_or(ENGINES[0].2, |e| e.2);
+    format!("{base}{encoded}")
+}
+
+/// True when a request from a page at `page_url` is not to be checked: blocking is off, or the
+/// page's site (or a site above it, `example.com` for `news.example.com`) is in the list.
+pub fn adblock_skips(page_url: &str) -> bool {
+    let st = STATE.lock().unwrap();
+    if !st.adblock {
+        return true;
+    }
+    if st.allow.is_empty() {
+        return false;
+    }
+    let host = rimba_store::host_of(page_url);
+    host_allowed(&st.allow, &host)
+}
+
+fn host_allowed(allow: &[String], host: &str) -> bool {
+    !host.is_empty()
+        && allow
+            .iter()
+            .any(|a| host == a || host.ends_with(&format!(".{a}")))
+}
+
+fn current_site() -> String {
+    tabs::active_url()
+        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+        .map(|u| rimba_store::host_of(&u))
+        .unwrap_or_default()
+}
+
+fn state_json() -> String {
+    let st = state();
+    messages::to_json(&SettingsState {
+        theme: st.theme,
+        search: st.search,
+        adblock: st.adblock,
+        fav_in_bar: st.fav_in_bar,
+        allow: st.allow,
+        engines: ENGINES
+            .iter()
+            .map(|e| EngineInfo {
+                id: e.0.into(),
+                name: e.1.into(),
+            })
+            .collect(),
+        site: current_site(),
+    })
+}
+
+/// Send every setting to every view of Rimba.
+fn emit_all() {
+    views::emit_overlays("settings.changed", &state_json());
+}
+
+/// `settings.get`: the Settings page asks for the values.
+pub fn get() {
+    views::emit_settings("settings.changed", &state_json());
+}
+
+fn db<R>(
+    what: &str,
+    f: impl FnOnce(&rimba_store::Store) -> Result<R, rimba_store::Error>,
+) -> Option<R> {
+    match tabs::with_store(f) {
+        Some(Ok(v)) => Some(v),
+        Some(Err(e)) => {
+            eprintln!("[settings] cannot {what}: {e}");
+            None
+        }
+        None => {
+            eprintln!("[settings] cannot {what}: no database");
+            None
+        }
+    }
+}
+
+/// `settings.set`: one value, checked, saved and applied at once.
+pub fn set(key: &str, value: &str) {
+    if !rimba_store::setting_valid(key, value) {
+        return eprintln!("[settings] refused {key}={value:?}");
+    }
+    if db("save the setting", |s| s.setting_set(key, value)).is_none() {
+        return toast::show("Couldn't save that setting", None);
+    }
+    {
+        let mut st = STATE.lock().unwrap();
+        match key {
+            "theme" => st.theme = value.into(),
+            "search" => st.search = value.into(),
+            "adblock" => st.adblock = value == "1",
+            "fav_in_bar" => st.fav_in_bar = value == "1",
+            _ => {}
+        }
+    }
+    eprintln!("[settings] {key}={value}");
+    emit_all();
+}
+
+/// `settings.allow_add`: blocking is off on this site from now on.
+pub fn allow_add(host: &str) {
+    let Some(h) = rimba_store::clean_host(host) else {
+        return eprintln!("[settings] refused the site {host:?}");
+    };
+    if db("save the site", |s| s.allow_add(&h)).is_none() {
+        return toast::show("Couldn't save that site", None);
+    }
+    {
+        let mut st = STATE.lock().unwrap();
+        if !st.allow.contains(&h) {
+            st.allow.push(h.clone());
+            st.allow.sort();
+        }
+    }
+    eprintln!("[settings] allow {h}");
+    emit_all();
+}
+
+pub fn allow_remove(host: &str) {
+    let h = host.trim().to_ascii_lowercase();
+    if db("remove the site", |s| s.allow_remove(&h)).is_none() {
+        return;
+    }
+    STATE.lock().unwrap().allow.retain(|a| *a != h);
+    eprintln!("[settings] unallow {h}");
+    emit_all();
+}
+
+// ------------------------------------------------------------------ the window
+
+pub fn is_open() -> bool {
+    views::with_ui(|ui| ui.settings_open)
+}
+
+/// Show Settings.
+pub fn open() {
+    let ready = views::with_ui(|ui| ui.settings_win.is_some() && ui.settings_view.is_some());
+    if !ready {
+        return;
+    }
+    // The Box, the command bar and Settings do not stack.
+    crate::boxview::dismiss();
+    crate::cmdbar::close(false);
+    // Tell the page first: it renders while the window is being mapped.
+    get();
+    views::emit_settings("settings.open", &messages::to_json(&Empty {}));
+    if !views::show_settings() {
+        return;
+    }
+    eprintln!("[settings] opened");
+}
+
+/// Ctrl+,: open Settings, or leave it when it is open.
+pub fn toggle() {
+    if is_open() {
+        close(true);
+    } else {
+        open();
+    }
+}
+
+/// Leave Settings. `return_focus` gives the keyboard back to the page.
+pub fn close(return_focus: bool) {
+    if !dismiss() {
+        return;
+    }
+    eprintln!("[settings] closed");
+    if return_focus {
+        tabs::refocus();
+        bridge::post_ui_delayed(80, tabs::refocus);
+    }
+}
+
+/// Hide Settings without touching the keyboard (another tab is being shown). False when it was
+/// not open.
+pub fn dismiss() -> bool {
+    let was_open = views::with_ui(|ui| std::mem::replace(&mut ui.settings_open, false));
+    if !was_open {
+        return false;
+    }
+    views::hide_settings_window();
+    true
+}
+
+// ------------------------------------------------------------------ privacy
+
+fn note(what: &str, text: &str) {
+    views::emit_settings(
+        "settings.note",
+        &messages::to_json(&SettingsNote {
+            what: what.into(),
+            text: text.into(),
+        }),
+    );
+}
+
+/// `settings.clear`: history, cookies or cache. The page has asked the person first.
+pub fn clear(what: &str) {
+    match what {
+        "history" => {
+            crate::cmdbar::clear_history();
+            note("history", "History cleared.");
+        }
+        "cookies" => {
+            let manager = cookie_manager_get_global_manager(None);
+            let ok = manager
+                .as_ref()
+                .is_some_and(|m| m.delete_cookies(None, None, None) == 1);
+            eprintln!("[settings] cookies cleared ok={ok}");
+            note(
+                "cookies",
+                if ok {
+                    "Cookies cleared."
+                } else {
+                    "Couldn't clear cookies."
+                },
+            );
+        }
+        "cache" => {
+            // `RequestContext::clear_http_cache` crashes the browser process a moment later in
+            // this CEF build (SIGSEGV), so the cache is cleared with the DevTools command that
+            // does the same, sent to the Settings page's own browser.
+            let host = views::with_ui(|ui| ui.settings_view.clone())
+                .and_then(|v| v.browser())
+                .and_then(|b| b.host());
+            let ok = host.is_some_and(|h| {
+                h.execute_dev_tools_method(
+                    0,
+                    Some(&CefString::from("Network.clearBrowserCache")),
+                    None,
+                ) == 1
+            });
+            eprintln!("[settings] cache cleared ok={ok}");
+            note(
+                "cache",
+                if ok {
+                    "Cache cleared."
+                } else {
+                    "Couldn't clear the cache."
+                },
+            );
+        }
+        other => eprintln!("[settings] unknown clear: {other}"),
+    }
+}
+
+// ------------------------------------------------------------------ import
+
+fn tmp_dir() -> std::path::PathBuf {
+    crate::app::data_dir().join(format!("import-tmp-{}", std::process::id()))
+}
+
+/// What each profile holds, read off the UI thread.
+fn scan_now() -> Vec<ImportBrowser> {
+    let sources = import::find_sources(&import::home());
+    let mut out: Vec<ImportBrowser> = Vec::new();
+    for src in sources {
+        let (count, broken) = match import::read(&src, &tmp_dir()) {
+            Ok(v) => (v.len() as u32, false),
+            Err(e) => {
+                eprintln!("[import] cannot read {}: {e}", src.file.display());
+                (0, true)
+            }
+        };
+        let b = match out.iter_mut().find(|b| b.id == src.browser.id()) {
+            Some(b) => b,
+            None => {
+                out.push(ImportBrowser {
+                    id: src.browser.id().into(),
+                    name: src.browser.name().into(),
+                    profiles: Vec::new(),
+                    total: 0,
+                });
+                out.last_mut().unwrap()
+            }
+        };
+        b.total += count;
+        b.profiles.push(ImportProfile {
+            name: src.profile,
+            count,
+            broken,
+        });
+    }
+    out
+}
+
+/// `settings.scan`: look for browsers to import from.
+pub fn scan() {
+    let _ = std::thread::Builder::new()
+        .name("import-scan".into())
+        .spawn(|| {
+            let browsers = scan_now();
+            bridge::post_ui(move || {
+                views::emit_settings(
+                    "settings.imports",
+                    &messages::to_json(&ImportScan { browsers }),
+                );
+            });
+        });
+}
+
+/// `settings.import`: every profile of one browser into its collection in the Box.
+pub fn import(browser: &str) {
+    let Some(browser) = Browser::from_id(browser) else {
+        return eprintln!("[import] unknown browser {browser:?}");
+    };
+    let what = format!("import-{}", browser.id());
+    let _ = std::thread::Builder::new()
+        .name("import".into())
+        .spawn(move || {
+            let sources: Vec<_> = import::find_sources(&import::home())
+                .into_iter()
+                .filter(|s| s.browser == browser)
+                .collect();
+            let mut links: Vec<(String, String)> = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            let mut unreadable = 0;
+            for src in &sources {
+                match import::read(src, &tmp_dir()) {
+                    // A bookmark in two profiles is imported once.
+                    Ok(v) => links.extend(v.into_iter().filter(|(u, _)| seen.insert(u.clone()))),
+                    Err(e) => {
+                        eprintln!("[import] cannot read {}: {e}", src.file.display());
+                        unreadable += 1;
+                    }
+                }
+            }
+            bridge::post_ui(move || {
+                finish_import(browser, &what, links, sources.len(), unreadable)
+            });
+        });
+}
+
+fn finish_import(
+    browser: Browser,
+    what: &str,
+    links: Vec<(String, String)>,
+    profiles: usize,
+    unreadable: usize,
+) {
+    let name = browser.name();
+    if profiles == 0 {
+        return note(what, &format!("No {name} bookmarks found."));
+    }
+    if links.is_empty() {
+        let text = if unreadable == profiles {
+            format!("Couldn't read the {name} bookmarks. Nothing was imported.")
+        } else {
+            format!("No bookmarks found in {name}.")
+        };
+        return note(what, &text);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let Some(done) = db("import the bookmarks", |s| {
+        s.import_links(&browser.collection(), &links, now)
+    }) else {
+        return note(what, "Couldn't save the bookmarks. Nothing was imported.");
+    };
+    eprintln!(
+        "[import] {name}: added {} skipped {}",
+        done.added, done.skipped
+    );
+    let mut text = if done.skipped > 0 {
+        format!(
+            "Imported {}, skipped {} already there.",
+            done.added, done.skipped
+        )
+    } else {
+        format!("Imported {}.", done.added)
+    };
+    if unreadable > 0 {
+        text.push_str(&if unreadable == 1 {
+            " 1 profile couldn't be read.".to_string()
+        } else {
+            format!(" {unreadable} profiles couldn't be read.")
+        });
+    }
+    note(what, &text);
+    crate::box_store::emit(None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_ids_match_the_store() {
+        let ids: Vec<&str> = ENGINES.iter().map(|e| e.0).collect();
+        assert_eq!(ids, rimba_store::ENGINES);
+        assert!(
+            ENGINES
+                .iter()
+                .all(|e| e.2.starts_with("https://") && e.2.ends_with('='))
+        );
+    }
+
+    #[test]
+    fn a_site_and_its_subdomains_are_allowed_but_not_lookalikes() {
+        let allow = vec!["example.com".to_string(), "127.0.0.1".to_string()];
+        assert!(host_allowed(&allow, "example.com"));
+        assert!(host_allowed(&allow, "news.example.com"));
+        assert!(host_allowed(&allow, "127.0.0.1"));
+        assert!(!host_allowed(&allow, "notexample.com"));
+        assert!(!host_allowed(&allow, "example.com.evil.test"));
+        assert!(!host_allowed(&allow, ""));
+    }
+}

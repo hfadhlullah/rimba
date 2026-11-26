@@ -17,6 +17,7 @@
   import Quote from '@lucide/svelte/icons/quote';
   import Bookmark from '@lucide/svelte/icons/bookmark';
   import File from '@lucide/svelte/icons/file';
+  import SettingsIcon from '@lucide/svelte/icons/settings';
   import { on, send } from './bridge';
   import type { BoxItemInfo, CmdHit, FavInfo, TabInfo } from './messages';
   import { glyphColor, hostOf, letterOf } from './glyph';
@@ -53,7 +54,8 @@
     { name: 'zoom-reset', title: 'Reset zoom', meta: 'Ctrl+0', icon: RotateCcw },
     // The last two, so the empty bar (which shows the first few) is as it was: found by typing "box" or "save".
     { name: 'box', title: 'Open the Box', meta: 'Ctrl+B', icon: Box },
-    { name: 'save', title: 'Save this page', meta: 'Ctrl+D', icon: Inbox }
+    { name: 'save', title: 'Save this page', meta: 'Ctrl+D', icon: Inbox },
+    { name: 'settings', title: 'Open settings', meta: 'Ctrl+,', icon: SettingsIcon }
   ];
 
   // Typing shows up to 4 tabs and 4 saved things; the empty bar's lists are capped by CAPS below.
@@ -74,6 +76,8 @@
   let activeTab = $state<number | null>(null);
   let favs = $state<FavInfo[]>([]);
   let canFav = $state(false);
+  let favInBar = $state(true); // Settings: Favorites in the command bar
+  let engine = $state('DuckDuckGo'); // Settings: the search engine's name
   let history = $state<CmdHit[]>([]);
   let recent = $state<BoxItemInfo[]>([]); // the newest saves (the empty bar)
   let boxHits = $state<BoxItemInfo[]>([]); // what the Box found for the text
@@ -118,7 +122,7 @@
       });
     }
     // Favorites: a row of tiles when the field is empty, matching rows while typing.
-    const favRows = favs
+    const favRows = (favInBar ? favs : [])
       .filter((f) => !typing || matches(words, f.title, f.url, hostOf(f.url)))
       .slice(0, typing ? FAV_ROWS : TILE_ROWS);
     const tiles = !typing && favRows.length > 0;
@@ -222,7 +226,7 @@
         kind: 'search',
         group: null,
         title: `Search the web for “${q}”`,
-        meta: 'DuckDuckGo',
+        meta: engine,
         icon: Search,
         run: () => send('cmd.go', { url: q, mode, typed: '0' })
       });
@@ -352,11 +356,13 @@
     if (shown) reportHeight();
   });
 
-  async function opened(d: { mode: string; prefill: string; pinned: boolean; canFav: boolean }) {
+  async function opened(d: { mode: string; prefill: string; pinned: boolean; canFav: boolean; favInBar: boolean; engine: string }) {
     mode = d.mode === 'here' ? 'here' : 'new';
     prefill = d.prefill;
     pinned = d.pinned;
     canFav = d.canFav;
+    favInBar = d.favInBar;
+    engine = d.engine;
     query = d.prefill;
     history = [];
     boxHits = [];
@@ -390,6 +396,10 @@
     const offs = [
       on('cmd.open', (d) => void opened(d)),
       on('cmd.closed', closed),
+      on('settings.changed', (d) => {
+        favInBar = d.favInBar;
+        engine = d.engines.find((e) => e.id === d.search)?.name ?? engine;
+      }),
       on('favs.list', (d) => (favs = d.favs)),
       on('box.changed', (d) => (recent = d.recent)),
       on('cmd.box', (d) => {

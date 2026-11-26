@@ -66,7 +66,7 @@ fn status_handler(status: i32, mime: &str, stream: StreamReader) -> ResourceHand
     )
 }
 
-/// Browser ids of Rimba's own views (sidebar, drop zone, command bar, toast, hint, Box). Only these may use `rimba://`:
+/// Browser ids of Rimba's own views (sidebar, drop zone, command bar, toast, hint, Box, Settings). Only these may use `rimba://`:
 /// a web page can request any `rimba://` URL with an `<img>` or a `no-cors` fetch, so the
 /// check is on the calling browser, never on the URL.
 static TRUSTED_BROWSERS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
@@ -89,10 +89,22 @@ fn is_trusted(id: i32) -> bool {
     TRUSTED_BROWSERS.lock().is_ok_and(|v| v.contains(&id))
 }
 
-/// What a page (or a typed `rimba://` address) gets instead of the interface. Phase 6 will
-/// add settings pages; those need their own trusted view, not a hole in this check.
+/// What a page (or a typed `rimba://` address) gets instead of the interface. Settings is its
+/// own trusted view (`settingsview.rs`), not a hole in this check.
 const FORBIDDEN_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Not available</title>\
 <p style=\"font:16px system-ui;margin:3rem\">rimba:// pages belong to Rimba's own interface and cannot be opened in a tab.</p>";
+
+/// The page with the chosen theme on `<html>`, so it paints in the right colours from its first
+/// frame. `system` leaves it as it is (the tokens follow the system).
+fn with_theme(bytes: Vec<u8>) -> Vec<u8> {
+    let theme = crate::settingsview::theme();
+    if theme != "light" && theme != "dark" {
+        return bytes;
+    }
+    String::from_utf8_lossy(&bytes)
+        .replacen("<html", &format!("<html data-theme=\"{theme}\""), 1)
+        .into_bytes()
+}
 
 wrap_scheme_handler_factory! {
     struct RimbaSchemeFactory;
@@ -133,6 +145,7 @@ wrap_scheme_handler_factory! {
                 return respond(404, "text/plain", b"not found".to_vec());
             }
             match std::fs::read(ui_root().join(rel)) {
+                Ok(bytes) if rel == "index.html" => respond(200, mime_for(rel), with_theme(bytes)),
                 Ok(bytes) => respond(200, mime_for(rel), bytes),
                 Err(_) => respond(404, "text/plain", b"not found".to_vec()),
             }

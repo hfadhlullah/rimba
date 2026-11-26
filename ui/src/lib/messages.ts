@@ -78,7 +78,11 @@ export type CmdOpen = { mode: string, prefill: string, pinned: boolean,
 /**
  * The shown tab is a normal web page that can become a favorite ("Add to Favorites").
  */
-canFav: boolean, };
+canFav: boolean, 
+/**
+ * Settings: show favorites in the bar, and the name of the search engine.
+ */
+favInBar: boolean, engine: string, };
 
 export type CmdHit = { url: string, title: string, host: string, };
 
@@ -89,6 +93,26 @@ export type Toast = { text: string, kind: string | null, actionId: number | null
 export type AdblockCount = { blocked: number, };
 
 export type FindResult = { count: number, active: number, };
+
+export type EngineInfo = { id: string, name: string, };
+
+export type SettingsState = { theme: string, search: string, adblock: boolean, favInBar: boolean, allow: Array<string>, engines: Array<EngineInfo>, site: string, };
+
+export type ImportProfile = { name: string, count: number, 
+/**
+ * The file could not be read.
+ */
+broken: boolean, };
+
+export type ImportBrowser = { 
+/**
+ * `chrome` or `firefox`.
+ */
+id: string, name: string, profiles: Array<ImportProfile>, total: number, };
+
+export type ImportScan = { browsers: Array<ImportBrowser>, };
+
+export type SettingsNote = { what: string, text: string, };
 
 /** Event name to payload type. */
 export interface Events {
@@ -115,4 +139,8 @@ export interface Events {
   'adblock.count': AdblockCount;
   'drop.show': Empty;
   'drop.hide': Empty;
+  'settings.changed': SettingsState;
+  'settings.open': Empty;
+  'settings.imports': ImportScan;
+  'settings.note': SettingsNote;
 }

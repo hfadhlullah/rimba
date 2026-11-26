@@ -56,15 +56,24 @@ Pictures and copies of dropped files (up to 200 MB each) are kept in `~/.local/s
 private folder next to the database; they work offline and web pages can never read them. Nothing is
 synced or sent anywhere.
 
+Settings: `Ctrl+,` (or the gear in the sidebar's footer, or "Open settings" in the command bar) opens
+Settings over the tab you are on; Esc, `Ctrl+W` or `Ctrl+,` go back. Appearance: System, Light or Dark for
+Rimba's own windows (sites keep following the system). Ad blocking: on or off, and sites where it is off
+(the page you are on is one click away). Search & Box: the search engine (DuckDuckGo, Google, Brave
+Search, Startpage), "Import bookmarks" from Chrome and Firefox into the Box (a collection per browser,
+read from the usual profile folders, never written to; importing twice adds nothing), and Favorites in
+the command bar. Privacy: clear history, cookies or cache, each after a confirm. Every change applies
+at once and is kept in the database; web pages cannot read or change any of it.
+
 ## Layout
 
 | Path | What |
 |---|---|
-| `crates/rimba` | the app: tab windows, overlay windows (sidebar, drop zone, command bar, toast, Save hint, Box), `rimba://` scheme, bridge, drop zone, saving into the Box, extensions |
-| `crates/rimba-store` | SQLite storage (tabs, interface state, favorites, history with a full-text index, the Box's items and collections) |
+| `crates/rimba` | the app: tab windows, overlay windows (sidebar, drop zone, command bar, toast, Save hint, Box, Settings), `rimba://` scheme, bridge, drop zone, saving into the Box, extensions |
+| `crates/rimba-store` | SQLite storage (tabs, interface state, favorites, history with a full-text index, the Box's items and collections, settings) |
 | `crates/rimba-adblock` | network ad blocking on Brave's adblock engine, with tests |
 | `crates/rimba-bench` | the benchmark harness |
-| `ui/` | Svelte interface (sidebar with the Shelf, drop zone, command bar, toast, Save hint, Box), built to `ui/dist` and served from `rimba://ui/` |
+| `ui/` | Svelte interface (sidebar with the Shelf, drop zone, command bar, toast, Save hint, Box, Settings), built to `ui/dist` and served from `rimba://ui/` |
 | `docs/design/` | the approved design guide and tokens |
 | `tools/` | toolbox setup, bundling, filter lists, scripted checks (`tools/e2e`) |
 | `bench/` | sites, results, how the numbers are measured |

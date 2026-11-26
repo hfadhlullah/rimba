@@ -1,6 +1,6 @@
 // G-08: the rimba:// trust check with many tabs: a page in a background tab, and in the active
 // one, calls the bridge with <img> and a no-cors fetch; all refused. The sidebar's own call works.
-import { sleep, cdp, sh, startRimba, stopRimba, logText, until, serve, webPages, bridge, check, sidebarTabs, targets, dbRows, boxWin } from './lib.mjs';
+import { sleep, cdp, sh, startRimba, stopRimba, logText, until, serve, webPages, bridge, check, sidebarTabs, targets, dbRows, boxWin, named } from './lib.mjs';
 const srv = serve(8130);
 const h = startRimba({ args: ['http://localhost:8130/spike3-page.html?name=A&attack=1'] });
 try {
@@ -120,4 +120,32 @@ try {
   await cdp('#sidebar', "fetch('rimba://ui/_bridge/box.show', {method:'POST'}); 1"); await sleep(900);
   check('G-11 a trusted view can still open the Box', !!boxWin());
   await cdp('#sidebar', "fetch('rimba://ui/_bridge/box.close?back=1', {method:'POST'}); 1"); await sleep(400);
+  // ---- phase 6 (G-09): web pages cannot reach Settings, its commands or change a setting
+  const setRows = () => JSON.stringify([dbRows(h.data, 'SELECT key, value FROM settings ORDER BY key'), dbRows(h.data, 'SELECT host FROM adblock_allow')]);
+  const setWin = () => named('Rimba Settings');
+  const setBefore = setRows();
+  const tabsD = (await sidebarTabs()).length;
+  const refusedD = (logText(h).match(/refused a rimba:\/\//g) || []).length;
+  const markD = logText(h).length;
+  const setCalls = ['settings.get', 'settings.open', 'settings.close', 'settings.scan', 'settings.set?key=theme&value=dark', 'settings.set?key=adblock&value=0', 'settings.set?key=search&value=google', 'settings.allow_add?host=evil.test', 'settings.allow_remove?host=evil.test', 'settings.clear?what=history', 'settings.clear?what=cookies', 'settings.clear?what=cache', 'settings.import?browser=chrome', 'settings.import?browser=firefox'];
+  const forgeSet = '(() => { ' + setCalls.map((c) => `fetch('rimba://ui/_bridge/${c}', {method:'POST', mode:'no-cors'}).catch(()=>1); new Image().src='rimba://ui/_bridge/${c}';`).join(' ')
+    + " const f = document.createElement('iframe'); f.src = 'rimba://ui/index.html#settings'; document.body.appendChild(f); const g2 = document.createElement('iframe'); g2.src = 'rimba://ui/_bridge/settings.set?key=theme&value=light'; document.body.appendChild(g2); })(); 1";
+  await cdp('name=B', forgeSet);
+  await cdp('name=A', forgeSet);
+  await sleep(2200);
+  const l6 = logText(h).slice(markD);
+  check('G-09 settings.* calls (fetch, <img>, iframe) from web pages are refused', (logText(h).match(/refused a rimba:\/\//g) || []).length >= refusedD + 2 * setCalls.length && !/\[bridge\] settings\./.test(l6) && !/\[settings\] (opened|theme|search|allow|refused)/.test(l6), `${(logText(h).match(/refused a rimba:\/\//g) || []).length - refusedD} new refusals`);
+  check('G-09 ...no setting changed, Settings is not shown, and no tab changed', setRows() === setBefore && !setWin() && (await sidebarTabs()).length === tabsD, `${setRows()} window ${setWin() || 'not shown'}`);
+  const pageSees = await cdp('name=B', "JSON.stringify([typeof window.rimba, document.documentElement.dataset.theme ?? ''])");
+  check('G-09 a web page has no rimba bridge object and no theme attribute', pageSees === '["undefined",""]', pageSees);
+  // a trusted view: bad values are refused in Rust, good ones work
+  const markE = logText(h).length;
+  for (const q of ['key=theme&value=x', 'key=search&value=x', 'key=adblock&value=2', 'key=fav_in_bar&value=yes', 'key=nope&value=1', 'key=theme&value=']) await cdp('#sidebar', `fetch('rimba://ui/_bridge/settings.set?${q}', {method:'POST'}); 1`);
+  for (const host of ['a%2Fb', 'https%3A%2F%2Fa.test', 'a.test%3A80', '', 'a%20b']) await cdp('#sidebar', `fetch('rimba://ui/_bridge/settings.allow_add?host=${host}', {method:'POST'}); 1`);
+  await sleep(1200);
+  const l7 = logText(h).slice(markE);
+  check('G-09 bad values from a trusted view (theme x, engine x, adblock 2, unknown key, a host with / or : or a space) are refused in Rust and stored nowhere', (l7.match(/\[settings\] refused/g) || []).length === 11 && setRows() === setBefore, `${(l7.match(/\[settings\] refused/g) || []).length} refusals; ${setRows()}`);
+  await cdp('#sidebar', "fetch('rimba://ui/_bridge/settings.set?key=theme&value=dark', {method:'POST'}); 1"); await sleep(700);
+  check('G-09 the sidebar\'s own settings.set still works', JSON.stringify(dbRows(h.data, 'SELECT key, value FROM settings')) === '[["theme","dark"]]', setRows());
+  await cdp('#sidebar', "fetch('rimba://ui/_bridge/settings.set?key=theme&value=system', {method:'POST'}); 1"); await sleep(400);
 } catch (e) { console.log('FAIL script error —', e.message); } finally { await stopRimba(h); srv.close(); }

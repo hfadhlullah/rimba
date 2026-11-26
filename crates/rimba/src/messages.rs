@@ -23,6 +23,9 @@
 //! box.move?id=&to=<collection id>|0 | box.remove?id= | box.file?id= | box.tab?id=
 //! box.newcol?name=&item= | box.rename?id=&name= | box.delcol?id= | cmd.box?id=
 //! hint.save | hint.hold | hint.leave | hint.ready
+//! settings.get | settings.open | settings.close?back=0|1 | settings.set?key=&value=
+//! settings.allow_add?host= | settings.allow_remove?host= | settings.scan | settings.import?browser=chrome|firefox
+//! settings.clear?what=history|cookies|cache
 //! ext.popup | log?msg=
 //! ```
 
@@ -103,6 +106,61 @@ pub struct FavsList {
 pub struct ToastShow {
     pub text: String,
     pub undo: bool,
+}
+
+/// One search engine in Settings.
+#[derive(Serialize, TS, Clone)]
+pub struct EngineInfo {
+    pub id: String,
+    pub name: String,
+}
+
+/// `settings.changed`: every setting, sent to every Rimba view when one changes (and to the
+/// Settings page when it opens). `theme` is `system`, `light` or `dark`; `site` is the host of the
+/// page under the Settings window, or empty.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsState {
+    pub theme: String,
+    pub search: String,
+    pub adblock: bool,
+    pub fav_in_bar: bool,
+    pub allow: Vec<String>,
+    pub engines: Vec<EngineInfo>,
+    pub site: String,
+}
+
+/// One browser profile found for the bookmark import.
+#[derive(Serialize, TS, Clone)]
+pub struct ImportProfile {
+    pub name: String,
+    pub count: u32,
+    /// The file could not be read.
+    pub broken: bool,
+}
+
+/// One browser with bookmarks to import.
+#[derive(Serialize, TS, Clone)]
+pub struct ImportBrowser {
+    /// `chrome` or `firefox`.
+    pub id: String,
+    pub name: String,
+    pub profiles: Vec<ImportProfile>,
+    pub total: u32,
+}
+
+/// `settings.imports`: what the import found (a scan finished).
+#[derive(Serialize, TS)]
+pub struct ImportScan {
+    pub browsers: Vec<ImportBrowser>,
+}
+
+/// `settings.note`: a line for the Settings page. `what` is `import-chrome`, `import-firefox`,
+/// `history`, `cookies` or `cache`.
+#[derive(Serialize, TS)]
+pub struct SettingsNote {
+    pub what: String,
+    pub text: String,
 }
 
 /// One saved thing, as the Shelf shows it.
@@ -194,6 +252,9 @@ pub struct CmdOpen {
     pub pinned: bool,
     /// The shown tab is a normal web page that can become a favorite ("Add to Favorites").
     pub can_fav: bool,
+    /// Settings: show favorites in the bar, and the name of the search engine.
+    pub fav_in_bar: bool,
+    pub engine: String,
 }
 
 /// One visited page in `cmd.results`.
@@ -260,6 +321,10 @@ const EVENTS: &[(&str, &str)] = &[
     ("adblock.count", "AdblockCount"),
     ("drop.show", "Empty"),
     ("drop.hide", "Empty"),
+    ("settings.changed", "SettingsState"),
+    ("settings.open", "Empty"),
+    ("settings.imports", "ImportScan"),
+    ("settings.note", "SettingsNote"),
 ];
 
 #[cfg(test)]
@@ -292,6 +357,12 @@ pub fn typescript() -> String {
         Toast::decl(),
         AdblockCount::decl(),
         FindResult::decl(),
+        EngineInfo::decl(),
+        SettingsState::decl(),
+        ImportProfile::decl(),
+        ImportBrowser::decl(),
+        ImportScan::decl(),
+        SettingsNote::decl(),
     ] {
         out.push_str("export ");
         out.push_str(&decl);
