@@ -10,9 +10,8 @@
 
 use cef::*;
 use rimba_store::{Store, TabRow};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 use std::time::Instant;
 
 use crate::messages::{self, TabInfo, TabsList};
@@ -67,7 +66,6 @@ pub struct Tab {
     pub id: u32,
     pub window: Option<Window>,
     pub view: Option<BrowserView>,
-    pub spacer: Option<(Panel, Rc<Cell<i32>>)>,
     pub browser_id: Option<i32>,
     pub url: String,
     pub title: String,
@@ -177,7 +175,6 @@ impl Tabs {
             id,
             window: None,
             view: None,
-            spacer: None,
             browser_id: None,
             url: url.to_string(),
             title: String::new(),
@@ -781,20 +778,13 @@ pub fn is_active_window(w: &Window) -> bool {
 }
 
 /// A tab's window exists (called from its delegate). `show` makes it the active window.
-pub fn on_window_created(
-    tab: u32,
-    window: Window,
-    view: Option<BrowserView>,
-    spacer: Option<(Panel, Rc<Cell<i32>>)>,
-    show: bool,
-) {
+pub fn on_window_created(tab: u32, window: Window, view: Option<BrowserView>, show: bool) {
     let known = with_tabs(|t| {
         t.alive += 1;
         match t.tab(tab) {
             Some(x) => {
                 x.window = Some(window.clone());
                 x.view = view.clone();
-                x.spacer = spacer;
                 x.sleeping = false;
                 true
             }
@@ -876,7 +866,6 @@ pub fn on_window_destroyed(tab: u32) {
         if let Some(x) = t.tab(tab) {
             x.window = None;
             x.view = None;
-            x.spacer = None;
             if x.sleeping {
                 x.probing = false;
                 slept = true;
@@ -1082,6 +1071,19 @@ fn present(target: &Window, view: Option<&BrowserView>, id: Option<u32>) {
 
 /// Keyboard focus for the active page, or for the sidebar while it is being edited.
 pub fn refocus() {
+    refocus_try(3);
+}
+
+/// `refocus`, retried a few times 100 ms apart while another application looks active: after an
+/// overlay closes the window manager may not have handed the focus back yet. A real switch to
+/// another app stays foreign through the retries, and Rimba does not take the focus.
+fn refocus_try(left: u32) {
+    if crate::platform::foreign_active() {
+        if left > 0 {
+            crate::bridge::post_ui_delayed(100, move || refocus_try(left - 1));
+        }
+        return;
+    }
     // The command bar owns the keyboard while it is open (a late refocus from the last close
     // or switch must not take it away).
     if views::with_ui(|ui| ui.cmd_open) {
@@ -1185,45 +1187,6 @@ fn flush_hidden() {
     crate::bridge::post_ui_delayed(60, views::remap_overlays);
     refocus();
     crate::bridge::post_ui_delayed(80, refocus);
-}
-
-/// Push the pinned sidebar's width to every tab window's spacer.
-pub fn apply_push(px: i32) {
-    if std::env::var_os("RIMBA_DEBUG").is_some() {
-        eprintln!("[layout] push={px}");
-    }
-    let windows: Vec<Window> = with_tabs(|t| {
-        t.list
-            .iter()
-            .chain(t.favtabs.iter())
-            .filter_map(|x| {
-                let (panel, width) = x.spacer.as_ref()?;
-                if width.get() == px {
-                    return None;
-                }
-                width.set(px);
-                // A box layout keeps a zero-width child's last size: hide it instead.
-                panel.set_visible((px > 0) as i32);
-                panel.invalidate_layout();
-                x.window.clone()
-            })
-            .collect()
-    });
-    for w in windows {
-        w.layout();
-    }
-}
-
-/// Paint every tab window's spacer (the gutter beside a pinned sidebar) in the page tone.
-pub fn apply_frame_color() {
-    let color = views::frame_color();
-    with_tabs(|t| {
-        for x in t.list.iter().chain(t.favtabs.iter()) {
-            if let Some((panel, _)) = x.spacer.as_ref() {
-                panel.set_background_color(color);
-            }
-        }
-    });
 }
 
 // ------------------------------------------------------------------ commands

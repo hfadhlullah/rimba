@@ -162,7 +162,6 @@ fn dispatch(cmd: &str, query: &str) {
             views::with_ui(|ui| ui.tabs_rect = Some((n("x"), n("y"), n("w"), n("h"))));
         }
         "ui.dark" => {
-            views::set_frame_dark(param(query, "on").as_deref() == Some("1"));
             let reduce = param(query, "reduce").as_deref() == Some("1");
             views::with_ui(|ui| ui.reduce_motion = reduce);
         }

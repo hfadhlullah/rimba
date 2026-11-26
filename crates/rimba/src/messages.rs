@@ -41,6 +41,12 @@ pub struct Layout {
     pub expanded: bool,
 }
 
+/// `slide`: how far the sidebar page is slid left inside its window (CSS px, 0 or less).
+#[derive(Serialize, TS)]
+pub struct Slide {
+    pub x: i32,
+}
+
 /// `page.url`: the active tab's address changed.
 #[derive(Serialize, TS)]
 pub struct PageUrl {
@@ -344,6 +350,7 @@ pub struct FindResult {
 #[cfg(test)]
 const EVENTS: &[(&str, &str)] = &[
     ("layout", "Layout"),
+    ("slide", "Slide"),
     ("page.url", "PageUrl"),
     ("page.title", "PageTitle"),
     ("page.loading", "PageLoading"),
@@ -387,6 +394,7 @@ pub fn typescript() -> String {
     );
     for decl in [
         Layout::decl(),
+        Slide::decl(),
         PageUrl::decl(),
         PageTitle::decl(),
         PageLoading::decl(),

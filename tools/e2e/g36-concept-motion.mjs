@@ -68,12 +68,12 @@ try {
   await hideSidebar(g);
   check('G-04 hover reveal does not move the page', (await iw()) === g.w);
   await bridge('sidebar.pin', { on: '1' }); await sleep(900);
-  check('G-04 pinned: the page is pushed by sidebar + 8 + 24', (await iw()) === g.w - (sw + 32), `${await iw()} vs ${g.w - (sw + 32)}`);
+  check('G-04 pinned: the page keeps the full window width (the sidebar floats over it)', Math.abs((await iw()) - g.w) <= 1, `${await iw()} vs ${g.w}`);
   await bridge('sidebar.pin', { on: '0' }); await sleep(500);
   check('G-04 unpin with the bridge: the page has its full width within 400 ms (S4)', (await iw()) === g.w, String(await iw()));
   move(g.x + 700, g.y + 400); await sleep(1200);
   key('ctrl+s'); await sleep(800);
-  check('G-04 Ctrl+S pins', (await iw()) === g.w - (sw + 32));
+  check('G-04 Ctrl+S pins: the page is still full width', Math.abs((await iw()) - g.w) <= 1 && !!named('Rimba sidebar'), String(await iw()));
   await click(g.x + 700, g.y + 500); await sleep(300);
   key('ctrl+s'); await sleep(700);
   check('G-04 Ctrl+S unpins: the page is full width again, no strip left', (await iw()) === g.w, String(await iw()));
@@ -86,11 +86,11 @@ try {
   for (const dx of [150, 100, 60, 30, 12]) { move(g.x + dx, g.y + 300 + (dx % 3)); await sleep(30); }
   move(g.x + 3, g.y + 301);
   const t0 = Date.now();
-  for (let i = 0; i < 12; i++) { const s = sbGeo(); if (s) xs.push([Date.now() - t0, s.x, s.w]); await sleep(30); }
-  const distinct = new Set(xs.map((a) => a[1])).size;
-  check('G-03 the panel slides: its x changes across frames while its width stays', distinct >= 3 && new Set(xs.map((a) => a[2])).size === 1, JSON.stringify(xs.slice(0, 8)));
+  for (let i = 0; i < 12; i++) { const s = sbGeo(); const sx = await cdp('#sidebar', "getComputedStyle(document.documentElement).getPropertyValue('--slide-x')").catch(() => ''); if (s) xs.push([Date.now() - t0, s.x, s.w, sx.trim()]); await sleep(30); }
+  const distinct = new Set(xs.map((a) => a[3])).size;
+  check('G-03 the panel slides inside its window: --slide-x changes across frames while the window stays put', distinct >= 3 && new Set(xs.map((a) => a[1])).size === 1, JSON.stringify(xs.slice(0, 8)));
   await sleep(600);
-  check('G-03 it is fully in place within 320 ms (+50) of the first movement', xs.at(-1)?.[1] === g.x + 8 && xs.some((a) => a[1] < g.x + 8), JSON.stringify(xs.map((a) => a.slice(0, 2))));
+  check('G-03 it is fully in place within 320 ms (+50) of the first movement', xs.at(-1)?.[1] === g.x + 8 && xs.some((a) => a[3] !== '0px'), JSON.stringify(xs.map((a) => [a[0], a[3]])));
 
   // ---- G-07 tab drag
   const rowOf = async (n) => cdp('#sidebar', `(() => { const r = document.querySelectorAll('.tabs [data-tab]')[${n}].getBoundingClientRect(); return [r.x + r.width/2, r.y + r.height/2]; })()`);
@@ -231,5 +231,5 @@ try {
   const rows = setRows();
   check('G-13 every new setting is stored and survives a restart', rows.shelf_count === '9' && rows.reveal === 'relaxed' && rows.start_pinned === '1', JSON.stringify(rows));
   const sw2 = Math.min(320, Math.max(240, Math.floor(g2.w / 5)));
-  check('G-13 start pinned: the sidebar is pinned at the start', (await iw()) === g2.w - (sw2 + 32), `${await iw()} vs ${g2.w - (sw2 + 32)}`);
+  check('G-13 start pinned: the sidebar is shown at the start and the page is full width', (await iw()) === g2.w && !!named('Rimba sidebar'), `${await iw()} vs ${g2.w}`);
 } catch (e) { console.log('FAIL script error —', e.stack || e.message); } finally { await stopRimba(h); srv.close(); }

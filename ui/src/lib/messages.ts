@@ -2,6 +2,8 @@
 
 export type Layout = { sidebarWidth: number, pinned: boolean, expanded: boolean, };
 
+export type Slide = { x: number, };
+
 export type PageUrl = { url: string, };
 
 export type PageTitle = { title: string, };
@@ -146,6 +148,7 @@ export type SettingsNote = { what: string, text: string, };
 /** Event name to payload type. */
 export interface Events {
   'layout': Layout;
+  'slide': Slide;
   'page.url': PageUrl;
   'page.title': PageTitle;
   'page.loading': PageLoading;

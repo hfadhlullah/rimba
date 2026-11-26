@@ -43,7 +43,7 @@ try {
   console.log('   restored rows (title from the database before loading):', JSON.stringify(tl.map((t) => [t.title, t.loaded])));
   check('G-05 only the active tab is loaded: one page target, one request for its page', (await webPages()).length === 1 && hitsFor('B') >= 1 && hitsFor('A') === 0 && hitsFor('C') === 0, `targets ${(await webPages()).length}, requests A${hitsFor('A')} B${hitsFor('B')} C${hitsFor('C')}`);
   const pw = await cdp('name=B', 'window.innerWidth'); const ww = geometry(windowId()).w;
-  check('G-05 the sidebar is still pinned (the page is pushed by the sidebar and its gutter)', ww - pw > 250, `page ${pw} in a ${ww} px window`);
+  check('G-05 the sidebar is still pinned (shown, and the page keeps the full window width under it)', Math.abs(ww - pw) <= 1 && !!sh('xdotool search --onlyvisible --name "Rimba sidebar" || true'), `page ${pw} in a ${ww} px window`);
   const tt0 = Date.now();
   await bridge('tab.activate', { id: String(tl[2].id) });
   await until(async () => hitsFor('C') >= 1 && (await webPages()).length === 2, 'C loads on first open', 15000);

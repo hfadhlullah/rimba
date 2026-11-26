@@ -29,7 +29,6 @@ pub const HINT_W: i32 = 52;
 pub const HINT_H: i32 = 96;
 
 /// Gap between a pinned sidebar and the page (DESIGN.md: sidebar + 24px gutter).
-pub const PINNED_GUTTER: i32 = 24;
 
 #[derive(Default)]
 pub struct Ui {
@@ -81,8 +80,6 @@ pub struct Ui {
     pub expanded: bool,
     pub pinned: bool,
     pub drop_visible: bool,
-    /// Width every tab window's left spacer has (pinned sidebar + gutter, else 0).
-    pub push: i32,
     pub slide: f32,
     pub anim: Option<Anim>,
     pub pointer_ts: f64,
@@ -208,9 +205,20 @@ fn overlays_allowed(ui: &Ui) -> bool {
     !ui.fullscreen && ui.window.as_ref().is_some_and(|w| w.is_minimized() != 1)
 }
 
+/// A held item's flyer is above everything else Rimba draws: raised again after any other
+/// overlay was shown or placed (the sidebar, the drop zone, the hint).
+pub fn raise_flyer() {
+    let w = with_ui(|ui| ui.flyer_open.then(|| ui.flyer_win.clone()).flatten());
+    if let Some(w) = w {
+        w.bring_to_top();
+        crate::platform::raise_window(&w);
+    }
+}
+
 /// Show an overlay window without taking the keyboard from the page.
 fn show_overlay(w: &Window, active: Option<&Window>) {
     if w.is_visible() != 1 {
+        crate::bridge::post_ui(raise_flyer);
         w.show();
         // Views sets its own window state when it maps the window (above, for these); say
         // again that it is left out of the taskbar and pager.
@@ -218,7 +226,11 @@ fn show_overlay(w: &Window, active: Option<&Window>) {
         if let Some(a) = active {
             // Stacked with its tab window, never above other applications.
             crate::platform::set_transient_for(w, a);
-            a.activate();
+            // Only when Rimba already has the focus: a hover that maps an overlay must never
+            // bring the tab window in front of the application that is active.
+            if !crate::platform::foreign_active() {
+                a.activate();
+            }
         }
     }
 }
@@ -239,32 +251,46 @@ pub fn window_rect() -> Rect {
     with_ui(|ui| win_bounds(ui))
 }
 
+/// The strip a pinned sidebar covers on the left (the panel, its inset and a 24 px gap). The page is
+/// never pushed by it: it runs under the sidebar at full width. Only the Box, Settings and the
+/// toast, which are windows of their own, keep clear of it so the sidebar does not hide them.
+pub fn pin_strip(ui: &Ui) -> i32 {
+    if ui.pinned && !ui.fullscreen {
+        sidebar_width(win_bounds(ui).width) + SIDE_INSET + 24
+    } else {
+        0
+    }
+}
+
 /// Gap between the sidebar panel and the tab window's edges, and the panel's corner radius
 /// (the concept's floating panel: `.side` is inset 8 px with 16 px corners).
 pub const SIDE_INSET: i32 = 8;
 const SIDE_RADIUS: i32 = 16;
 
 /// Place the sidebar window: a panel of fixed size, 8 px in from the tab window's left, top and
-/// bottom edges. The slide moves it in from the left; the part left of the tab window's edge is
-/// clipped away with the window's shape, so the panel appears to come out of the window's edge.
+/// bottom edges. The window never leaves the tab window: it stays at its final x, the page inside
+/// it slides left with a CSS transform (`slide` event) and the window's shape keeps only the part
+/// that is still in view, so the panel comes out of the window's left edge and nothing is ever
+/// drawn outside the tab window. A fully slid-out panel is unmapped.
 fn place_sidebar(ui: &Ui) {
     let Some(sb) = &ui.sidebar_win else { return };
     let b = win_bounds(ui);
     let sw = sidebar_width(b.width);
-    let offset = (-((sw + 32) as f32) * (1.0 - ui.slide)).round() as i32;
+    let hidden_px = (sw as f32 * (1.0 - ui.slide)).round().clamp(0.0, sw as f32) as i32;
+    let visible = sw - hidden_px;
     let rect = Rect {
-        x: b.x + SIDE_INSET + offset,
+        x: b.x + SIDE_INSET,
         y: b.y + SIDE_INSET,
         width: sw,
         height: (b.height - 2 * SIDE_INSET).max(1),
     };
     if std::env::var_os("RIMBA_DEBUG").is_some() {
         eprintln!(
-            "[layout] sidebar to {},{} {}x{} slide={:.2}",
+            "[layout] sidebar to {},{} {}x{} slide={:.2} visible={visible}",
             rect.x, rect.y, rect.width, rect.height, ui.slide
         );
     }
-    let shown = (ui.slide > 0.0 || ui.expanded || ui.pinned) && overlays_allowed(ui);
+    let shown = (visible > 0 || ui.pinned) && overlays_allowed(ui);
     // Show first, then place: mapping a window can move it (the window manager places it by its
     // own rules), so the bounds are set once it is mapped.
     if shown {
@@ -273,14 +299,20 @@ fn place_sidebar(ui: &Ui) {
     sb.set_bounds(Some(&rect));
     if shown {
         crate::platform::place_window(sb, &rect);
-        crate::platform::set_shape(
-            sb,
-            rect.width,
-            rect.height,
-            SIDE_RADIUS,
-            crate::platform::ALL_CORNERS,
-            (b.x - rect.x).max(0),
-        );
+        // Only the right corners are rounded while the left edge is still sliding out of view.
+        let corners = if visible >= sw {
+            crate::platform::ALL_CORNERS
+        } else {
+            crate::platform::RIGHT_CORNERS
+        };
+        crate::platform::set_shape(sb, visible.max(1), rect.height, SIDE_RADIUS, corners, 0);
+        if let Some(v) = &ui.sidebar {
+            emit(
+                v,
+                "slide",
+                &crate::messages::to_json(&crate::messages::Slide { x: -hidden_px }),
+            );
+        }
     }
     if shown {
         sb.bring_to_top();
@@ -380,14 +412,15 @@ pub fn hide_cmd() {
 /// of a pinned sidebar), 24 px above the bottom.
 fn toast_rect(ui: &Ui) -> Rect {
     let b = win_bounds(ui);
-    let area = b.width - ui.push;
+    let strip = pin_strip(ui);
+    let area = b.width - strip;
     let width = ui
         .toast_w
         .clamp(160, TOAST_MAX_W)
         .min(area - 2 * CMD_MARGIN)
         .max(160);
     Rect {
-        x: b.x + ui.push + (area - width) / 2,
+        x: b.x + strip + (area - width) / 2,
         y: b.y + b.height - TOAST_H - TOAST_BOTTOM,
         width,
         height: TOAST_H,
@@ -492,7 +525,12 @@ fn hint_rect(ui: &Ui) -> Rect {
 /// Whether the hint may show now: not in fullscreen or minimised, not during a drag, not with the
 /// command bar open.
 fn hint_allowed(ui: &Ui) -> bool {
-    overlays_allowed(ui) && !ui.drop_visible && !ui.cmd_open && !ui.box_open && !ui.settings_open
+    overlays_allowed(ui)
+        && !ui.drop_visible
+        && !ui.cmd_open
+        && !ui.box_open
+        && !ui.settings_open
+        && !crate::platform::foreign_active()
 }
 
 /// Keep a shown hint on the tab window; one that may not show any more is withdrawn.
@@ -566,13 +604,13 @@ pub fn hide_hint_window() {
     }
 }
 
-/// The Box's window: the whole shown tab window, less the pinned sidebar's strip.
+/// The Box's window: the shown tab window, less the pinned sidebar's strip.
 fn box_rect(ui: &Ui) -> Rect {
     let b = win_bounds(ui);
     Rect {
-        x: b.x + ui.push,
+        x: b.x + pin_strip(ui),
         y: b.y,
-        width: (b.width - ui.push).max(1),
+        width: (b.width - pin_strip(ui)).max(1),
         height: b.height,
     }
 }
@@ -711,16 +749,10 @@ pub fn hide_box_window() {
 
 /// Recompute and apply every window's bounds. Called on resize, pin and drop-zone changes.
 pub fn layout() {
-    let (sidebar_event, pushed) = with_ui(|ui| {
+    let sidebar_event = with_ui(|ui| {
         let b = win_bounds(ui);
         let w = b.width;
         let sw = sidebar_width(w);
-        let pushed = if ui.pinned && !ui.fullscreen {
-            sw + SIDE_INSET + PINNED_GUTTER
-        } else {
-            0
-        };
-        ui.push = pushed;
         if ui.pinned {
             ui.slide = 1.0;
         }
@@ -750,21 +782,18 @@ pub fn layout() {
         place_hint(ui);
         place_box(ui);
         place_settings(ui);
-        (
-            ui.sidebar.clone().map(|v| {
-                (
-                    v,
-                    crate::messages::to_json(&crate::messages::Layout {
-                        sidebar_width: sw,
-                        pinned: ui.pinned,
-                        expanded: ui.expanded,
-                    }),
-                )
-            }),
-            pushed,
-        )
+        crate::bridge::post_ui(raise_flyer);
+        ui.sidebar.clone().map(|v| {
+            (
+                v,
+                crate::messages::to_json(&crate::messages::Layout {
+                    sidebar_width: sw,
+                    pinned: ui.pinned,
+                    expanded: ui.expanded,
+                }),
+            )
+        })
     });
-    crate::tabs::apply_push(pushed);
     if let Some((view, json)) = sidebar_event {
         emit(&view, "layout", &json);
     }
@@ -2150,25 +2179,6 @@ pub fn close_overlays() {
     });
     for w in [a, b, c, d, e, f, g, h].into_iter().flatten() {
         w.close();
-    }
-}
-
-static FRAME_DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// The page tone beside a pinned sidebar (the gutter): `--frame`, light `oklch(95.5% .008 135)`
-/// and dark `oklch(25% .022 152)`.
-pub fn frame_color() -> u32 {
-    if FRAME_DARK.load(std::sync::atomic::Ordering::Relaxed) {
-        0xFF1A251C
-    } else {
-        0xFFEEF1EC
-    }
-}
-
-/// The sidebar says which theme it paints (it alone knows what "system" resolves to).
-pub fn set_frame_dark(on: bool) {
-    if FRAME_DARK.swap(on, std::sync::atomic::Ordering::Relaxed) != on {
-        crate::tabs::apply_frame_color();
     }
 }
 

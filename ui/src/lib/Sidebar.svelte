@@ -134,7 +134,7 @@
     toastTimer = setTimeout(() => (toast = ''), action === null ? 3000 : 6000);
   }
 
-  // Rust paints the gutter beside a pinned sidebar in the page tone and needs to know which
+  // Rust needs to know which
   // theme "system" resolves to.
   function reportDark() {
     const t = document.documentElement.dataset.theme;
@@ -148,6 +148,7 @@
         sidebarWidth = d.sidebarWidth;
         if (d.pinned !== pinned) setPinned(d.pinned);
       }),
+      on('slide', (d) => document.documentElement.style.setProperty('--slide-x', `${d.x}px`)),
       on('page.url', (d) => (url = d.url)),
       on('page.title', (d) => (title = d.title)),
       on('page.loading', (d) => {
@@ -273,7 +274,8 @@
 
 <style>
   /* The overlay window is the panel: Rust places it 8 px inside the tab window and clips it to
-     16 px corners (X11 shape), and slides the window. The view cannot be transparent (CEF
+     16 px corners (X11 shape). The slide moves this panel with a transform (`slide` event) while
+     the shape keeps the part in view: the window itself never leaves the tab window. The view cannot be transparent (CEF
      Views paints it opaque), so the panel is the solid glass colour with the concept's top
      sheen and 1 px edge; no blur, no soft shadow outside the window. */
   :global(html), :global(body) { background: var(--sidebar-solid); }
@@ -288,8 +290,9 @@
     background: linear-gradient(to bottom, var(--glass-sheen), transparent 160px), var(--sidebar-solid);
     box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-line);
     overflow: hidden;
+    transform: translateX(var(--slide-x, 0px));
   }
-  .side > :global(*:not(.ghost, .menu, .menu-scrim)) { position: relative; }
+  .side > :global(*:not(.ghost, .menu, .menu-scrim, .shelf.is-collapsed)) { position: relative; }
 
   .side__nav { display: flex; align-items: center; }
   .side__grow { flex: 1; align-self: stretch; }

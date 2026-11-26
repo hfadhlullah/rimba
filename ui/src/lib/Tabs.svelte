@@ -317,6 +317,7 @@
   <nav
     bind:this={list}
     class="tabs"
+    class:is-many={rows.length >= 2}
     class:fadey={fadeTop || fadeBottom}
     class:fade-top={fadeTop}
     class:fade-bottom={fadeBottom}
@@ -361,11 +362,12 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    min-height: 84px; /* never squeezed below two rows */
+    min-height: 0; /* an empty list or one row takes no more than its rows */
     overflow-y: auto;
     overflow-x: hidden;
     scrollbar-width: none;
   }
+  .tabs.is-many { min-height: 84px; } /* never squeezed below two rows */
   .tabs::-webkit-scrollbar { display: none; }
   .tabs.fadey {
     -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--mask-ink) var(--fade-a, 0px), var(--mask-ink) calc(100% - var(--fade-b, 0px)), transparent 100%);

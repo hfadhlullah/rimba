@@ -7,26 +7,9 @@
 //! moved; a switch shows that window at the active window's geometry and withdraws the old one.
 
 use cef::*;
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::cell::RefCell;
 
 use crate::views;
-
-// A left spacer whose width is the pinned sidebar's width. The tab window lays out
-// [spacer | page] in a horizontal box, so pinning pushes the page instead of covering it.
-wrap_panel_delegate! {
-    struct SpacerDelegate {
-        width: Rc<Cell<i32>>,
-    }
-
-    impl ViewDelegate {
-        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
-            Size { width: self.width.get(), height: 1 }
-        }
-    }
-
-    impl PanelDelegate {}
-}
 
 wrap_window_delegate! {
     struct TabWindowDelegate {
@@ -55,14 +38,6 @@ wrap_window_delegate! {
                 ..Default::default()
             };
             let layout = window.set_to_box_layout(Some(&settings));
-            let width = Rc::new(Cell::new(views::with_ui(|ui| ui.push)));
-            let mut spacer_delegate = SpacerDelegate::new(width.clone());
-            let spacer = panel_create(Some(&mut spacer_delegate));
-            if let Some(spacer) = &spacer {
-                spacer.set_background_color(views::frame_color());
-                spacer.set_visible((width.get() > 0) as i32);
-                window.add_child_view(Some(&mut View::from(spacer)));
-            }
             if let Some(page) = self.view.borrow().as_ref() {
                 let mut view = View::from(page);
                 window.add_child_view(Some(&mut view));
@@ -76,7 +51,7 @@ wrap_window_delegate! {
             crate::platform::install_resize_edges(window);
             crate::platform::no_background(window);
             let page = self.view.borrow().clone();
-            crate::tabs::on_window_created(self.tab, window.clone(), page, spacer.map(|s| (s, width)), self.show);
+            crate::tabs::on_window_created(self.tab, window.clone(), page, self.show);
         }
 
         fn on_window_bounds_changed(&self, window: Option<&mut Window>, _bounds: Option<&Rect>) {

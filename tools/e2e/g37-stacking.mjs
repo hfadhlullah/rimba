@@ -60,6 +60,27 @@ try {
   await report('after minimise, another window on top');
   try { process.kill(-other.pid); } catch {}
   sh(`xdotool windowmap ${win} 2>/dev/null || true`);
+  await sleep(900);
+  // hover only: with another application active and partly covering Rimba, moving the pointer over
+  // the visible part of Rimba (its left edge, the page, links) changes neither the active window
+  // nor the stacking order.
+  await bridge('sidebar.pin', { on: '0' }).catch(() => {});
+  await sleep(700);
+  await putOther(); await sleep(800);
+  const activeNow = () => sh('xprop -root _NET_ACTIVE_WINDOW');
+  const act0 = activeNow(), st0 = stacking().join(',');
+  const go = g;
+  const pts = [[3, 300], [5, 150], [12, 450], [go.w / 2, 40], [go.w - 40, go.h / 2], [go.w / 2, go.h - 30], [go.w * 0.4, go.h * 0.5], [go.w * 0.7, go.h * 0.3], [go.w * 0.55, go.h * 0.7]];
+  for (const [dx, dy] of pts) {
+    for (const [mx, my] of [[dx + 40, dy + 8], [dx + 10, dy + 3], [dx, dy]]) { move(go.x + mx, go.y + my); await sleep(60); }
+    await sleep(500);
+  }
+  await sleep(900);
+  check('hover over Rimba: the active window did not change', activeNow() === act0, `${act0} -> ${activeNow()}`);
+  check('hover over Rimba: the stacking order did not change', stacking().join(',') === st0, `${st0} -> ${stacking().join(',')}`);
+  await report('after hovering, another window still on top');
+  check('hover over Rimba: no sidebar window appeared', !sh('xdotool search --onlyvisible --name "Rimba sidebar" || true'));
+  try { process.kill(-other.pid); } catch {}
 } catch (e) { console.log('FAIL script error —', e.message); } finally {
   try { process.kill(-other.pid); } catch {}
   await stopRimba(h); srv.close();

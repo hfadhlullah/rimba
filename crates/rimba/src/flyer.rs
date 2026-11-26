@@ -54,6 +54,13 @@ pub fn place(rect: &Rect, radius: i32) {
     let Some(w) = with_ui(|ui| ui.flyer_win.clone()) else {
         return;
     };
+    // The flyer never leaves the tab window: its position is clamped into the window's rect.
+    let b = views::window_rect();
+    let rect = &Rect {
+        x: rect.x.clamp(b.x, (b.x + b.width - rect.width).max(b.x)),
+        y: rect.y.clamp(b.y, (b.y + b.height - rect.height).max(b.y)),
+        ..*rect
+    };
     w.set_bounds(Some(rect));
     crate::platform::place_window(&w, rect);
     crate::platform::set_shape(
@@ -65,6 +72,7 @@ pub fn place(rect: &Rect, radius: i32) {
         0,
     );
     w.bring_to_top();
+    crate::platform::raise_window(&w);
 }
 
 pub fn hide() {
@@ -442,7 +450,7 @@ fn tabs_screen_rect() -> Option<Rect> {
 fn emit_tabs_target(on: bool, over: bool) {
     let b = views::window_rect();
     let sw = views::sidebar_width(b.width);
-    let push = with_ui(|ui| ui.push);
+    let push = with_ui(|ui| views::pin_strip(ui));
     let edge = views::SIDE_INSET + sw - push;
     let json = messages::to_json(&messages::TabsTarget { on, over, edge });
     views::emit_sidebar("tabs.target", &json);

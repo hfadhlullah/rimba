@@ -454,7 +454,13 @@ mod edges {
 
     /// Last shape given to each window (X id, size, radius, corners, clip), so an unchanged
     /// shape is not sent again.
-    static SHAPES: Mutex<Vec<(u64, [i32; 5])>> = Mutex::new(Vec::new());
+    /// Chromium clears a window's shape when it reacts to a move, resize or map, a moment after
+    /// `set_shape` returned (seen on X11: `xwininfo -shape` says "No window shape defined" 100 ms
+    /// later). So once the calls for a window stop, the shape is applied again 60 and 250 ms
+    /// later. The third field counts the calls: a re-apply that finds a newer call does nothing.
+    static SHAPES: Mutex<Vec<(u64, [i32; 5], u64)>> = Mutex::new(Vec::new());
+    /// When re-apply timers were last queued for a window (see `set_shape`).
+    static TIMED: Mutex<Vec<(u64, std::time::Instant)>> = Mutex::new(Vec::new());
 
     /// Row insets of a rounded rectangle: for each pixel row, how far the left and right edges
     /// are pulled in. `corners` bits: 1 top-left, 2 top-right, 4 bottom-right, 8 bottom-left.
@@ -500,16 +506,59 @@ mod edges {
             return;
         }
         let key = [w, h, radius, corners, clip_left];
-        if let Ok(mut c) = SHAPES.lock() {
-            if let Some(e) = c.iter_mut().find(|(i, _)| *i == xid) {
-                if e.1 == key {
-                    return;
+        let call = SHAPES.lock().ok().and_then(|mut c| {
+            let i = match c.iter().position(|(i, _, _)| *i == xid) {
+                Some(i) => i,
+                None => {
+                    c.push((xid, key, 0));
+                    c.len() - 1
                 }
-                e.1 = key;
-            } else {
-                c.push((xid, key));
+            };
+            // The same shape again within 300 ms (every flyer frame): applied, but no new
+            // re-apply timers. Later (a re-show, which Chromium may unshape) they are queued.
+            if c[i].1 == key && c[i].2 > 0 {
+                let recent = TIMED.lock().ok().is_some_and(|t| {
+                    t.iter().any(|(x, at)| {
+                        *x == xid && at.elapsed() < std::time::Duration::from_millis(300)
+                    })
+                });
+                if recent {
+                    return None;
+                }
+            }
+            c[i].1 = key;
+            c[i].2 += 1;
+            Some(c[i].2)
+        });
+        apply_shape(&xlib, xid, key);
+        if let Some(call) = call {
+            if let Ok(mut t) = TIMED.lock() {
+                t.retain(|(x, _)| *x != xid);
+                t.push((xid, std::time::Instant::now()));
+            }
+            for ms in [60, 250] {
+                crate::bridge::post_ui_delayed(ms, move || reapply_shape(xid, call));
             }
         }
+    }
+
+    /// Apply the shape that was last asked for (see `SHAPES`), if the window is still known.
+    fn reapply_shape(xid: u64, call: u64) {
+        let key = SHAPES.lock().ok().and_then(|c| {
+            c.iter()
+                .find(|(i, _, n)| *i == xid && *n == call)
+                .map(|e| e.1)
+        });
+        let Some(key) = key else { return };
+        let Ok(xlib) = Xlib::open() else { return };
+        if open_conn(&xlib).is_none() {
+            return;
+        }
+        apply_shape(&xlib, xid, key);
+    }
+
+    fn apply_shape(xlib: &Xlib, xid: u64, key: [i32; 5]) {
+        let [w, h, radius, corners, clip_left] = key;
         let Ok(xf) = x11_dl::xfixes::Xlib::open() else {
             return;
         };
@@ -518,6 +567,11 @@ mod edges {
         let Some(conn) = guard.as_ref() else { return };
         let display = conn.display as *mut XDisplay;
         unsafe {
+            // A window that is gone (or not yet mapped) has nothing to shape.
+            let mut attrs: x11_dl::xlib::XWindowAttributes = std::mem::zeroed();
+            if (xlib.XGetWindowAttributes)(display, xid, &mut attrs) == 0 {
+                return;
+            }
             if radius <= 0 && clip_left <= 0 {
                 (xf.XFixesSetWindowShapeRegion)(display, xid, 0, 0, 0, 0);
                 (xlib.XFlush)(display);
@@ -656,6 +710,9 @@ mod edges {
                 c.strips.retain(|(p, _)| *p != parent);
             }
         }
+        if let Ok(mut c) = SHAPES.lock() {
+            c.retain(|(i, _, _)| *i != parent);
+        }
     }
 
     /// Mark a window as left out of the taskbar and pager (or not). Before the window is first
@@ -681,6 +738,24 @@ mod edges {
         let display = conn.display as *mut XDisplay;
         unsafe {
             (xlib.XSetWindowBackgroundPixmap)(display, xid, 0);
+            (xlib.XFlush)(display);
+        }
+    }
+
+    /// Raise `window` to the top of the stack (XRaiseWindow). A transient-for window stays above
+    /// its parent, and the flyer is raised after every other overlay so it is last among them.
+    pub fn raise(window: &Window) {
+        let xid = window.window_handle();
+        let Ok(xlib) = Xlib::open() else { return };
+        if xid == 0 || open_conn(&xlib).is_none() {
+            return;
+        }
+        let _kick = Kick;
+        let Ok(guard) = CONN.lock() else { return };
+        let Some(conn) = guard.as_ref() else { return };
+        let display = conn.display as *mut XDisplay;
+        unsafe {
+            (xlib.XRaiseWindow)(display, xid);
             (xlib.XFlush)(display);
         }
     }
@@ -1079,9 +1154,19 @@ pub fn set_shape(window: &Window, w: i32, h: i32, radius: i32, corners: i32, cli
 pub fn set_shape(_window: &Window, _w: i32, _h: i32, _radius: i32, _corners: i32, _clip_left: i32) {
 }
 
+/// Raise an overlay window above every other window of the application.
+#[cfg(target_os = "linux")]
+pub fn raise_window(window: &Window) {
+    edges::raise(window);
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn raise_window(_window: &Window) {}
+
 /// Corner bits for `set_shape`.
 pub const ALL_CORNERS: i32 = 15;
 pub const LEFT_CORNERS: i32 = 1 | 8;
+pub const RIGHT_CORNERS: i32 = 2 | 4;
 
 /// The window's bounds on screen as the X server has them.
 #[cfg(target_os = "linux")]
