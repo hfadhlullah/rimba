@@ -12,8 +12,9 @@
   import ShieldCheck from '@lucide/svelte/icons/shield-check';
   import Search from '@lucide/svelte/icons/search';
   import Tabs from './Tabs.svelte';
+  import Favorites from './Favorites.svelte';
   import { on, send } from './bridge';
-  import type { TabInfo } from './messages';
+  import type { FavInfo, TabInfo } from './messages';
 
   // The sidebar is hidden until the pointer reaches the left edge (a 6 px hotspot view)
   // or Ctrl+S pins it. Rust owns the view's size; this component owns the animation.
@@ -32,6 +33,8 @@
   let toastAction = $state<number | null>(null);
   let tabs = $state<TabInfo[]>([]);
   let activeTab = $state<number | null>(null);
+  let favs = $state<FavInfo[]>([]);
+  let grid: ReturnType<typeof Favorites> | undefined = $state();
   let finding = $state(false);
   let findText = $state('');
   let findCount = $state({ count: 0, active: 0 });
@@ -147,6 +150,7 @@
         tabs = d.tabs;
         activeTab = d.active;
       }),
+      on('favs.list', (d) => (favs = d.favs)),
       on('find.open', openFind),
       on('find.result', (d) => (findCount = d)),
       on('adblock.count', (d) => (blocked = d.blocked)),
@@ -234,7 +238,9 @@
     {/if}
   </button>
 
-  <Tabs {tabs} active={activeTab} />
+  <Favorites bind:this={grid} {favs} />
+
+  <Tabs {tabs} active={activeTab} {grid} />
 
   <div class="side__fill drag" aria-hidden="true" onpointerdown={dragStart} onpointermove={dragMove} onpointerup={dragEnd} onpointercancel={dragEnd} ondblclick={() => send('window.max')}></div>
 

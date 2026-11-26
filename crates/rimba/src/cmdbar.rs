@@ -213,13 +213,19 @@ pub fn open(mode: Mode) {
     // Tell the page first: it renders while the window is being mapped.
     views::with_ui(|ui| ui.cmd_open = true);
     crate::tabs::emit_list();
+    crate::favorites::emit(true);
     let pinned = views::with_ui(|ui| ui.pinned);
+    // "Add to Favorites" is for a normal web page (not a favorite's own tab, not a new-tab state).
+    let can_fav = crate::tabs::active_normal()
+        .and_then(crate::tabs::normal_tab)
+        .is_some_and(|(url, ..)| crate::tabs::linkable(&url));
     views::emit_cmd(
         "cmd.open",
         &messages::to_json(&CmdOpen {
             mode: if mode == Mode::New { "new" } else { "here" }.into(),
             prefill,
             pinned,
+            can_fav,
         }),
     );
     // The window is shown when the page has rendered and reported its height (`size`), so the
@@ -329,9 +335,20 @@ pub fn tab(id: u32) {
     }
 }
 
+/// A favorite was chosen: show it (loaded as it was, or opened), in either mode.
+pub fn fav(id: u32) {
+    let shown = crate::tabs::fav_tab(id).is_some_and(|t| crate::tabs::active_id() == Some(t));
+    close(shown);
+    crate::favorites::open(id);
+}
+
 /// An action row: the same actions the shortcuts run.
 pub fn action(name: &str) {
     use crate::tabs::Action;
+    if name == "favorite" {
+        close(true);
+        return crate::favorites::add_current();
+    }
     let action = match name {
         "reopen" => Action::Reopen,
         "pin" => Action::Pin,

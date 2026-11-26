@@ -21,6 +21,9 @@ const CMD_W: i32 = 640;
 const CMD_MARGIN: i32 = 24;
 const CMD_MIN_H: i32 = 76;
 const DROP_MAX_H: i32 = 360;
+const TOAST_W: i32 = 380;
+const TOAST_H: i32 = 52;
+const TOAST_BOTTOM: i32 = 32;
 
 /// Gap between a pinned sidebar and the page (DESIGN.md: sidebar + 24px gutter).
 pub const PINNED_GUTTER: i32 = 24;
@@ -43,6 +46,10 @@ pub struct Ui {
     /// Opened, waiting for the page's first height before the window is shown.
     pub cmd_pending: bool,
     pub cmd_h: i32,
+    /// The toast's window and page; `toast_open` while it is shown.
+    pub toast: Option<BrowserView>,
+    pub toast_win: Option<Window>,
+    pub toast_open: bool,
     pub expanded: bool,
     pub pinned: bool,
     pub drop_visible: bool,
@@ -275,6 +282,71 @@ pub fn hide_cmd() {
     }
 }
 
+/// The toast's window: bottom centre of the tab window, a fixed size (narrower in a narrow window).
+fn toast_rect(ui: &Ui) -> Rect {
+    let b = win_bounds(ui);
+    let width = TOAST_W.min(b.width - 2 * CMD_MARGIN).max(200);
+    Rect {
+        x: b.x + (b.width - width) / 2,
+        y: b.y + b.height - TOAST_H - TOAST_BOTTOM,
+        width,
+        height: TOAST_H,
+    }
+}
+
+/// Keep a shown toast on the tab window; one whose tab window went fullscreen or minimised is
+/// withdrawn (it is not shown again: its time is nearly up anyway).
+fn place_toast(ui: &mut Ui) {
+    if !ui.toast_open {
+        return;
+    }
+    let Some(tw) = ui.toast_win.clone() else {
+        return;
+    };
+    if !overlays_allowed(ui) {
+        tw.hide();
+        ui.toast_open = false;
+        return;
+    }
+    let rect = toast_rect(ui);
+    tw.set_bounds(Some(&rect));
+    crate::platform::place_window(&tw, &rect);
+}
+
+/// Show the toast window without taking the keyboard from the page. False when it cannot be
+/// shown (no window yet, or the tab window is fullscreen or minimised).
+pub fn show_toast_window() -> bool {
+    let shown = with_ui(|ui| {
+        if !overlays_allowed(ui) {
+            return None;
+        }
+        let tw = ui.toast_win.clone()?;
+        ui.toast_open = true;
+        Some((tw, toast_rect(ui), ui.window.clone()))
+    });
+    let Some((tw, rect, active)) = shown else {
+        return false;
+    };
+    tw.set_bounds(Some(&rect));
+    show_overlay(&tw, active.as_ref());
+    crate::platform::place_window(&tw, &rect);
+    tw.bring_to_top();
+    // Mapping a window can move the keyboard to it: give it back to the page, now and shortly after.
+    crate::tabs::refocus();
+    crate::bridge::post_ui_delayed(80, crate::tabs::refocus);
+    true
+}
+
+pub fn hide_toast_window() {
+    let tw = with_ui(|ui| {
+        ui.toast_open = false;
+        ui.toast_win.clone()
+    });
+    if let Some(w) = tw {
+        w.hide();
+    }
+}
+
 /// Recompute and apply every window's bounds. Called on resize, pin and drop-zone changes.
 pub fn layout() {
     let (sidebar_event, pushed) = with_ui(|ui| {
@@ -310,6 +382,7 @@ pub fn layout() {
             }
         }
         place_cmd(ui);
+        place_toast(ui);
         (
             ui.sidebar.clone().map(|v| {
                 (
@@ -593,6 +666,12 @@ pub fn emit_sidebar(name: &str, json: &str) {
 
 pub fn emit_cmd(name: &str, json: &str) {
     if let Some(view) = with_ui(|ui| ui.cmd.clone()) {
+        emit(&view, name, json);
+    }
+}
+
+pub fn emit_toast(name: &str, json: &str) {
+    if let Some(view) = with_ui(|ui| ui.toast.clone()) {
         emit(&view, name, json);
     }
 }
@@ -1335,6 +1414,10 @@ pub fn overlay_window_ready(kind: Overlay, window: Window, view: Option<BrowserV
             ui.cmd_win = Some(window);
             ui.cmd = view;
         }
+        Overlay::Toast => {
+            ui.toast_win = Some(window);
+            ui.toast = view;
+        }
     });
 }
 
@@ -1344,6 +1427,7 @@ pub enum Overlay {
     Sidebar,
     Drop,
     Cmd,
+    Toast,
 }
 
 impl Overlay {
@@ -1352,14 +1436,22 @@ impl Overlay {
             Overlay::Sidebar => "sidebar",
             Overlay::Drop => "dropzone",
             Overlay::Cmd => "cmdbar",
+            Overlay::Toast => "toast",
         }
     }
 }
 
 /// Close the overlay windows (at quit).
 pub fn close_overlays() {
-    let (a, b, c) = with_ui(|ui| (ui.sidebar_win.take(), ui.drop_win.take(), ui.cmd_win.take()));
-    for w in [a, b, c].into_iter().flatten() {
+    let (a, b, c, d) = with_ui(|ui| {
+        (
+            ui.sidebar_win.take(),
+            ui.drop_win.take(),
+            ui.cmd_win.take(),
+            ui.toast_win.take(),
+        )
+    });
+    for w in [a, b, c, d].into_iter().flatten() {
         w.close();
     }
 }

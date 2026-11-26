@@ -65,4 +65,30 @@ try {
   const pageGot = await cdp('name=B', 'JSON.stringify(window.__cmdLog ?? null)');
   await cdp('#sidebar', "fetch('rimba://ui/_bridge/cmd.close?back=1', {method:'POST'}); 1"); await sleep(300);
   check('G-07 a trusted view can ask (the answer reaches the bar view only; no page has it)', /"seq":7/.test(own) && pageGot === 'null', `bar ${own} page ${pageGot}`);
+
+  // ---- phase 4 (G-11): web pages cannot drive favorites or the toast, and are not sent their data
+  await bridge('tab.activate', { id: String((await sidebarTabs())[2].id) }); await sleep(900);
+  await bridge('fav.add'); await sleep(900);
+  const favCount = () => cdp('#sidebar', `document.querySelectorAll('.favs [data-fav]').length`);
+  const favId = await cdp('#sidebar', `document.querySelector('.favs [data-fav]')?.dataset.fav`);
+  check('G-11 setup: a favorite exists (added by the sidebar itself)', (await favCount()) === 1 && !!favId, `${await favCount()} favorites`);
+  const tabsBefore = (await sidebarTabs()).map((t) => t.id).join();
+  const idB = (await sidebarTabs())[1].id;
+  const refusedB = (logText(h).match(/refused a rimba:\/\//g) || []).length;
+  const mark = logText(h).length;
+  const calls = [`fav.open?id=${favId}`, `fav.remove?id=${favId}`, `fav.move?id=${favId}&to=0`, `fav.promote?tab=${idB}&at=0`, 'fav.add', 'toast.undo', 'toast.hide', `cmd.fav?id=${favId}`];
+  const forgeFav = calls.map((c) => `fetch('rimba://ui/_bridge/${c}', {method:'POST', mode:'no-cors'}).catch(()=>1); new Image().src='rimba://ui/_bridge/${c}';`).join(' ')
+    + " const f = document.createElement('iframe'); f.src = 'rimba://ui/_bridge/fav.remove?id=" + favId + "'; document.body.appendChild(f); const g = document.createElement('iframe'); g.src = 'rimba://ui/index.html#toast'; document.body.appendChild(g); 1";
+  await cdp('name=B', forgeFav);
+  await cdp('name=C', forgeFav);   // C is the favorite's own page: web content too
+  await sleep(2200);
+  const l4 = logText(h).slice(mark);
+  const toastVisible = sh('xdotool search --onlyvisible --name "Rimba toast" 2>/dev/null || true').trim();
+  check('G-11 fav.* and toast.* (fetch, <img>, iframe) from a normal tab and from a favorite\'s own page are refused', (logText(h).match(/refused a rimba:\/\//g) || []).length >= refusedB + 2 * calls.length && !/\[bridge\] (fav|toast)\./.test(l4) && !/\[bridge\] cmd\.fav/.test(l4), `${(logText(h).match(/refused a rimba:\/\//g) || []).length - refusedB} new refusals`);
+  check('G-11 ...the favorite and the tab list are unchanged and no toast was shown', (await favCount()) === 1 && (await sidebarTabs()).map((t) => t.id).join() === tabsBefore && !toastVisible, `${await favCount()} favorites, toast ${toastVisible || 'not shown'}`);
+  const pageHas = await cdp('name=B', "JSON.stringify([typeof window.rimba, typeof window.__favs])");
+  check('G-11 a web page has no rimba bridge object, so no favorite data is delivered to it', pageHas === '["undefined","undefined"]', pageHas);
+  // a trusted view still can
+  await cdp('#sidebar', `fetch('rimba://ui/_bridge/fav.remove?id=${favId}', {method:'POST'}); 1`); await sleep(900);
+  check('G-11 the sidebar\'s own call still works (it removes the favorite)', (await favCount()) === 0, `${await favCount()} favorites`);
 } catch (e) { console.log('FAIL script error —', e.message); } finally { await stopRimba(h); srv.close(); }

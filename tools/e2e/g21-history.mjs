@@ -1,5 +1,5 @@
 // G-05, G-06, G-08 (phase 3): history. Starts from a copy of a phase 2 database (schema 1, three
-// saved tabs): the tabs come back and the schema becomes 2. Pages are visited and one retitles
+// saved tabs): the tabs come back and the schema becomes the current one (3 since the favorites table was added). Pages are visited and one retitles
 // itself after loading; after a restart on the same data directory the bar finds it by title and
 // by host with the title it finally had. Pages that are not history are checked against the
 // `history` table: rimba:, about:, data:, file:, chrome:, a sign-in popup, a page that failed to
@@ -58,9 +58,10 @@ try {
   // ===== G-08: the upgrade keeps the tabs =====
   h = startRimba({ data });
   await until(async () => (await sidebarTabs()).length === 3, 'the three saved tabs', 15000);
+  await until(async () => (await sidebarTabs()).some((t) => t.active), 'the active row', 15000);
   check('G-08 a phase 2 database opens: all three tabs are restored, the middle one active', (await sidebarTabs()).map((t) => t.title + (t.active ? '*' : '')).join() === 'Tab P1,Tab P2*,Tab P3', JSON.stringify((await sidebarTabs()).map((t) => t.title)));
   await sleep(1500);
-  check('G-08 the schema is now 2, with the history table', JSON.stringify(py(db, 'pragma user_version')) === '[[2]]' && py(db, "select count(*) from sqlite_master where name in ('history','history_fts')")[0][0] === 2);
+  check('G-08 the schema is now 3, with the history table', JSON.stringify(py(db, 'pragma user_version')) === '[[3]]' && py(db, "select count(*) from sqlite_master where name in ('history','history_fts')")[0][0] === 2);
   check('G-08 the saved tabs are still in the file', py(db, 'select count(*) from tabs')[0][0] === 3, JSON.stringify(py(db, 'select position, url from tabs')));
 
   // ===== G-05 / G-06: visit pages =====
@@ -158,7 +159,7 @@ try {
   h = startRimba({ data: bad2, args: ['http://localhost:8141/b.html'] });
   await sleep(6000);
   const aside = readdirSync(join(bad2, 'rimba')).filter((f) => f.includes('.damaged-'));
-  check('G-08 a corrupt file is moved aside, not deleted, and a fresh database with history is made', aside.length === 1 && readFileSync(join(bad2, 'rimba', aside[0]), 'utf8').startsWith('this is not') && py(join(bad2, 'rimba/rimba.db'), 'pragma user_version')[0][0] === 2, aside.join());
+  check('G-08 a corrupt file is moved aside, not deleted, and a fresh database with history is made', aside.length === 1 && readFileSync(join(bad2, 'rimba', aside[0]), 'utf8').startsWith('this is not') && py(join(bad2, 'rimba/rimba.db'), 'pragma user_version')[0][0] === 3, aside.join());
   check('G-05 the fresh database already records the page that loaded', py(join(bad2, 'rimba/rimba.db'), 'select count(*) from history')[0][0] >= 1);
   await stopRimba(h);
   void countBefore;

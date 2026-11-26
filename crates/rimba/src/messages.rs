@@ -9,8 +9,10 @@
 //! nav.back | nav.forward | nav.reload | nav.stop | nav.go?url=
 //! tab.new | tab.open?url= | tab.close?id= | tab.activate?id= | tab.move?id=&to= | tab.reopen
 //! cmd.open?mode=new|here | cmd.query?q=&seq= | cmd.go?url=&mode=new|here&typed=0|1 | cmd.history?url=&mode=new|here
-//! cmd.tab?id= | cmd.action?name=reopen|pin|find|zoom-in|zoom-out|zoom-reset
+//! cmd.tab?id= | cmd.fav?id= | cmd.action?name=reopen|pin|find|zoom-in|zoom-out|zoom-reset|favorite
 //! cmd.close?back=0|1 | cmd.size?h= | cmd.ready
+//! fav.open?id= | fav.remove?id= | fav.move?id=&to= | fav.promote?tab=&at= | fav.add
+//! toast.undo | toast.hide
 //! find.start?text= | find.next | find.prev | find.stop
 //! download.show?id=
 //! window.min | window.max | window.close | window.drag | window.dragmove | window.dragend (?x=&y=)
@@ -71,6 +73,33 @@ pub struct TabsList {
     pub tabs: Vec<TabInfo>,
 }
 
+/// One favorite in `favs.list`.
+#[derive(Serialize, TS, Clone)]
+pub struct FavInfo {
+    pub id: u32,
+    pub title: String,
+    pub url: String,
+    /// A `data:` URL, or empty (the tile then shows a letter).
+    pub favicon: String,
+    /// Its page is loaded (its tab exists).
+    pub loaded: bool,
+    /// Its page is the one shown now.
+    pub active: bool,
+}
+
+/// `favs.list`: every favorite in order. Sent to the sidebar and, while it is open, the command bar.
+#[derive(Serialize, TS)]
+pub struct FavsList {
+    pub favs: Vec<FavInfo>,
+}
+
+/// `toast.show`: the text of the toast window and whether it has an Undo button.
+#[derive(Serialize, TS)]
+pub struct ToastShow {
+    pub text: String,
+    pub undo: bool,
+}
+
 /// An event with no data.
 #[derive(Serialize, TS)]
 pub struct Empty {}
@@ -78,10 +107,13 @@ pub struct Empty {}
 /// `cmd.open`: the command bar was opened. `mode` is `new` (Ctrl+T, the choice opens in a new
 /// tab) or `here` (Ctrl+L, `prefill` is this tab's address and the choice loads in this tab).
 #[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct CmdOpen {
     pub mode: String,
     pub prefill: String,
     pub pinned: bool,
+    /// The shown tab is a normal web page that can become a favorite ("Add to Favorites").
+    pub can_fav: bool,
 }
 
 /// One visited page in `cmd.results`.
@@ -133,6 +165,9 @@ const EVENTS: &[(&str, &str)] = &[
     ("cmd.open", "CmdOpen"),
     ("cmd.results", "CmdResults"),
     ("cmd.closed", "Empty"),
+    ("favs.list", "FavsList"),
+    ("toast.show", "ToastShow"),
+    ("toast.hide", "Empty"),
     ("find.open", "Empty"),
     ("find.result", "FindResult"),
     ("toast", "Toast"),
@@ -154,6 +189,9 @@ pub fn typescript() -> String {
         PageLoading::decl(),
         TabInfo::decl(),
         TabsList::decl(),
+        FavInfo::decl(),
+        FavsList::decl(),
+        ToastShow::decl(),
         Empty::decl(),
         CmdOpen::decl(),
         CmdHit::decl(),

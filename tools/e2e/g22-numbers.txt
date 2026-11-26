@@ -1,0 +1,10 @@
+seeded 100000 history rows in 5.9 s (db 52 MB)
+open, Rust key handler to the bar's first frame with the field focused: n=30 median 3.6 ms, p95 6.6 ms, max 14.4 ms, min 2.4 ms
+open, xdotool started to the first frame (includes starting xdotool): n=30 median 13.4 ms, p95 16.6 ms, max 23.4 ms, min 12.1 ms
+open, request to the window being shown (Rust side): n=30 median 2.7 ms, p95 5.3 ms, max 7.8 ms, min 2.2 ms
+open, xdotool started to the first pixel change on screen: n=10 median 12.1 ms, p95 13.0 ms, max 13.0 ms, min 11.9 ms
+open, xdotool started to the last pixel change (bar settled): n=10 median 13.5 ms, p95 14.7 ms, max 14.7 ms, min 11.9 ms
+keystroke to history rows painted (key event in the page to frame), 50 keystrokes: n=50 median 20.1 ms, p95 47.3 ms, max 52.6 ms, min 6.2 ms
+keystroke, xdotool started to rows painted (upper bound): n=50 median 22.3 ms, p95 50.5 ms, max 54.8 ms, min 8.4 ms
+while 30 pages loaded and were recorded behind the bar (31 burst visits in the table), keystroke to rows painted: n=50 median 23.1 ms, p95 42.3 ms, max 56.0 ms, min 5.6 ms
+delayed answers: 18 answers, 9 dropped as older than the question asked since (9 arrived late), 44 samples of the rows while typing

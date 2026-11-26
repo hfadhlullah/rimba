@@ -1,12 +1,14 @@
 //! Rimba's local storage: a SQLite database in the data directory (tabs, interface state and
-//! the history of visited pages, see `history.rs`).
+//! the history of visited pages, see `history.rs`, and the favorites, see `favorites.rs`).
 //!
 //! Numbered migrations live in `migrations/` and run in order; `PRAGMA user_version` is the
 //! schema version. A database written by a newer Rimba is never touched (`Error::Newer`), and a
 //! file that is not a database is moved aside (`Store::open_or_recover`), not deleted.
 
+mod favorites;
 mod history;
 
+pub use favorites::FavoriteRow;
 pub use history::{History, HistoryHit, host_of, recordable};
 
 use rusqlite::{Connection, OpenFlags, params};
@@ -16,6 +18,7 @@ use std::path::{Path, PathBuf};
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_tabs.sql"),
     include_str!("../migrations/0002_history.sql"),
+    include_str!("../migrations/0003_favorites.sql"),
 ];
 
 /// The schema version this build writes.
@@ -648,7 +651,7 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 2);
+        assert_eq!(v, SCHEMA_VERSION);
         // The new table is there and empty, and history works on the upgraded file.
         let h = History::writer(&path).unwrap();
         h.record_visit("https://a.test/", "A", false, 1000).unwrap();
@@ -882,7 +885,7 @@ mod tests {
             let s = Store::open(&path).unwrap();
             s.save_tabs(&[row("https://a.test/", true)]).unwrap();
         }
-        // A third migration whose second statement fails after its first one worked.
+        // One more migration whose second statement fails after its first one worked.
         let mut broken: Vec<&str> = MIGRATIONS.to_vec();
         broken.push("CREATE TABLE half_done (a); INSERT INTO no_such_table VALUES (1);");
         match Store::open_or_recover_with(&path, &broken) {
@@ -915,6 +918,142 @@ mod tests {
         assert!(!names.iter().any(|n| n.contains("damaged")), "{names:?}");
         // And the real list still opens it.
         assert_eq!(Store::open(&path).unwrap().load_tabs().unwrap().len(), 1);
+    }
+
+    /// A database as phase 3 wrote it: schema 2, tabs, history and the pinned state.
+    fn phase3_db(path: &Path) {
+        let c = Connection::open(path).unwrap();
+        c.execute_batch(include_str!("../migrations/0001_tabs.sql"))
+            .unwrap();
+        c.execute_batch(include_str!("../migrations/0002_history.sql"))
+            .unwrap();
+        c.pragma_update(None, "user_version", 2).unwrap();
+        for (i, url) in ["https://a.test/", "https://b.test/"].iter().enumerate() {
+            c.execute(
+                "INSERT INTO tabs (position, url, title, favicon, active) VALUES (?1, ?2, ?3, '', ?4)",
+                params![i as i64, url, format!("title of {url}"), (i == 0) as i64],
+            )
+            .unwrap();
+        }
+        c.execute(
+            "INSERT INTO ui_state (key, value) VALUES ('pinned', '1')",
+            [],
+        )
+        .unwrap();
+        drop(c);
+        History::writer(path)
+            .unwrap()
+            .record_visit("https://a.test/", "A page", true, 1000)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_phase_3_database_upgrades_with_tabs_and_history_intact() {
+        let dir = temp_dir("v2");
+        let path = dir.join("rimba.db");
+        phase3_db(&path);
+        let (s, rows, note) = Store::open_and_load(&path).unwrap();
+        assert!(note.is_none());
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].active);
+        assert_eq!(s.get_state("pinned").as_deref(), Some("1"));
+        let v: i64 = s
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, 3);
+        // The new table is there and empty; history is untouched.
+        assert!(s.favorites().unwrap().is_empty());
+        let hits = History::reader(&path)
+            .unwrap()
+            .search("a page", 5, 2000)
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "A page");
+    }
+
+    fn urls_of(s: &Store) -> Vec<String> {
+        s.favorites().unwrap().into_iter().map(|f| f.url).collect()
+    }
+
+    fn positions(s: &Store) -> Vec<i64> {
+        let mut stmt = s
+            .conn
+            .prepare("SELECT position FROM favorites ORDER BY position")
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    #[test]
+    fn favorites_keep_their_order_through_add_move_remove_and_undo() {
+        let dir = temp_dir("favs");
+        let path = dir.join("rimba.db");
+        let s = Store::open(&path).unwrap();
+        let a = s.favorite_insert(99, "https://a.test/", "A", "").unwrap();
+        let b = s.favorite_insert(99, "https://b.test/", "B", "").unwrap();
+        let c = s.favorite_insert(1, "https://c.test/", "C", "").unwrap();
+        assert_eq!(
+            urls_of(&s),
+            ["https://a.test/", "https://c.test/", "https://b.test/"]
+        );
+        assert_eq!(positions(&s), [0, 1, 2]);
+        // Move to the front, to the end, and by a too-large index.
+        s.favorite_move(b, 0).unwrap();
+        assert_eq!(
+            urls_of(&s),
+            ["https://b.test/", "https://a.test/", "https://c.test/"]
+        );
+        s.favorite_move(b, 2).unwrap();
+        assert_eq!(
+            urls_of(&s),
+            ["https://a.test/", "https://c.test/", "https://b.test/"]
+        );
+        s.favorite_move(a, 50).unwrap();
+        assert_eq!(
+            urls_of(&s),
+            ["https://c.test/", "https://b.test/", "https://a.test/"]
+        );
+        s.favorite_move(12345, 0).unwrap(); // unknown id: nothing happens
+        assert_eq!(positions(&s), [0, 1, 2]);
+        // Remove the middle one and put it back in the same place, with the same id.
+        let (row, pos) = s.favorite_remove(b).unwrap().unwrap();
+        assert_eq!((row.url.as_str(), pos), ("https://b.test/", 1));
+        assert_eq!(urls_of(&s), ["https://c.test/", "https://a.test/"]);
+        assert_eq!(positions(&s), [0, 1]);
+        s.favorite_restore(&row, pos).unwrap();
+        assert_eq!(
+            urls_of(&s),
+            ["https://c.test/", "https://b.test/", "https://a.test/"]
+        );
+        assert_eq!(s.favorites().unwrap()[1].id, b);
+        assert_eq!(positions(&s), [0, 1, 2]);
+        assert!(s.favorite_remove(9999).unwrap().is_none());
+        // Undo after another favorite was added meanwhile: ids are never reused, so the old id
+        // is still free and the restore does not fail.
+        // (c has the highest id: without AUTOINCREMENT the new row would take it.)
+        let (last, lpos) = s.favorite_remove(c).unwrap().unwrap();
+        let d = s.favorite_insert(99, "https://d.test/", "D", "").unwrap();
+        assert_ne!(d, c);
+        s.favorite_restore(&last, lpos).unwrap();
+        assert_eq!(s.favorites().unwrap().len(), 4);
+        assert_eq!(s.favorites().unwrap()[0].id, c);
+        s.favorite_remove(d).unwrap().unwrap();
+        assert_eq!(positions(&s), [0, 1, 2]);
+        // Names and icons: an empty value leaves the old one.
+        s.favorite_set_title_icon(c, "C2", "data:x").unwrap();
+        s.favorite_set_title_icon(c, "", "").unwrap();
+        let f = &s.favorites().unwrap()[0];
+        assert_eq!((f.title.as_str(), f.favicon.as_str()), ("C2", "data:x"));
+        // It all survives a reopen.
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(
+            urls_of(&s),
+            ["https://c.test/", "https://b.test/", "https://a.test/"]
+        );
     }
 
     #[cfg(unix)]

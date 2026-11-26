@@ -1,6 +1,6 @@
 //! The contract between the Svelte interface and Rust.
 //!
-//! Only Rimba's own views (sidebar, drop zone, command bar) may call it: the scheme handler refuses
+//! Only Rimba's own views (sidebar, drop zone, command bar, toast) may call it: the scheme handler refuses
 //! any other browser (see `scheme.rs`).
 //!
 //! Interface to Rust: `fetch("rimba://ui/_bridge/<cmd>?<query>", { method: "POST" })`.
@@ -177,6 +177,11 @@ fn dispatch(cmd: &str, query: &str) {
                 crate::cmdbar::tab(id);
             }
         }
+        "cmd.fav" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::cmdbar::fav(id);
+            }
+        }
         "cmd.action" => crate::cmdbar::action(&param(query, "name").unwrap_or_default()),
         "cmd.close" => crate::cmdbar::close(param(query, "back").as_deref() != Some("0")),
         "cmd.size" => {
@@ -185,6 +190,35 @@ fn dispatch(cmd: &str, query: &str) {
             }
         }
         "cmd.ready" => {}
+        "fav.open" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::favorites::open(id);
+            }
+        }
+        "fav.remove" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::favorites::remove(id);
+            }
+        }
+        "fav.move" => {
+            if let (Some(id), Some(to)) = (
+                param(query, "id").and_then(|v| v.parse().ok()),
+                param(query, "to").and_then(|v| v.parse().ok()),
+            ) {
+                crate::favorites::move_to(id, to);
+            }
+        }
+        "fav.promote" => {
+            if let (Some(tab), Some(at)) = (
+                param(query, "tab").and_then(|v| v.parse().ok()),
+                param(query, "at").and_then(|v| v.parse().ok()),
+            ) {
+                crate::favorites::promote(tab, at);
+            }
+        }
+        "fav.add" => crate::favorites::add_current(),
+        "toast.undo" => crate::toast::undo(),
+        "toast.hide" => crate::toast::hide(),
         "find.start" => crate::essentials::find_start(&param(query, "text").unwrap_or_default()),
         "find.next" => crate::essentials::find_step(true),
         "find.prev" => crate::essentials::find_step(false),

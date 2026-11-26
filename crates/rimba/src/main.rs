@@ -10,10 +10,12 @@ mod downloads;
 mod drop;
 mod essentials;
 mod extensions;
+mod favorites;
 mod messages;
 mod platform;
 mod scheme;
 mod tabs;
+mod toast;
 mod views;
 mod window;
 

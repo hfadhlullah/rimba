@@ -4,7 +4,9 @@
 # Runs g03-nav, g05-hold (unpinned), g-bridge, the typed rimba:// check, g07-drop, g07-file and the
 # Bitwarden fresh start three times with the slow-start page. Everything runs on :95 with Openbox.
 set -u
-R="$(cd "$(dirname "$0")/../.." && pwd)"; T="${E2E_TMP:-/tmp}"; OUT="${OUT:-$T/phase1-out}"; mkdir -p "$OUT"
+R="$(cd "$(dirname "$0")/../.." && pwd)"; T="${E2E_TMP:-$R/target/e2e-tmp}"; mkdir -p "$T"; OUT="${OUT:-$T/phase1-out}"; mkdir -p "$OUT"
+# Each start gets its own profile under $T (100-150 MB each); remove them when the script ends.
+trap '[ "${E2E_KEEP:-0}" = 1 ] || for p in "$T"/p1.*; do [ -d "$p" ] && find "$p" -mindepth 0 -delete 2>/dev/null; done' EXIT
 unset WAYLAND_DISPLAY; export DISPLAY=:95 E2E_DISPLAY=:95
 Xvfb :95 -screen 0 1440x900x24 -nolisten tcp >/dev/null 2>&1 & XV=$!
 for _ in $(seq 60); do [ -S /tmp/.X11-unix/X95 ] && break; sleep 0.2; done; sleep 1

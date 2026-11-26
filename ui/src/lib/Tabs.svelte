@@ -7,7 +7,10 @@
   // The tab list under the address row (DESIGN.md "Tab row", motion: "reorder slot opens and
   // neighbours slide"). Rust owns the order; a drag shows its result at once and sends one
   // `tab.move` on release. Only transform and opacity animate; keyboard moves do not animate.
-  let { tabs, active }: { tabs: TabInfo[]; active: number | null } = $props();
+  // A row dragged onto the Favorites grid becomes a favorite (`fav.promote`); `grid` is the
+  // grid's side of that (a slot opens under the pointer).
+  type Grid = { tabStart(): void; tabEnd(): void; tabMove(x: number, y: number, listTop: number): boolean; tabDrop(): number | null };
+  let { tabs, active, grid }: { tabs: TabInfo[]; active: number | null; grid?: Grid } = $props();
 
   type Drag = {
     id: number;
@@ -15,6 +18,7 @@
     x0: number;
     y0: number;
     started: boolean;
+    onGrid: boolean; // over the Favorites grid: the list keeps its slot where it was
     index: number; // where the slot is, among the other rows
     height: number;
     width: number;
@@ -61,7 +65,7 @@
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
     if (!el) return;
     const r = el.getBoundingClientRect();
-    drag = { id: +el.dataset.tab!, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, started: false, index: tabs.findIndex((t) => t.id === +el.dataset.tab!), height: r.height, width: r.width, top: r.top, grab: e.clientY - r.top };
+    drag = { id: +el.dataset.tab!, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, started: false, onGrid: false, index: tabs.findIndex((t) => t.id === +el.dataset.tab!), height: r.height, width: r.width, top: r.top, grab: e.clientY - r.top };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up, { once: true });
     window.addEventListener('pointercancel', cancel, { once: true });
@@ -72,8 +76,11 @@
     if (!drag.started) {
       if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 5) return;
       drag.started = true;
+      grid?.tabStart();
     }
     drag.top = e.clientY - drag.grab;
+    drag.onGrid = grid?.tabMove(e.clientX, e.clientY, list?.getBoundingClientRect().top ?? 0) ?? false;
+    if (drag.onGrid) return;
     // Which gap is the pointer in? Compare with the midpoints of the rows still in the list.
     const others = Array.from(list?.querySelectorAll<HTMLElement>('[data-tab]') ?? []).filter((el) => +el.dataset.tab! !== drag!.id);
     const slot = list?.querySelector<HTMLElement>('.tab-slot');
@@ -94,16 +101,22 @@
   function finish() {
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointercancel', cancel);
+    grid?.tabEnd();
   }
 
   let suppressClick = false;
   function up() {
+    const at = grid?.tabDrop() ?? null;
     finish();
     const d = drag;
     drag = null;
     if (!d?.started) return;
     suppressClick = true;
     setTimeout(() => (suppressClick = false), 0);
+    if (d.onGrid && at !== null) {
+      send('fav.promote', { tab: String(d.id), at: String(at) });
+      return;
+    }
     const from = tabs.findIndex((t) => t.id === d.id);
     if (from !== d.index) send('tab.move', { id: String(d.id), to: String(d.index) });
   }

@@ -1,0 +1,68 @@
+//! The toast: a small overlay window at the bottom centre of the tab window with one line of
+//! text and, when something can be undone, an Undo button. Created hidden at start with the
+//! other overlays and shown, not built, each time. A new toast replaces the one shown.
+//!
+//! What Undo does is a closure the caller hands in; it is dropped (the change stays) when the
+//! toast times out, is replaced, or is dismissed.
+
+use std::cell::{Cell, RefCell};
+
+use crate::messages::{self, Empty, ToastShow};
+use crate::views;
+
+/// How long a toast with Undo stays, and one without (DESIGN.md: 6 s for the Undo toast).
+const UNDO_MS: i64 = 6000;
+const PLAIN_MS: i64 = 3000;
+
+thread_local! {
+    static UNDO: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    /// Bumped by every show and hide, so an old timer does not hide a newer toast.
+    static GENERATION: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Show `text`. With `undo`, the toast has an Undo button that runs it.
+pub fn show(text: &str, undo: Option<Box<dyn FnOnce()>>) {
+    let has_undo = undo.is_some();
+    UNDO.with(|u| *u.borrow_mut() = undo);
+    let mine = GENERATION.with(|g| {
+        g.set(g.get().wrapping_add(1));
+        g.get()
+    });
+    // The page first: it renders while the window is being mapped.
+    views::emit_toast(
+        "toast.show",
+        &messages::to_json(&ToastShow {
+            text: text.to_string(),
+            undo: has_undo,
+        }),
+    );
+    if !views::show_toast_window() {
+        UNDO.with(|u| *u.borrow_mut() = None);
+        return;
+    }
+    let ms = if has_undo { UNDO_MS } else { PLAIN_MS };
+    crate::bridge::post_ui_delayed(ms, move || {
+        if GENERATION.with(|g| g.get()) == mine {
+            hide();
+        }
+    });
+}
+
+/// The toast's Undo button.
+pub fn undo() {
+    let action = UNDO.with(|u| u.borrow_mut().take());
+    hide();
+    if let Some(run) = action {
+        run();
+    }
+}
+
+/// Hide the toast; what it could undo stays done.
+pub fn hide() {
+    GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+    UNDO.with(|u| *u.borrow_mut() = None);
+    if views::with_ui(|ui| ui.toast_open) {
+        views::hide_toast_window();
+        views::emit_toast("toast.hide", &messages::to_json(&Empty {}));
+    }
+}

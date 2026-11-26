@@ -3,6 +3,10 @@
 //! Everything runs on the CEF UI thread. Each tab is its own frameless Chrome-style window
 //! (see `window.rs` for why); only the active one is shown, at the geometry of the one before.
 //! A restored tab has no window until it is first opened (lazy loading).
+//!
+//! A favorite's page is a tab too (same window, park and present path), but it lives in
+//! `favtabs`, not in `list`: it is never in the tab list, the saved session, Ctrl+Tab or
+//! Ctrl+1..9. It exists only while the favorite is loaded; Ctrl+W removes it (see `favorites.rs`).
 
 use cef::*;
 use rimba_store::{Store, TabRow};
@@ -47,6 +51,8 @@ pub struct Tab {
     pub skip_visit: bool,
     /// The address recorded in history for the page shown, so a later title goes to its row.
     pub visited: Option<String>,
+    /// The favorite this tab is the page of (it is in `favtabs`, not in `list`).
+    pub fav: Option<u32>,
 }
 
 struct Closed {
@@ -59,6 +65,10 @@ struct Closed {
 #[derive(Default)]
 struct Tabs {
     list: Vec<Tab>,
+    /// Pages of loaded favorites (see the module docs).
+    favtabs: Vec<Tab>,
+    /// The normal tab shown last: where a favorite's Ctrl+W goes back to.
+    last_normal: Option<u32>,
     active: Option<u32>,
     next_id: u32,
     closed: Vec<Closed>,
@@ -98,12 +108,31 @@ impl Tabs {
         self.list.iter().position(|t| t.id == id)
     }
     fn tab(&mut self, id: u32) -> Option<&mut Tab> {
-        self.list.iter_mut().find(|t| t.id == id)
+        self.list
+            .iter_mut()
+            .chain(self.favtabs.iter_mut())
+            .find(|t| t.id == id)
+    }
+    fn is_fav_tab(&self, id: u32) -> bool {
+        self.favtabs.iter().any(|t| t.id == id)
     }
     fn new_tab(&mut self, url: &str) -> u32 {
+        let tab = self.make_tab(url);
+        let id = tab.id;
+        self.list.push(tab);
+        id
+    }
+    fn new_fav_tab(&mut self, fav: u32, url: &str) -> u32 {
+        let mut tab = self.make_tab(url);
+        tab.fav = Some(fav);
+        let id = tab.id;
+        self.favtabs.push(tab);
+        id
+    }
+    fn make_tab(&mut self, url: &str) -> Tab {
         self.next_id += 1;
         let id = self.next_id;
-        self.list.push(Tab {
+        Tab {
             id,
             window: None,
             view: None,
@@ -120,8 +149,8 @@ impl Tabs {
             restored: false,
             skip_visit: false,
             visited: None,
-        });
-        id
+            fav: None,
+        }
     }
 }
 
@@ -196,6 +225,8 @@ pub struct Startup {
 pub fn init(db_path: &std::path::Path, start_arg: Option<String>, default_url: &str) -> Startup {
     let mut pinned = false;
     let mut restored: Vec<TabRow> = Vec::new();
+    let mut favorites: Vec<rimba_store::FavoriteRow> = Vec::new();
+    let mut fav_shown: Option<u32> = None;
     // Rows that cannot be read are moved aside with the file before the first save, so a save
     // can never overwrite them (G-06).
     let store = match Store::open_and_load(db_path) {
@@ -205,6 +236,11 @@ pub fn init(db_path: &std::path::Path, start_arg: Option<String>, default_url: &
             }
             restored = rows;
             pinned = store.get_state("pinned").as_deref() == Some("1");
+            favorites = store.favorites().unwrap_or_else(|e| {
+                eprintln!("[store] cannot read the favorites: {e}");
+                Vec::new()
+            });
+            fav_shown = store.get_state("fav_shown").and_then(|v| v.parse().ok());
             crate::cmdbar::start_history(db_path);
             Some(store)
         }
@@ -215,6 +251,7 @@ pub fn init(db_path: &std::path::Path, start_arg: Option<String>, default_url: &
             None
         }
     };
+    crate::favorites::load(favorites);
     with_tabs(|t| {
         t.store = store;
         let mut active_id = None;
@@ -229,15 +266,24 @@ pub fn init(db_path: &std::path::Path, start_arg: Option<String>, default_url: &
                 active_id = Some(id);
             }
         }
+        // The favorite that was shown at quit is shown again; its page is opened now.
+        let shown_fav = fav_shown.and_then(crate::favorites::url_of);
         if let Some(url) = start_arg {
             // A start URL opens as a new active tab after the restored ones.
             active_id = Some(t.new_tab(&url));
+        } else if let (Some(fav), Some(url)) = (fav_shown, shown_fav) {
+            let id = t.new_fav_tab(fav, &url);
+            if let Some(tab) = t.tab(id) {
+                tab.restored = true;
+            }
+            active_id = Some(id);
         } else if t.list.is_empty() {
             active_id = Some(t.new_tab(default_url));
         } else if active_id.is_none() {
             active_id = t.list.first().map(|x| x.id);
         }
         t.active = active_id;
+        t.last_normal = active_id.filter(|id| !t.is_fav_tab(*id));
     });
     // The first page gets its view now, before the window exists (the window adds it).
     let active = with_tabs(|t| {
@@ -265,9 +311,20 @@ fn save_now() {
     with_tabs(|t| {
         let Some(store) = &t.store else { return };
         let data = rows(t);
+        let shown_fav = t
+            .favtabs
+            .iter()
+            .find(|x| Some(x.id) == t.active)
+            .and_then(|x| x.fav);
         let result = store
             .save_tabs(&data)
-            .and_then(|_| store.set_state("pinned", if pinned { "1" } else { "0" }));
+            .and_then(|_| store.set_state("pinned", if pinned { "1" } else { "0" }))
+            .and_then(|_| {
+                store.set_state(
+                    "fav_shown",
+                    &shown_fav.map(|f| f.to_string()).unwrap_or_default(),
+                )
+            });
         if let Err(e) = result {
             if !t.save_failed {
                 eprintln!("[store] cannot save the session: {e}");
@@ -307,6 +364,71 @@ pub fn mark_dirty() {
 
 pub fn active_id() -> Option<u32> {
     with_tabs(|t| t.active)
+}
+
+// ------------------------------------------------------------------ favorites' side
+
+/// Run `f` on the open database, if there is one.
+pub fn with_store<R>(f: impl FnOnce(&Store) -> R) -> Option<R> {
+    with_tabs(|t| t.store.as_ref().map(f))
+}
+
+/// The tab that is the page of favorite `fav`, while it is loaded.
+pub fn fav_tab(fav: u32) -> Option<u32> {
+    with_tabs(|t| t.favtabs.iter().find(|x| x.fav == Some(fav)).map(|x| x.id))
+}
+
+/// Open favorite `fav` at `url` as its own tab (outside the list) and show it.
+pub fn open_fav(fav: u32, url: &str) {
+    let id = with_tabs(|t| t.new_fav_tab(fav, url));
+    activate(id);
+}
+
+/// A normal tab's address, title and icon (None for a favorite's tab or an unknown id).
+pub fn normal_tab(id: u32) -> Option<(String, String, String)> {
+    with_tabs(|t| {
+        let i = t.index_of(id)?;
+        let x = &t.list[i];
+        Some((x.url.clone(), x.title.clone(), x.favicon.clone()))
+    })
+}
+
+/// The shown tab when it is a normal one.
+pub fn active_normal() -> Option<u32> {
+    with_tabs(|t| t.active.filter(|a| t.index_of(*a).is_some()))
+}
+
+/// A normal tab becomes the page of favorite `fav`: it leaves the list and keeps its window,
+/// page and place on screen. False when it is not a normal tab.
+pub fn make_fav(id: u32, fav: u32) -> bool {
+    let moved = with_tabs(|t| {
+        let Some(i) = t.index_of(id) else {
+            return false;
+        };
+        let mut tab = t.list.remove(i);
+        tab.fav = Some(fav);
+        t.favtabs.push(tab);
+        if t.last_normal == Some(id) {
+            t.last_normal = None;
+        }
+        true
+    });
+    if moved {
+        emit_list();
+        mark_dirty();
+    }
+    moved
+}
+
+/// Every loaded favorite as (favorite, its page is the one shown). A favorite's tab exists
+/// before its window does, so `loaded` means it has a window.
+pub fn fav_states() -> Vec<(u32, bool, bool)> {
+    with_tabs(|t| {
+        t.favtabs
+            .iter()
+            .filter_map(|x| Some((x.fav?, x.window.is_some(), t.active == Some(x.id))))
+            .collect()
+    })
 }
 
 pub fn with_tab_browser(id: u32, f: impl FnOnce(&mut Browser)) {
@@ -349,6 +471,8 @@ pub fn emit_list() {
     if views::with_ui(|ui| ui.cmd_open) {
         views::emit_cmd("tabs.list", &json);
     }
+    // Which favorite is shown or loaded changes with the tabs; sent only when it did.
+    crate::favorites::emit(false);
 }
 
 /// The address of the shown tab, if there is one.
@@ -370,6 +494,7 @@ pub fn mark_typed(id: u32) {
 pub fn sync_sidebar() {
     emit_list();
     emit_active();
+    crate::favorites::emit(true);
 }
 
 /// Push the active tab's address, title and buttons to the sidebar and the window title.
@@ -555,11 +680,15 @@ pub fn on_loading(tab: u32, loading: bool, back: bool, forward: bool) {
 }
 
 pub fn on_favicon(tab: u32, data_url: String) {
-    with_tabs(|t| {
-        if let Some(x) = t.tab(tab) {
-            x.favicon = data_url;
-        }
+    let fav = with_tabs(|t| {
+        t.tab(tab).and_then(|x| {
+            x.favicon = data_url.clone();
+            x.fav
+        })
     });
+    if let Some(fav) = fav {
+        crate::favorites::page_icon(fav, &data_url);
+    }
     emit_list();
     mark_dirty();
 }
@@ -714,9 +843,18 @@ enum CloseRequest {
     Quit,
 }
 
-fn classify_close(quitting: bool, closing: bool, tab: u32, tab_count: usize) -> CloseRequest {
+fn classify_close(
+    quitting: bool,
+    closing: bool,
+    tab: u32,
+    tab_count: usize,
+    is_fav: bool,
+) -> CloseRequest {
     if quitting || closing {
         CloseRequest::Plain
+    } else if is_fav {
+        // A favorite unloads, even as the only window: the new-tab state shows.
+        CloseRequest::CloseTab
     } else if tab == 0 || tab_count <= 1 {
         CloseRequest::Quit
     } else {
@@ -727,8 +865,15 @@ fn classify_close(quitting: bool, closing: bool, tab: u32, tab_count: usize) -> 
 /// A window got a close request (see `CloseRequest`). Quitting saves the session first, then
 /// closes every other window, popups included.
 pub fn on_close_request(tab: u32) {
-    let kind =
-        with_tabs(|t| classify_close(t.quitting, t.closing.contains(&tab), tab, t.list.len()));
+    let kind = with_tabs(|t| {
+        classify_close(
+            t.quitting,
+            t.closing.contains(&tab),
+            tab,
+            t.list.len() + t.favtabs.len(),
+            t.favtabs.iter().any(|x| x.id == tab),
+        )
+    });
     match kind {
         CloseRequest::Plain => {}
         CloseRequest::CloseTab => {
@@ -757,6 +902,7 @@ fn start_quit(requester: u32) {
         let mut others: Vec<Window> = t
             .list
             .iter()
+            .chain(t.favtabs.iter())
             .filter(|x| x.id != requester)
             .filter_map(|x| x.window.clone())
             .collect();
@@ -833,7 +979,12 @@ fn present(target: &Window, view: Option<&BrowserView>, id: Option<u32>) {
         }
     }
     views::set_active(Some(target), view, id);
-    with_tabs(|t| t.active = id);
+    with_tabs(|t| {
+        t.active = id;
+        if let Some(i) = id.filter(|i| !t.is_fav_tab(*i)) {
+            t.last_normal = Some(i);
+        }
+    });
     emit_active();
     if let Some(p) = prev {
         with_tabs(|t| t.to_hide.push(p));
@@ -921,6 +1072,7 @@ pub fn apply_push(px: i32) {
     let windows: Vec<Window> = with_tabs(|t| {
         t.list
             .iter()
+            .chain(t.favtabs.iter())
             .filter_map(|x| {
                 let (panel, width) = x.spacer.as_ref()?;
                 if width.get() == px {
@@ -991,28 +1143,44 @@ pub fn close(id: u32) {
     close_tab(id, true);
 }
 
-/// `close_window` is false when the window is already closing (its page closed it).
+/// `close_window` is false when the window is already closing (its page closed it). A
+/// favorite's tab is unloaded instead: it is dropped (its window closes), the favorite stays,
+/// and it is not in the reopen list.
 fn close_tab(id: u32, close_window: bool) {
     let taken = with_tabs(|t| {
-        let index = t.index_of(id)?;
-        let tab = t.list.remove(index);
-        t.closed.push(Closed {
-            url: tab.url.clone(),
-            title: tab.title.clone(),
-            favicon: tab.favicon.clone(),
-            index,
-        });
-        if t.closed.len() > CLOSED_LIMIT {
-            t.closed.remove(0);
+        let (tab, index) = if let Some(i) = t.favtabs.iter().position(|x| x.id == id) {
+            (t.favtabs.remove(i), None)
+        } else {
+            let index = t.index_of(id)?;
+            (t.list.remove(index), Some(index))
+        };
+        if let Some(index) = index {
+            t.closed.push(Closed {
+                url: tab.url.clone(),
+                title: tab.title.clone(),
+                favicon: tab.favicon.clone(),
+                index,
+            });
+            if t.closed.len() > CLOSED_LIMIT {
+                t.closed.remove(0);
+            }
         }
         if let Some(b) = tab.browser_id {
             t.by_browser.remove(&b);
         }
+        if t.last_normal == Some(id) {
+            t.last_normal = None;
+        }
         let was_active = t.active == Some(id);
-        let next = if was_active {
+        let next = if !was_active {
+            t.active
+        } else if let Some(index) = index {
             t.list.get(index).or_else(|| t.list.last()).map(|x| x.id)
         } else {
-            t.active
+            // A favorite goes back to the last normal tab, else the first one.
+            t.last_normal
+                .filter(|l| t.index_of(*l).is_some())
+                .or_else(|| t.list.first().map(|x| x.id))
         };
         if was_active {
             t.active = None;
@@ -1093,12 +1261,12 @@ fn neighbour(step: isize) {
         if n == 0 {
             return None;
         }
-        let cur = t
-            .active
-            .and_then(|a| t.index_of(a))
-            .map(|i| i as isize)
-            .unwrap_or(-1);
-        let idx = (cur + step).rem_euclid(n);
+        // With no normal tab shown (a favorite, or none) the position is "before the first tab".
+        let idx = match t.active.and_then(|a| t.index_of(a)) {
+            Some(i) => (i as isize + step).rem_euclid(n),
+            None if step > 0 => 0,
+            None => n - 1,
+        };
         Some(t.list[idx as usize].id)
     });
     if let Some(id) = target {
@@ -1445,13 +1613,33 @@ mod tests {
     #[test]
     fn a_close_request_closes_that_tab_and_only_the_last_one_quits() {
         // Three tabs: whoever asks (page or window manager), only that tab goes.
-        assert_eq!(classify_close(false, false, 2, 3), CloseRequest::CloseTab);
+        assert_eq!(
+            classify_close(false, false, 2, 3, false),
+            CloseRequest::CloseTab
+        );
         // The last tab, or the new-tab window (id 0): the browser goes with it.
-        assert_eq!(classify_close(false, false, 2, 1), CloseRequest::Quit);
-        assert_eq!(classify_close(false, false, 0, 0), CloseRequest::Quit);
+        assert_eq!(
+            classify_close(false, false, 2, 1, false),
+            CloseRequest::Quit
+        );
+        assert_eq!(
+            classify_close(false, false, 0, 0, false),
+            CloseRequest::Quit
+        );
+        // A favorite unloads even when it is the only window.
+        assert_eq!(
+            classify_close(false, false, 2, 1, true),
+            CloseRequest::CloseTab
+        );
         // Rimba's own closes (sidebar, quit in progress) change nothing.
-        assert_eq!(classify_close(false, true, 2, 3), CloseRequest::Plain);
-        assert_eq!(classify_close(true, false, 2, 1), CloseRequest::Plain);
+        assert_eq!(
+            classify_close(false, true, 2, 3, false),
+            CloseRequest::Plain
+        );
+        assert_eq!(
+            classify_close(true, false, 2, 1, false),
+            CloseRequest::Plain
+        );
     }
 
     #[test]

@@ -5,7 +5,7 @@ Rust and Chromium (CEF), with the interface written in Svelte. Linux first (deve
 Fedora Kinoite with KDE on Wayland, running through XWayland).
 
 Status: **phase 1, the test build.** It proves the risky parts of the engine choice and
-measures memory. It has tabs (each tab is its own frameless window, see `docs`/`03-impl` notes), session restore, find, zoom and downloads; no command bar, favorites or Box yet.
+measures memory. It has tabs (each tab is its own frameless window, see `docs`/`03-impl` notes), session restore, find, zoom and downloads, a command bar with history and a Favorites grid; no Box yet.
 
 The design is in `docs/design/DESIGN.md` and `docs/design/tokens.css`.
 
@@ -35,15 +35,21 @@ pins or unpins the sidebar. Move the pointer to the left edge of the window to s
 keeps a local history of the pages you visit in `~/.local/share/rimba/rimba.db`; it never leaves
 your machine.
 
+Favorites: drag a tab onto the grid under the address row, or choose "Add to Favorites" in the
+command bar. A favorite is its own tab that lives in the grid and never in the tab list; click a
+tile to show it (a dot marks one loaded in the background), `Ctrl+W` unloads it, and the tile's
+x or `Delete` removes it (Undo for 6 s). Drag tiles to reorder. The command bar shows them as
+tiles when empty. They are kept in the same database and come back after a restart.
+
 ## Layout
 
 | Path | What |
 |---|---|
 | `crates/rimba` | the app: tab windows, overlay windows, `rimba://` scheme, bridge, drop zone, extensions |
-| `crates/rimba-store` | SQLite storage (tabs, interface state, history with a full-text index) |
+| `crates/rimba-store` | SQLite storage (tabs, interface state, favorites, history with a full-text index) |
 | `crates/rimba-adblock` | network ad blocking on Brave's adblock engine, with tests |
 | `crates/rimba-bench` | the benchmark harness |
-| `ui/` | Svelte interface (sidebar, drop zone, command bar), built to `ui/dist` and served from `rimba://ui/` |
+| `ui/` | Svelte interface (sidebar, drop zone, command bar, toast), built to `ui/dist` and served from `rimba://ui/` |
 | `docs/design/` | the approved design guide and tokens |
 | `tools/` | toolbox setup, bundling, filter lists, scripted checks (`tools/e2e`) |
 | `bench/` | sites, results, how the numbers are measured |

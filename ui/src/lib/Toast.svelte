@@ -1,0 +1,65 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { on, send } from './bridge';
+
+  // The toast window (DESIGN.md "Toast"): one line and, when something can be undone, Undo.
+  // Rust shows and hides the window and times it out (6 s with Undo); this page fills it. The
+  // window is solid `--toast-bg` (an overlay view cannot be see-through), so only the content
+  // moves: it rises and fades in.
+  let text = $state('');
+  let undo = $state(false);
+  let shown = $state(false);
+
+  onMount(() => {
+    const offs = [
+      on('toast.show', (d) => {
+        text = d.text;
+        undo = d.undo;
+        // A toast replacing another one starts its motion again.
+        shown = false;
+        requestAnimationFrame(() => requestAnimationFrame(() => (shown = true)));
+      }),
+      on('toast.hide', () => (shown = false))
+    ];
+    return () => offs.forEach((off) => off());
+  });
+</script>
+
+<div class="toast" class:is-on={shown} role="status" aria-live="polite">
+  <span class="toast__t">{text}</span>
+  {#if undo}
+    <button class="toast__undo" onclick={() => send('toast.undo')}>Undo</button>
+  {/if}
+</div>
+
+<style>
+  :global(html), :global(body) { background: var(--toast-bg); }
+  .toast {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    padding: var(--s-1) var(--s-1) var(--s-1) var(--s-4);
+    background: var(--toast-bg);
+    color: var(--toast-ink);
+    opacity: 0;
+    transform: translateY(8px);
+    transition: transform var(--t-toast) var(--ease-out), opacity var(--t-toast) var(--ease-out);
+  }
+  .toast.is-on { opacity: 1; transform: none; }
+  .toast__t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toast__undo {
+    min-height: var(--target);
+    padding-inline: var(--s-4);
+    border-radius: var(--r-pill);
+    color: var(--toast-act);
+    font-weight: var(--w-bold);
+  }
+  .toast__undo:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .toast__undo:active { transform: scale(0.97); transition: transform var(--t-press) var(--ease-out); }
+  @media (prefers-reduced-motion: reduce) {
+    .toast { transform: none; transition: opacity 160ms var(--ease-out); }
+    .toast__undo:active { transform: none; }
+  }
+</style>

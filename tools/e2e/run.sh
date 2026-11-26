@@ -7,6 +7,15 @@
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 disp="${E2E_DISPLAY:-:94}"; num="${disp#:}"
+# Test profiles (about 100-150 MB each) go in one folder per run under target/, on the home
+# disk rather than the small /tmp, and the folder is removed when the run ends. Set
+# E2E_KEEP=1 to keep it for a look afterwards.
+root="$(cd "$here/../.." && pwd)"
+mkdir -p "$root/target/e2e-tmp"
+runtmp="$(mktemp -d "$root/target/e2e-tmp/run-XXXXXX")"
+export E2E_TMP="$runtmp" TMPDIR="$runtmp"
+cleanup_tmp() { [ "${E2E_KEEP:-0}" = 1 ] || find "$runtmp" -mindepth 0 -delete 2>/dev/null; }
+trap cleanup_tmp EXIT
 unset WAYLAND_DISPLAY
 export DISPLAY="$disp" E2E_DISPLAY="$disp"
 size="${E2E_SIZE:-1440x900}"

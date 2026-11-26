@@ -2,8 +2,9 @@
   import Sidebar from './lib/Sidebar.svelte';
   import DropZone from './lib/DropZone.svelte';
   import CommandBar from './lib/CommandBar.svelte';
+  import Toast from './lib/Toast.svelte';
 
-  // One bundle, three overlay views: Rimba opens rimba://ui/index.html#sidebar, #dropzone or #cmdbar.
+  // One bundle, four overlay views: Rimba opens rimba://ui/index.html#sidebar, #dropzone, #cmdbar or #toast.
   const route = location.hash.replace('#', '');
 </script>
 
@@ -11,6 +12,8 @@
   <DropZone />
 {:else if route === 'cmdbar'}
   <CommandBar />
+{:else if route === 'toast'}
+  <Toast />
 {:else}
   <Sidebar />
 {/if}

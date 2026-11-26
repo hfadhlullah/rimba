@@ -9,15 +9,17 @@
   import ZoomOut from '@lucide/svelte/icons/zoom-out';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import Clock from '@lucide/svelte/icons/clock';
+  import Star from '@lucide/svelte/icons/star';
   import { on, send } from './bridge';
-  import type { CmdHit, TabInfo } from './messages';
+  import type { CmdHit, FavInfo, TabInfo } from './messages';
+  import { glyphColor, hostOf, letterOf } from './glyph';
 
   // The command bar (DESIGN.md "Command bar"): Ctrl+T opens it for a new tab, Ctrl+L for this
   // tab. It is a window of its own, created hidden; Rust shows it once this page has rendered
   // the open and reported its height. Open tabs are matched here from `tabs.list`, history rows
   // come from Rust (`cmd.results`), and only the answer to the newest question is shown.
 
-  type Kind = 'go' | 'tab' | 'history' | 'action' | 'search';
+  type Kind = 'go' | 'fav' | 'tab' | 'history' | 'action' | 'search';
   type Row = {
     key: string;
     kind: Kind;
@@ -26,12 +28,16 @@
     meta: string;
     favicon?: string;
     icon?: typeof Globe;
+    /** A favorite shown as a square tile in the row of tiles (the empty bar). */
+    tile?: boolean;
+    url?: string;
     run: () => void;
   };
   type Action = { name: string; title: string; meta: string; icon: typeof Globe };
 
   const ACTIONS: Action[] = [
     { name: 'reopen', title: 'Reopen closed tab', meta: 'Ctrl+Shift+T', icon: Undo2 },
+    { name: 'favorite', title: 'Add to Favorites', meta: '', icon: Star },
     { name: 'pin', title: 'Pin sidebar', meta: 'Ctrl+S', icon: Pin },
     { name: 'find', title: 'Find in page', meta: 'Ctrl+F', icon: Search },
     { name: 'zoom-in', title: 'Zoom in', meta: 'Ctrl+Plus', icon: ZoomIn },
@@ -40,8 +46,11 @@
   ];
 
   // Tabs and actions the empty bar shows (4 and 3 fit the 60% cap of an 800 px window); typing shows up to 4 tabs.
+  // With the Favorites tile row on top it shows 3 tabs and 2 actions, which still fit.
   const EMPTY_ACTIONS = 3;
   const TAB_ROWS = 4;
+  const TILE_ROWS = 10; // tiles in the row (52 px and a gap each, in 640 px)
+  const FAV_ROWS = 3; // favorites listed while typing
 
   let mode = $state<'new' | 'here'>('new');
   let query = $state('');
@@ -50,6 +59,8 @@
   let shown = $state(false);
   let tabs = $state<TabInfo[]>([]);
   let activeTab = $state<number | null>(null);
+  let favs = $state<FavInfo[]>([]);
+  let canFav = $state(false);
   let history = $state<CmdHit[]>([]);
   let sel = $state(0);
   let seq = 0;
@@ -69,14 +80,6 @@
   function isAddress(t: string): boolean {
     t = t.trim();
     return t.includes('://') || t.startsWith('about:') || t.startsWith('data:') || (!t.includes(' ') && (t.includes('.') || t.startsWith('localhost')));
-  }
-
-  function hostOf(url: string): string {
-    try {
-      return new URL(url).host.replace(/^www\./, '');
-    } catch {
-      return url;
-    }
   }
 
   const matches = (ws: string[], ...fields: string[]) => {
@@ -99,6 +102,25 @@
         run: () => send('cmd.go', { url: q, mode, typed: '1' })
       });
     }
+    // Favorites: a row of tiles when the field is empty, matching rows while typing.
+    const favRows = favs
+      .filter((f) => !typing || matches(words, f.title, f.url, hostOf(f.url)))
+      .slice(0, typing ? FAV_ROWS : TILE_ROWS);
+    const tiles = !typing && favRows.length > 0;
+    for (const f of favRows) {
+      out.push({
+        key: `f${f.id}`,
+        kind: 'fav',
+        group: 'Favorites',
+        title: f.title || hostOf(f.url),
+        meta: typing ? hostOf(f.url) : '',
+        favicon: f.favicon,
+        icon: Star,
+        tile: tiles,
+        url: f.url,
+        run: () => send('cmd.fav', { id: String(f.id) })
+      });
+    }
     // Tabs whose title holds the whole text come first, then titles holding every word, then
     // the rest (a match in the address); the list order is kept within each.
     const rank = (t: TabInfo) => (t.title.toLowerCase().includes(query.trim().toLowerCase()) ? 0 : matches(words, t.title) ? 1 : 2);
@@ -108,9 +130,10 @@
       .sort((a, b) => a.r - b.r || a.i - b.i)
       .map(({ t }) => t);
     // The empty bar keeps this tab in its few rows (it replaces the last one).
-    const head = found.slice(0, TAB_ROWS);
+    const tabLimit = tiles ? TAB_ROWS - 1 : TAB_ROWS;
+    const head = found.slice(0, tabLimit);
     const here = found.find((t) => t.id === activeTab);
-    if (!typing && here && !head.includes(here)) head[TAB_ROWS - 1] = here;
+    if (!typing && here && !head.includes(here)) head[tabLimit - 1] = here;
     const tabRows = head
       .map(
         (t): Row => ({
@@ -145,7 +168,8 @@
     // The empty bar shows only the first few actions so it fits without scrolling.
     let shownActions = 0;
     for (const a of ACTIONS) {
-      if (!typing && shownActions >= EMPTY_ACTIONS) break;
+      if (a.name === 'favorite' && !canFav) continue;
+      if (!typing && shownActions >= (tiles ? EMPTY_ACTIONS - 1 : EMPTY_ACTIONS)) break;
       shownActions += 1;
       const title = a.name === 'pin' && pinned ? 'Unpin sidebar' : a.title;
       if (typing && !matches(words, title)) continue;
@@ -195,11 +219,15 @@
   // Search rows are not highlighted (the text is the whole row); keep the others.
   const lit = (r: Row, text: string) => (r.kind === 'search' || r.kind === 'go' || text === 'This tab' ? [{ t: text, mark: false }] : parts(text));
 
+  // The first row to select: tiles are reached with the arrow keys, so Enter on an empty bar
+  // still means the first tab.
+  const firstRow = () => Math.max(0, rows.findIndex((r) => !r.tile));
+
   function ask() {
     seq += 1;
     if (typing) send('cmd.query', { q: query.trim(), seq: String(seq) });
     else history = [];
-    sel = 0;
+    sel = firstRow();
   }
 
   // Close from here: stop reacting to focus changes at once, not when Rust's answer arrives.
@@ -216,7 +244,15 @@
 
   function move(step: number) {
     if (!rows.length) return;
-    sel = (sel + step + rows.length) % rows.length;
+    let next = sel + step;
+    // The tile row is one stop for Up and Down (Left and Right move inside it).
+    let tileEnd = -1;
+    rows.forEach((r, i) => r.tile && (tileEnd = i));
+    if (tileEnd >= 0) {
+      if (rows[sel]?.tile) next = step > 0 ? tileEnd + 1 : rows.length - 1;
+      else if (step < 0 && next <= tileEnd) next = 0;
+    }
+    sel = (next + rows.length) % rows.length;
     tick().then(() => list?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }));
   }
 
@@ -233,6 +269,10 @@
     } else if (e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey)) {
       e.preventDefault();
       move(-1);
+    } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && rows[sel]?.tile) {
+      e.preventDefault();
+      const n = rows.filter((r) => r.tile).length;
+      sel = (sel + (e.key === 'ArrowRight' ? 1 : -1) + n) % n;
     } else if (e.key === 'Enter') {
       e.preventDefault();
       choose(sel);
@@ -276,13 +316,14 @@
     if (shown) reportHeight();
   });
 
-  async function opened(d: { mode: string; prefill: string; pinned: boolean }) {
+  async function opened(d: { mode: string; prefill: string; pinned: boolean; canFav: boolean }) {
     mode = d.mode === 'here' ? 'here' : 'new';
     prefill = d.prefill;
     pinned = d.pinned;
+    canFav = d.canFav;
     query = d.prefill;
     history = [];
-    sel = 0;
+    sel = firstRow();
     seq += 1;
     shown = true;
     armed = false;
@@ -312,6 +353,7 @@
     const offs = [
       on('cmd.open', (d) => void opened(d)),
       on('cmd.closed', closed),
+      on('favs.list', (d) => (favs = d.favs)),
       on('tabs.list', (d) => {
         tabs = d.tabs;
         activeTab = d.active;
@@ -370,7 +412,16 @@
   >
     <div bind:this={inner} class="cmd__rows">
     {#each rows as r, i (r.key)}
-      {#if r.kind !== 'search'}
+      {#if r.tile}
+        {#if !rows[i - 1]?.tile}
+          <div class="cmd__group" role="presentation">Favorites</div>
+          <div class="cmd__favs" role="presentation">
+            {#each rows as t, j (t.key)}
+              {#if t.tile}{@render tile(t, j)}{/if}
+            {/each}
+          </div>
+        {/if}
+      {:else if r.kind !== 'search'}
         {@render item(r, i)}
       {/if}
     {/each}
@@ -388,6 +439,29 @@
     <div bind:this={foot} hidden></div>
   {/if}
 </div>
+
+{#snippet tile(r: Row, i: number)}
+  <div
+    id={`cmd-${r.key}`}
+    class="cmd__row cmd__fav"
+    data-kind="fav"
+    data-tile="1"
+    role="option"
+    aria-selected={i === sel}
+    aria-label={r.title}
+    title={r.title}
+    tabindex="-1"
+    onmousemove={() => { if (sel !== i) sel = i; }}
+    onclick={() => choose(i)}
+    onkeydown={() => {}}
+  >
+    {#if r.favicon}
+      <img src={r.favicon} alt="" width="22" height="22" />
+    {:else}
+      <span class="cmd__mark" style:--c={glyphColor(r.url ?? '')}>{letterOf(r.url ?? '', r.title)}</span>
+    {/if}
+  </div>
+{/snippet}
 
 {#snippet item(r: Row, i: number)}
   {#if r.group && rows[i - 1]?.group !== r.group}
@@ -495,6 +569,21 @@
     min-width: 0;
   }
   .cmd__row[aria-selected='true'] { background: var(--chip); box-shadow: var(--sh-small); }
+  .cmd__favs { display: flex; flex-wrap: wrap; gap: var(--s-2); padding: var(--s-1) var(--s-3) var(--s-2); }
+  .cmd__fav { width: 52px; height: 52px; min-height: 0; padding: 0; justify-content: center; background: var(--well); }
+  .cmd__fav img { width: 22px; height: 22px; border-radius: 5px; object-fit: contain; }
+  .cmd__mark {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    background: var(--c);
+    color: var(--on-moss);
+    font-size: 13px;
+    font-weight: var(--w-bold);
+    line-height: 1;
+  }
   .cmd__ic { display: inline-flex; width: 18px; height: 18px; flex-shrink: 0; align-items: center; justify-content: center; color: var(--ink-3); }
   .cmd__ic img { width: 18px; height: 18px; border-radius: 4px; object-fit: cover; }
   .cmd__t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
