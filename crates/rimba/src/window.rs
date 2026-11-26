@@ -76,13 +76,13 @@ wrap_window_delegate! {
         }
 
         fn can_close(&self, _window: Option<&mut Window>) -> i32 {
-            // A tab closed from the sidebar closes plainly; anything else (the window manager's
-            // close request) is a quit: save the session, then close every other window.
-            crate::tabs::on_close_request(self.tab);
-            match self.view.borrow().as_ref().and_then(|p| p.browser()) {
-                Some(b) => b.host().map(|h| h.try_close_browser()).unwrap_or(1),
-                None => 1,
-            }
+            // A tab closed from Rimba closes plainly. Otherwise CEF tells who asked: a page's own
+            // window.close() is a mandatory close, the window manager's request is cancelable
+            // and quits (save the session, close every other window).
+            let host = self.view.borrow().as_ref().and_then(|p| p.browser()).and_then(|b| b.host());
+            let page_initiated = host.as_ref().is_some_and(|h| h.is_ready_to_be_closed() == 1);
+            crate::tabs::on_close_request(self.tab, page_initiated);
+            host.map(|h| h.try_close_browser()).unwrap_or(1)
         }
 
         fn is_frameless(&self, _window: Option<&mut Window>) -> i32 { 1 }
@@ -160,7 +160,7 @@ wrap_window_delegate! {
         }
 
         fn can_close(&self, _window: Option<&mut Window>) -> i32 {
-            crate::tabs::on_close_request(0);
+            crate::tabs::on_close_request(0, false);
             1
         }
 

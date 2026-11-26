@@ -58,12 +58,10 @@ pub struct Ui {
     pub flyer: Option<BrowserView>,
     pub flyer_win: Option<Window>,
     pub flyer_open: bool,
-    /// The Save hint's window and page; `hint_open` while it is shown, `hint_y` where the
-    /// pointer was (screen y) when it was last placed.
+    /// The Save hint's window and page; `hint_open` while it is shown.
     pub hint: Option<BrowserView>,
     pub hint_win: Option<Window>,
     pub hint_open: bool,
-    pub hint_y: Option<i32>,
     /// The Box's window and page; `box_open` while it is shown over the tab window.
     pub box_view: Option<BrowserView>,
     pub box_win: Option<Window>,
@@ -215,6 +213,66 @@ pub fn raise_flyer() {
     }
 }
 
+/// The overlays' background: the sidebar surface colour of the current theme (opaque), so any
+/// frame before a page has painted shows the panel's own colour, never the default light fill.
+const SURFACE_DARK: u32 = 0xFF21_3625;
+const SURFACE_LIGHT: u32 = 0xFFE7_F0E2;
+
+thread_local! {
+    /// Whether "system" resolves to dark (reported by the sidebar page).
+    static SYSTEM_DARK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// The panel colour for the chosen theme.
+pub fn surface_color() -> u32 {
+    let dark = match crate::settingsview::theme().as_str() {
+        "dark" => true,
+        "light" => false,
+        _ => SYSTEM_DARK.with(|d| d.get()),
+    };
+    if dark { SURFACE_DARK } else { SURFACE_LIGHT }
+}
+
+/// The theme resolved to dark or light (the sidebar page says which); every overlay window takes
+/// the new surface colour.
+pub fn set_dark(on: bool) {
+    SYSTEM_DARK.with(|d| d.set(on));
+    apply_surface();
+}
+
+/// Paint every overlay window's own background with the surface colour.
+pub fn apply_surface() {
+    let c = surface_color();
+    let wins = with_ui(|ui| {
+        [
+            &ui.sidebar_win,
+            &ui.drop_win,
+            &ui.cmd_win,
+            &ui.toast_win,
+            &ui.hint_win,
+            &ui.box_win,
+            &ui.settings_win,
+            &ui.flyer_win,
+        ]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect::<Vec<_>>()
+    });
+    for w in wins {
+        w.set_background_color(c);
+    }
+}
+
+/// Size, place and shape an overlay window while it is still unmapped, so the first frame it
+/// shows is already the right size and clipped to its rounded rectangle: never the square,
+/// unpainted window.
+fn prepare(w: &Window, rect: &Rect, width: i32, radius: i32, corners: i32, clip_left: i32) {
+    w.set_bounds(Some(rect));
+    crate::platform::place_window(w, rect);
+    crate::platform::set_shape(w, width, rect.height, radius, corners, clip_left);
+}
+
 /// Show an overlay window without taking the keyboard from the page.
 fn show_overlay(w: &Window, active: Option<&Window>) {
     if w.is_visible() != 1 {
@@ -228,7 +286,7 @@ fn show_overlay(w: &Window, active: Option<&Window>) {
             crate::platform::set_transient_for(w, a);
             // Only when Rimba already has the focus: a hover that maps an overlay must never
             // bring the tab window in front of the application that is active.
-            if !crate::platform::foreign_active() {
+            if crate::platform::own_active() {
                 a.activate();
             }
         }
@@ -293,18 +351,20 @@ fn place_sidebar(ui: &Ui) {
     let shown = (visible > 0 || ui.pinned) && overlays_allowed(ui);
     // Show first, then place: mapping a window can move it (the window manager places it by its
     // own rules), so the bounds are set once it is mapped.
+    let corners = if visible >= sw {
+        crate::platform::ALL_CORNERS
+    } else {
+        crate::platform::RIGHT_CORNERS
+    };
     if shown {
+        // Shaped before it is mapped (the first frame of a reveal is its first slide frame).
+        prepare(sb, &rect, visible.max(1), SIDE_RADIUS, corners, 0);
         show_overlay(sb, ui.window.as_ref());
     }
     sb.set_bounds(Some(&rect));
     if shown {
         crate::platform::place_window(sb, &rect);
         // Only the right corners are rounded while the left edge is still sliding out of view.
-        let corners = if visible >= sw {
-            crate::platform::ALL_CORNERS
-        } else {
-            crate::platform::RIGHT_CORNERS
-        };
         crate::platform::set_shape(sb, visible.max(1), rect.height, SIDE_RADIUS, corners, 0);
         if let Some(v) = &ui.sidebar {
             emit(
@@ -378,6 +438,7 @@ pub fn show_cmd() -> bool {
     let Some((win, view, rect)) = shown else {
         return false;
     };
+    prepare(&win, &rect, rect.width, 16, crate::platform::ALL_CORNERS, 0);
     win.show();
     crate::platform::set_skip_taskbar(&win, true);
     attach(&win);
@@ -480,7 +541,14 @@ pub fn show_toast_window() -> bool {
     let Some((tw, rect, active)) = shown else {
         return false;
     };
-    tw.set_bounds(Some(&rect));
+    prepare(
+        &tw,
+        &rect,
+        rect.width,
+        rect.height / 2,
+        crate::platform::ALL_CORNERS,
+        0,
+    );
     show_overlay(&tw, active.as_ref());
     crate::platform::place_window(&tw, &rect);
     crate::platform::set_shape(
@@ -508,12 +576,11 @@ pub fn hide_toast_window() {
     }
 }
 
-/// The hint's window: flush with the right edge of the tab window, level with the pointer
-/// (kept inside the window).
+/// The hint's window: flush with the right edge of the tab window, at its vertical centre
+/// (fixed: it does not follow the pointer).
 fn hint_rect(ui: &Ui) -> Rect {
     let b = win_bounds(ui);
-    let mid = ui.hint_y.unwrap_or(b.y + b.height / 2) - b.y;
-    let top = (mid - HINT_H / 2).clamp(8, (b.height - HINT_H - 8).max(8));
+    let top = ((b.height - HINT_H) / 2).max(0);
     Rect {
         x: b.x + b.width - HINT_W,
         y: b.y + top,
@@ -559,8 +626,8 @@ fn place_hint(ui: &mut Ui) {
     );
 }
 
-/// Show the hint level with the pointer (`pointer_y` is its screen y). False when it may not show.
-pub fn show_hint_window(pointer_y: Option<i32>) -> bool {
+/// Show the hint at the centre of the right edge. False when it may not show.
+pub fn show_hint_window() -> bool {
     let shown = with_ui(|ui| {
         if !hint_allowed(ui) {
             return None;
@@ -568,13 +635,12 @@ pub fn show_hint_window(pointer_y: Option<i32>) -> bool {
         let hw = ui.hint_win.clone()?;
         let newly = !ui.hint_open;
         ui.hint_open = true;
-        ui.hint_y = pointer_y;
         Some((hw, hint_rect(ui), ui.window.clone(), newly))
     });
     let Some((hw, rect, active, newly)) = shown else {
         return false;
     };
-    hw.set_bounds(Some(&rect));
+    prepare(&hw, &rect, rect.width, 16, crate::platform::LEFT_CORNERS, 0);
     show_overlay(&hw, active.as_ref());
     crate::platform::place_window(&hw, &rect);
     crate::platform::set_shape(
@@ -760,6 +826,7 @@ pub fn layout() {
         if let Some(dw) = &ui.drop_win {
             let rect = zone_rect(&b);
             if ui.drop_visible && overlays_allowed(ui) {
+                prepare(dw, &rect, rect.width, 16, crate::platform::ALL_CORNERS, 0);
                 show_overlay(dw, ui.window.as_ref());
                 dw.set_bounds(Some(&rect));
                 crate::platform::place_window(dw, &rect);
@@ -2079,7 +2146,7 @@ pub(crate) fn create_overlay_view(kind: Overlay) -> Option<BrowserView> {
     };
     let mut delegate = ChromeBrowserViewDelegate::new(RuntimeStyle::ALLOY);
     let settings = BrowserSettings {
-        background_color: 0x0000_0000, // fully transparent
+        background_color: surface_color(),
         ..Default::default()
     };
     let url = format!(
@@ -2099,6 +2166,7 @@ pub(crate) fn create_overlay_view(kind: Overlay) -> Option<BrowserView> {
 
 /// An overlay window exists: remember it and its page. (Called from its delegate.)
 pub fn overlay_window_ready(kind: Overlay, window: Window, view: Option<BrowserView>) {
+    window.set_background_color(surface_color());
     with_ui(|ui| match kind {
         Overlay::Sidebar => {
             ui.sidebar_win = Some(window);

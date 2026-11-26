@@ -37,8 +37,8 @@ const toastText = () => cdp('#toast', `document.querySelector('.toast__t')?.text
 const focused = () => sh('xdotool getwindowfocus getwindowname 2>/dev/null || true');
 const keyCount = (n) => cdp(`name=${n}`, 'window.__keys.length');
 const typed = async (n, count = 3) => { const b = await keyCount(n); for (let i = 0; i < count; i++) { sh('xdotool key z'); await sleep(60); } await sleep(250); return (await keyCount(n)) - b; };
-// The toast is centred over the page area (right of a pinned sidebar's push).
-const areaCentre = async (gm) => { const iw = (await cdp('page.html', 'window.innerWidth')) || gm.w; return gm.x + (gm.w - iw) + iw / 2; };
+// The toast is centred over the page area right of a pinned sidebar's strip (panel + inset + 24 px).
+const areaCentre = async (gm) => { const strip = Math.min(320, Math.max(240, Math.floor(gm.w / 5))) + 8 + 24; return gm.x + strip + (gm.w - strip) / 2; };
 const waitToast = () => until(() => toastWin(), 'the toast', 3000);
 const goneAfter = async (limit) => { const t0 = Date.now(); while (Date.now() - t0 < limit) { if (!toastWin()) return Date.now() - t0; await sleep(50); } return -1; };
 let h;

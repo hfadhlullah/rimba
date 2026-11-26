@@ -317,10 +317,10 @@ try {
   await cdp('name=FA', "document.title = 'Inbox (4)'; 1"); await sleep(1200);
   check('G-05 a changed page title leaves the stored name and the tooltip as they were', favRows().find((r) => r[1].includes('name=FA'))?.[2] === nameBefore && nameBefore === 'Tab FA' && (await tiles())[1].title === 'Tab FA\nfa.localhost:8150', `${JSON.stringify(favRows())} ${(await tiles())[1].title}`);
 
-  // closing the shown favorite's window (a window-manager close request) unloads it, as Ctrl+W does
-  sh(`xdotool windowquit ${mainWin()}`); await sleep(2500);
+  // Ctrl+W on the shown favorite unloads it (a window-manager close now quits Rimba: see g47-wmclose)
+  sh('xdotool key ctrl+w'); await sleep(2500);
   const t7b = await tiles();
-  check('G-04 a window-manager close of the favorite\'s window unloads it: Rimba keeps running, the tile stays, the first normal tab is shown', (await up()) && t7b.length === 3 && !t7b[1].active && !t7b[1].dot && !(await has('FA')) && (await activeRow()) === 'A', `${await up()} ${JSON.stringify(t7b.map((t) => [t.active, t.dot]))} active ${await activeRow()}`);
+  check('G-04 Ctrl+W on the shown favorite unloads it: Rimba keeps running, the tile stays, the first normal tab is shown', (await up()) && t7b.length === 3 && !t7b[1].active && !t7b[1].dot && !(await has('FA')) && (await activeRow()) === 'A', `${await up()} ${JSON.stringify(t7b.map((t) => [t.active, t.dot]))} active ${await activeRow()}`);
 
   // ===== G-10 favorites in the command bar =====
   sh('xdotool key ctrl+t'); await waitOpen(); await sleep(300);
@@ -367,8 +367,8 @@ try {
   for (const t of (await tiles()).filter((x) => x.dot)) { await clickEl(tileSel(t.id)); await sleep(900); sh('xdotool key ctrl+w'); await sleep(1500); sh('xdotool key Escape'); await sleep(500); }
   await clickEl(tileSel((await tiles())[0].id)); await sleep(1500);
   check('G-04 setup: FC is the only page and the only window, no normal tab', (await tiles()).filter((x) => x.dot).length === 0 && (await tiles())[0].active && (await rowsNow()).length === 0, JSON.stringify(await tiles()));
-  sh(`xdotool windowquit ${mainWin()}`); await sleep(2500);
-  check('G-04 a close request on the only window, a favorite, unloads it and shows the new-tab state: Rimba keeps running', (await up()) && !(await has('FC')) && !!barWin() && (await tiles()).length === 3 && !(await tiles())[0].active, `up ${await up()} bar ${barWin()}`);
+  sh('xdotool key ctrl+w'); await sleep(2500);
+  check('G-04 Ctrl+W on the only window, a favorite, unloads it and shows the new-tab state: Rimba keeps running', (await up()) && !(await has('FC')) && !!barWin() && (await tiles()).length === 3 && !(await tiles())[0].active, `up ${await up()} bar ${barWin()}`);
   sh('xdotool key Escape'); await waitShut();
   await stopRimba(h);
 

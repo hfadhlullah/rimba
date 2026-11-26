@@ -204,7 +204,7 @@ try {
   await until(() => hintWin(), 'the hint', 3000);
   await sleep(400);
   const hw = hintWin(), gh = geometry(hw), gm = geometry(mainWin());
-  check('G-05 the hint appears beside a hovered picture, flush with the right edge, level with the pointer', Math.abs(gh.x + gh.w - (gm.x + gm.w)) <= 2 && Math.abs(gh.y + gh.h / 2 - picA.y) <= 6, `hint ${JSON.stringify(gh)}, window ${JSON.stringify(gm)}, pointer y ${picA.y}`);
+  check('G-05 the hint appears beside a hovered picture, flush with the right edge, fixed at its vertical centre', Math.abs(gh.x + gh.w - (gm.x + gm.w)) <= 2 && Math.abs(gh.y + gh.h / 2 - (gm.y + gm.h / 2)) <= 2, `hint ${JSON.stringify(gh)}, window ${JSON.stringify(gm)}, pointer y ${picA.y}`);
   check('G-05 the hint never takes the keyboard (focus is not in it; typing reaches the page)', !/hint/i.test(focused()) && (await typed('box-page.html', 3)) === 3, focused());
   check('G-05 it is out of the taskbar and pager', /SKIP_TASKBAR/.test(sh(`xprop -id ${hw} _NET_WM_STATE`)) && /SKIP_PAGER/.test(sh(`xprop -id ${hw} _NET_WM_STATE`)));
   const n0 = items().length;
@@ -221,7 +221,7 @@ try {
   for (const [dx, dy] of [[-60, 20], [-20, 6], [0, 0]]) { move(lnkA.x + dx, lnkA.y + dy); await sleep(80); }
   await until(() => hintWin(), 'the hint for the link', 3000); await sleep(400);
   const gl = geometry(hintWin());
-  check('G-05 the hint follows the pointer\'s height for a link too', Math.abs(gl.y + gl.h / 2 - lnkA.y) <= 6 && gl.y !== gh.y, `hint y ${gl.y + gl.h / 2}, pointer y ${lnkA.y}`);
+  check('G-05 the hint stays at the centre for a link too', Math.abs(gl.y + gl.h / 2 - (gm.y + gm.h / 2)) <= 2, `hint y ${gl.y + gl.h / 2}, pointer y ${lnkA.y}`);
   await click(gl.x + gl.w / 2, gl.y + gl.h / 2);
   await waitRows(n0 + 2, 'the link saved from the hint');
   const viaHintLink = items().at(-1);

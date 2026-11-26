@@ -164,6 +164,7 @@ fn dispatch(cmd: &str, query: &str) {
         "ui.dark" => {
             let reduce = param(query, "reduce").as_deref() == Some("1");
             views::with_ui(|ui| ui.reduce_motion = reduce);
+            views::set_dark(param(query, "on").as_deref() == Some("1"));
         }
         "toast.size" => {
             if let Some(w) = param(query, "w").and_then(|v| v.parse().ok()) {

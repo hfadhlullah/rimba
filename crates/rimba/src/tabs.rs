@@ -890,18 +890,18 @@ fn after_window_gone() {
     }
 }
 
-/// What a close request on a window means. A request on a tab window cannot be told apart
-/// as to who made it: the window manager (Alt+F4, the taskbar) and the page's own
-/// `window.close()` reach `can_close` the same way, whenever in the page's life it happens.
-/// So a request closes that tab, as in Chrome (closing a window closes its tabs), and only
-/// the last tab going takes the browser with it.
+/// What a close request on a window means. CEF says who asked: a page's own `window.close()` is
+/// a mandatory close (`is_ready_to_be_closed` is 1), the window manager's request (Alt+F4, the
+/// taskbar, the window menu) is cancelable (0). A page closes only its own tab; the window
+/// manager's request quits, since a Rimba window is the browser. Rimba's own tab closes (Ctrl+W,
+/// the sidebar's close button) are marked as closing and are never a quit.
 #[derive(Debug, PartialEq, Eq)]
 enum CloseRequest {
     /// A tab closed by Rimba itself, or a window closing during a quit.
     Plain,
-    /// Close this tab; the others stay.
+    /// A page closed its own tab; the others stay.
     CloseTab,
-    /// The last tab (or the new-tab window) was closed: quit.
+    /// The window manager closed a window (or the last tab went): quit.
     Quit,
 }
 
@@ -910,41 +910,41 @@ fn classify_close(
     closing: bool,
     tab: u32,
     tab_count: usize,
-    is_fav: bool,
+    page_initiated: bool,
 ) -> CloseRequest {
     if quitting || closing {
         CloseRequest::Plain
-    } else if is_fav {
-        // A favorite unloads, even as the only window: the new-tab state shows.
+    } else if page_initiated && tab != 0 && tab_count > 1 {
         CloseRequest::CloseTab
-    } else if tab == 0 || tab_count <= 1 {
-        CloseRequest::Quit
     } else {
-        CloseRequest::CloseTab
+        CloseRequest::Quit
     }
 }
 
-/// A window got a close request (see `CloseRequest`). Quitting saves the session first, then
-/// closes every other window, popups included.
-pub fn on_close_request(tab: u32) {
+/// A window got a close request (see `CloseRequest`; `page_initiated` is CEF's mandatory-close
+/// flag). Quitting saves the session first, then closes every other window, popups included.
+pub fn on_close_request(tab: u32, page_initiated: bool) {
     let kind = with_tabs(|t| {
         classify_close(
             t.quitting,
             t.closing.contains(&tab),
             tab,
             t.list.len() + t.favtabs.len(),
-            t.favtabs.iter().any(|x| x.id == tab),
+            page_initiated,
         )
     });
     match kind {
         CloseRequest::Plain => {}
         CloseRequest::CloseTab => {
-            eprintln!("[tabs] tab {tab}: close request, closing that tab only");
+            eprintln!("[tabs] tab {tab}: its page closed it, closing that tab only");
             // Its window is already closing: take the tab out of the list and show a neighbour
             // now, while the closing window still has its geometry for the next one to take.
             close_tab(tab, false);
         }
-        CloseRequest::Quit => start_quit(tab),
+        CloseRequest::Quit => {
+            eprintln!("[tabs] tab {tab}: window manager close request, quitting");
+            start_quit(tab);
+        }
     }
 }
 
@@ -1006,17 +1006,24 @@ fn present(target: &Window, view: Option<&BrowserView>, id: Option<u32>) {
     if prev.as_ref().is_some_and(|p| same_window(p, target)) {
         return;
     }
+    // Where the incoming window must be: the outgoing one's exact place, kept after the map.
+    let mut keep: Option<cef::Rect> = None;
     match &prev {
         Some(p) => {
+            // The old window's own bounds even when maximised: the window manager places the
+            // maximised window on the monitor those bounds are on.
+            let at = crate::platform::window_bounds(p).unwrap_or_else(|| p.bounds_in_screen());
             if p.is_maximized() == 1 {
+                target.set_bounds(Some(&at));
+                crate::platform::pin_position(target, &at);
                 target.maximize();
             } else {
                 if target.is_maximized() == 1 {
                     target.restore();
                 }
-                target.set_bounds(Some(
-                    &crate::platform::window_bounds(p).unwrap_or_else(|| p.bounds_in_screen()),
-                ));
+                target.set_bounds(Some(&at));
+                crate::platform::pin_position(target, &at);
+                keep = Some(at);
             }
         }
         None => target.center_window(Some(&Size {
@@ -1029,6 +1036,20 @@ fn present(target: &Window, view: Option<&BrowserView>, id: Option<u32>) {
     crate::platform::set_skip_taskbar(target, false);
     target.show();
     crate::platform::set_skip_taskbar(target, false);
+    if let Some(at) = keep {
+        // The window manager may have placed it on another monitor as it mapped it: put it back,
+        // right away and once more when the placement has settled.
+        crate::platform::place_window(target, &at);
+        for ms in [40, 150] {
+            let (t, at) = (target.clone(), at.clone());
+            crate::bridge::post_ui_delayed(ms, move || {
+                // Not when the user maximised or minimised it in the meantime.
+                if is_active_window(&t) && t.is_maximized() != 1 && t.is_minimized() != 1 {
+                    crate::platform::place_window(&t, &at);
+                }
+            });
+        }
+    }
     match &prev {
         // Keep the old page in front while the new window paints.
         Some(p) => p.bring_to_top(),
@@ -1837,13 +1858,12 @@ mod tests {
     }
 
     #[test]
-    fn a_close_request_closes_that_tab_and_only_the_last_one_quits() {
-        // Three tabs: whoever asks (page or window manager), only that tab goes.
+    fn a_window_manager_close_quits_and_only_a_pages_own_close_closes_one_tab() {
+        // Not asked by the page (CEF: cancelable): the window manager's, whatever the count.
         assert_eq!(
             classify_close(false, false, 2, 3, false),
-            CloseRequest::CloseTab
+            CloseRequest::Quit
         );
-        // The last tab, or the new-tab window (id 0): the browser goes with it.
         assert_eq!(
             classify_close(false, false, 2, 1, false),
             CloseRequest::Quit
@@ -1852,12 +1872,18 @@ mod tests {
             classify_close(false, false, 0, 0, false),
             CloseRequest::Quit
         );
-        // A favorite unloads even when it is the only window.
+        // A favorite's window too.
         assert_eq!(
-            classify_close(false, false, 2, 1, true),
+            classify_close(false, false, 5, 4, false),
+            CloseRequest::Quit
+        );
+        // The page's own window.close() (mandatory close) closes that tab alone, unless it is the last.
+        assert_eq!(
+            classify_close(false, false, 2, 3, true),
             CloseRequest::CloseTab
         );
-        // Rimba's own closes (sidebar, quit in progress) change nothing.
+        assert_eq!(classify_close(false, false, 2, 1, true), CloseRequest::Quit);
+        // Rimba's own closes (Ctrl+W, sidebar, quit in progress) change nothing.
         assert_eq!(
             classify_close(false, true, 2, 3, false),
             CloseRequest::Plain

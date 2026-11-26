@@ -59,15 +59,12 @@ try {
       check(`F12 a page calling window.close() (${mode}) closes only its tab: Rimba runs on with the other two`, (await up()) && h.proc.exitCode === null && n.length === 2 && n.includes('Tab KEEP1') && n.includes('Tab KEEP2'), `up ${await up()} exit ${h.proc.exitCode} tabs ${JSON.stringify(n)}`);
       await stopRimba(h); await sleep(1500);
     }
-    // a window-manager close of the shown window closes that tab; the last tab going quits
+    // a window-manager close of the shown window quits Rimba, whatever the number of tabs (exit 0)
     h = await startWith(page('KEEP1'));
     await bridge('tab.open', { url: page('KEEP2') }); await sleep(1800);
-    sh(`xdotool windowquit ${windowId()}`); await sleep(2500);
-    let n = await names();
-    check('F12 a window-manager close of the shown window with two tabs closes that tab only', (await up()) && n.length === 1 && n[0] === 'Tab KEEP1', JSON.stringify(n));
     const q0 = Date.now(); sh(`xdotool windowquit ${windowId()}`);
     const gone = await exited(h, 15000);
-    check('F12 ...and closing the last tab that way quits (exit 0)', gone && h.proc.exitCode === 0, `exit ${h.proc.exitCode} after ${Date.now() - q0} ms`);
+    check('F12 a window-manager close of the shown window with two tabs quits (exit 0)', gone && h.proc.exitCode === 0, `exit ${h.proc.exitCode} after ${Date.now() - q0} ms`);
     await stopRimba(h); await sleep(1500);
     // Ctrl+Q quits with several tabs, the session saved first
     h = await startWith(page('KEEP1'));

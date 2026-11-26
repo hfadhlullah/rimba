@@ -240,6 +240,7 @@ mod edges {
             let Some(conn) = guard.as_ref() else { return };
             let display = conn.display as *mut XDisplay;
             let mut follow = false;
+            let mut reshape: Vec<u64> = Vec::new();
             unsafe {
                 while (xlib.XPending)(display) > 0 {
                     let mut ev: XEvent = std::mem::zeroed();
@@ -261,7 +262,17 @@ mod edges {
                         }
                         // A window moved, was resized, mapped, unmapped, minimised or maximised:
                         // the overlays follow the shown tab window.
-                        ConfigureNotify | MapNotify | UnmapNotify => follow = true,
+                        ConfigureNotify | MapNotify | UnmapNotify => {
+                            let w = ev.any.window;
+                            if is_shaped(w) {
+                                // An overlay: Chromium may have cleared its shape.
+                                if ev.get_type() != UnmapNotify && !reshape.contains(&w) {
+                                    reshape.push(w);
+                                }
+                            } else {
+                                follow = true;
+                            }
+                        }
                         PropertyNotify => {
                             let a = ev.property.atom;
                             follow |= a == net_wm_state || a == wm_state;
@@ -271,6 +282,9 @@ mod edges {
                 }
             }
             drop(guard);
+            for w in reshape {
+                reapply_now(w);
+            }
             if follow {
                 crate::views::follow_event();
             }
@@ -452,6 +466,35 @@ mod edges {
         }
     }
 
+    /// Tell the window manager where the window must be (WM_NORMAL_HINTS with USPosition and
+    /// USSize), before the window is mapped: a window manager that places new windows by its own
+    /// policy (KWin: the primary or pointer monitor) keeps the position a user or program asked for.
+    pub fn pin_position(window: &Window, r: &Rect) {
+        let xid = window.window_handle();
+        let Ok(xlib) = Xlib::open() else { return };
+        if xid == 0 || open_conn(&xlib).is_none() {
+            return;
+        }
+        let _kick = Kick;
+        let Ok(guard) = CONN.lock() else { return };
+        let Some(conn) = guard.as_ref() else { return };
+        let display = conn.display as *mut XDisplay;
+        unsafe {
+            let hints = (xlib.XAllocSizeHints)();
+            if hints.is_null() {
+                return;
+            }
+            (*hints).flags = x11_dl::xlib::USPosition | x11_dl::xlib::USSize;
+            (*hints).x = r.x;
+            (*hints).y = r.y;
+            (*hints).width = r.width;
+            (*hints).height = r.height;
+            (xlib.XSetWMNormalHints)(display, xid, hints);
+            (xlib.XFree)(hints as *mut _);
+            (xlib.XFlush)(display);
+        }
+    }
+
     /// Last shape given to each window (X id, size, radius, corners, clip), so an unchanged
     /// shape is not sent again.
     /// Chromium clears a window's shape when it reacts to a move, resize or map, a moment after
@@ -542,6 +585,28 @@ mod edges {
         }
     }
 
+    /// Whether `xid` is a window that was given a shape (an overlay).
+    fn is_shaped(xid: u64) -> bool {
+        SHAPES
+            .lock()
+            .is_ok_and(|c| c.iter().any(|(i, _, _)| *i == xid))
+    }
+
+    /// A shaped window was moved, resized or mapped: apply its shape again now (on the event
+    /// thread, no timer) and once more shortly after, in case Chromium clears the shape in
+    /// reaction to the same event a moment later.
+    fn reapply_now(xid: u64) {
+        let call = SHAPES
+            .lock()
+            .ok()
+            .and_then(|c| c.iter().find(|(i, _, _)| *i == xid).map(|e| e.2));
+        let Some(call) = call else { return };
+        reapply_shape(xid, call);
+        for ms in [3, 6, 10, 15, 22, 35, 60] {
+            crate::bridge::post_ui_delayed(ms, move || reapply_shape(xid, call));
+        }
+    }
+
     /// Apply the shape that was last asked for (see `SHAPES`), if the window is still known.
     fn reapply_shape(xid: u64, call: u64) {
         let key = SHAPES.lock().ok().and_then(|c| {
@@ -572,6 +637,9 @@ mod edges {
             if (xlib.XGetWindowAttributes)(display, xid, &mut attrs) == 0 {
                 return;
             }
+            // Ask for the window's own moves, resizes and maps (the event thread re-applies
+            // the shape the moment Chromium clears it, see `reapply_now`).
+            (xlib.XSelectInput)(display, xid, StructureNotifyMask);
             if radius <= 0 && clip_left <= 0 {
                 (xf.XFixesSetWindowShapeRegion)(display, xid, 0, 0, 0, 0);
                 (xlib.XFlush)(display);
@@ -656,14 +724,24 @@ mod edges {
     /// True when another application's window is the active one (`_NET_ACTIVE_WINDOW` names a
     /// window of a different process). False when none is active or it is one of ours.
     pub fn foreign_active() -> bool {
-        let Ok(xlib) = Xlib::open() else { return false };
+        active_state() == 2
+    }
+
+    /// True when one of Rimba's own windows is the active one.
+    pub fn own_active() -> bool {
+        active_state() == 1
+    }
+
+    /// 0 none is active, 1 a window of this process, 2 another application's window.
+    fn active_state() -> u8 {
+        let Ok(xlib) = Xlib::open() else { return 0 };
         if open_conn(&xlib).is_none() {
-            return false;
+            return 0;
         }
         let _kick = Kick;
-        let Ok(guard) = CONN.lock() else { return false };
+        let Ok(guard) = CONN.lock() else { return 0 };
         let Some(conn) = guard.as_ref() else {
-            return false;
+            return 0;
         };
         let display = conn.display as *mut XDisplay;
         unsafe {
@@ -690,14 +768,14 @@ mod edges {
             };
             let Some(active) = prop(root, atom("_NET_ACTIVE_WINDOW"), x11_dl::xlib::XA_WINDOW)
             else {
-                return false;
+                return 0;
             };
             if active == 0 {
-                return false;
+                return 0;
             }
             match prop(active, atom("_NET_WM_PID"), x11_dl::xlib::XA_CARDINAL) {
-                Some(pid) => pid as u32 != std::process::id(),
-                None => true,
+                Some(pid) if pid as u32 == std::process::id() => 1,
+                _ => 2,
             }
         }
     }
@@ -1144,6 +1222,15 @@ pub fn place_window(window: &Window, r: &Rect) {
 #[cfg(not(target_os = "linux"))]
 pub fn place_window(_window: &Window, _r: &Rect) {}
 
+/// Ask the window manager to keep a window that is about to be mapped at `r`.
+#[cfg(target_os = "linux")]
+pub fn pin_position(window: &Window, r: &Rect) {
+    edges::pin_position(window, r);
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn pin_position(_window: &Window, _r: &Rect) {}
+
 /// Clip an overlay window to a rounded rectangle (and to `x >= clip_left`); see `edges::set_shape`.
 #[cfg(target_os = "linux")]
 pub fn set_shape(window: &Window, w: i32, h: i32, radius: i32, corners: i32, clip_left: i32) {
@@ -1229,6 +1316,17 @@ pub fn foreign_active() -> bool {
 #[cfg(not(target_os = "linux"))]
 pub fn foreign_active() -> bool {
     false
+}
+
+/// One of Rimba's own windows has the focus (nothing activates Rimba unless it is already).
+#[cfg(target_os = "linux")]
+pub fn own_active() -> bool {
+    edges::own_active()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn own_active() -> bool {
+    true
 }
 
 #[cfg(not(target_os = "linux"))]

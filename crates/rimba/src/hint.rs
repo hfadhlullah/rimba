@@ -1,5 +1,5 @@
 //! The Save hint: hover a picture or a link and a quiet "Save" tab shows at the right edge of
-//! the page, level with the pointer. A click on it saves what was hovered (or the page, when
+//! the page, fixed at its vertical centre. A click on it saves what was hovered (or the page, when
 //! nothing is).
 //!
 //! The page's injected script (`HINT_SCRIPT`) only reports what is under the pointer, through
@@ -50,7 +50,7 @@ pub const HINT_SCRIPT: &str = r#"(()=>{
     cur = o; last = Date.now();
     say(o);
   }, true);
-  // Still on it: say so now and then, so the hint keeps level with the pointer.
+  // Still on it: say so now and then, so the hint stays while the pointer is on it.
   d.addEventListener('mousemove', () => {
     if (!cur) return;
     clearTimeout(tm);
@@ -115,7 +115,7 @@ pub fn reported(tab: u32, json: &str) {
     if blocked {
         return;
     }
-    // The same thing again (the pointer moved on it): the hint only follows the pointer's height.
+    // The same thing again (the pointer moved on it): the hint stays where it is.
     let same = TARGET.with(|t| {
         t.borrow()
             .as_ref()
@@ -131,8 +131,7 @@ pub fn reported(tab: u32, json: &str) {
     });
     bump();
     HELD.with(|h| h.set(false));
-    let at = crate::platform::pointer_position().map(|(_, y)| y);
-    if views::show_hint_window(at) && !same {
+    if views::show_hint_window() && !same {
         views::emit_hint(
             "hint.show",
             &messages::to_json(&HintShow {
