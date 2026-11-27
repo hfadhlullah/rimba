@@ -496,7 +496,7 @@ pub fn with_tab_browser(id: u32, f: impl FnOnce(&mut Browser)) {
 }
 
 pub fn emit_list() {
-    let payload = with_tabs(|t| TabsList {
+    let mut payload = with_tabs(|t| TabsList {
         active: t.active,
         tabs: t
             .list
@@ -511,6 +511,20 @@ pub fn emit_list() {
             })
             .collect(),
     });
+    // Settings is a tab of its own while it is open or left in the list.
+    if crate::settingsview::listed() {
+        payload.tabs.push(TabInfo {
+            id: crate::settingsview::TAB_ID,
+            title: "Settings".into(),
+            url: "rimba://settings".into(),
+            favicon: String::new(),
+            loading: false,
+            loaded: true,
+        });
+        if crate::settingsview::is_open() {
+            payload.active = Some(crate::settingsview::TAB_ID);
+        }
+    }
     if std::env::var_os("RIMBA_DEBUG").is_some() {
         let order: Vec<String> = payload.tabs.iter().map(|t| t.id.to_string()).collect();
         eprintln!(

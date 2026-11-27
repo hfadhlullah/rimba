@@ -135,6 +135,14 @@ mod edges {
                         PropertyNotify => {
                             let a = ev.property.atom;
                             follow |= a == net_wm_state || a == wm_state;
+                            // The window was activated or deactivated (KWin sets
+                            // _NET_WM_STATE_FOCUSED): Chromium clears a frameless window's shape
+                            // then, so the rounded corners went square while another app had
+                            // the focus. Apply the shape again.
+                            let w = ev.property.window;
+                            if a == net_wm_state && is_shaped(w) && !reshape.contains(&w) {
+                                reshape.push(w);
+                            }
                         }
                         _ => {}
                     }

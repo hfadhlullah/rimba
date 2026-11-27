@@ -298,13 +298,21 @@ fn dispatch(cmd: &str, query: &str) {
             }
         }
         "tab.close" => {
-            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
-                crate::tabs::close(id);
+            if let Some(id) = param(query, "id").and_then(|v| v.parse::<u32>().ok()) {
+                if id == crate::settingsview::TAB_ID {
+                    crate::settingsview::close(true);
+                } else {
+                    crate::tabs::close(id);
+                }
             }
         }
         "tab.activate" => {
             if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
-                crate::tabs::activate(id);
+                if id == crate::settingsview::TAB_ID {
+                    crate::settingsview::open();
+                } else {
+                    crate::tabs::activate(id);
+                }
             }
         }
         "tab.move" => {

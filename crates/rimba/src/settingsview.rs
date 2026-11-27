@@ -410,6 +410,24 @@ pub fn is_open() -> bool {
     views::with_ui(|ui| ui.settings_open)
 }
 
+/// Settings' entry in the tab list (it is a tab of its own, like Chrome's chrome://settings): the
+/// id the sidebar and the command bar use for it. Never a real tab's id (those count up from 1).
+pub const TAB_ID: u32 = u32::MAX;
+
+static LISTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether Settings is in the tab list: from its opening until it is closed (Ctrl+W, its x,
+/// Esc or Ctrl+,). Showing another tab leaves it in the list, like any tab.
+pub fn listed() -> bool {
+    LISTED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+fn set_listed(on: bool) {
+    if LISTED.swap(on, std::sync::atomic::Ordering::SeqCst) != on {
+        tabs::emit_list();
+    }
+}
+
 /// Show Settings.
 pub fn open() {
     let ready = if crate::panel::enabled(crate::panel::Kind::Settings) {
@@ -429,6 +447,8 @@ pub fn open() {
     if !views::show_settings() {
         return;
     }
+    LISTED.store(true, std::sync::atomic::Ordering::SeqCst);
+    tabs::emit_list();
     eprintln!("[settings] opened");
 }
 
@@ -443,9 +463,12 @@ pub fn toggle() {
 
 /// Leave Settings. `return_focus` gives the keyboard back to the page.
 pub fn close(return_focus: bool) {
+    let was_listed = listed();
+    set_listed(false);
     if !dismiss() {
         return;
     }
+    let _ = was_listed;
     eprintln!("[settings] closed");
     if return_focus {
         tabs::refocus();
@@ -461,6 +484,8 @@ pub fn dismiss() -> bool {
         return false;
     }
     views::hide_settings_window();
+    // Still in the list (another tab is shown), no longer the active entry.
+    tabs::emit_list();
     true
 }
 

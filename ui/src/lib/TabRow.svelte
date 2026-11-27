@@ -1,6 +1,7 @@
 <script lang="ts">
   import X from '@lucide/svelte/icons/x';
   import Globe from '@lucide/svelte/icons/globe';
+  import SettingsIcon from '@lucide/svelte/icons/settings';
   import type { TabInfo } from './messages';
 
   // One row of the tab list: DESIGN.md "Tab row". 40 px tall; 12 px inset, 16 px icon slot,
@@ -38,6 +39,8 @@
   <button class="tab__main" aria-current={active ? 'page' : undefined} aria-busy={tab.loading || undefined} aria-label={title} onclick={onactivate}>
     {#if tab.loading}
       <span class="tab__spin" role="img" aria-label="Loading"></span>
+    {:else if tab.url === 'rimba://settings'}
+      <span class="gl" aria-hidden="true"><SettingsIcon size={16} strokeWidth={1.8} /></span>
     {:else if tab.favicon}
       <img class="tab__fav" src={tab.favicon} alt="" width="16" height="16" draggable="false" />
     {:else}

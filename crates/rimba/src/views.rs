@@ -982,7 +982,9 @@ fn place_settings(ui: &Ui) {
     }
     if osr(crate::panel::Kind::Settings) {
         if !overlays_allowed(ui) {
-            crate::bridge::post_ui(|| crate::settingsview::close(false));
+            crate::bridge::post_ui(|| {
+                crate::settingsview::dismiss();
+            });
             return;
         }
         let (r, b) = (box_rect(ui), win_bounds(ui));
@@ -996,7 +998,9 @@ fn place_settings(ui: &Ui) {
     }
     let Some(sw) = &ui.settings_win else { return };
     if !overlays_allowed(ui) {
-        crate::bridge::post_ui(|| crate::settingsview::close(false));
+        crate::bridge::post_ui(|| {
+            crate::settingsview::dismiss();
+        });
         return;
     }
     let rect = box_rect(ui);
