@@ -56,7 +56,11 @@ try {
   sh('xdotool key Escape'); await sleep(600);
   check('Esc closes the find box', (await cdp('#sidebar', '!document.querySelector(".find__in")')) === true);
   const sb = await sidebarButton('Settings', win);
-  move(sb.x, sb.y); await sleep(300); move(sb.x + 1, sb.y); await sleep(1800);
+  move(sb.x, sb.y); await sleep(300); move(sb.x + 1, sb.y); await sleep(1000);
+  // A tooltip waits until the pointer has rested for 2 s (user, 2026-11-27).
+  const early = await cdp('#sidebar', 'document.querySelector(".tip")?.textContent ?? ""');
+  check('no tooltip after 1 s of rest', early === '', JSON.stringify(early));
+  await sleep(2200);
   const tip = await cdp('#sidebar', 'document.querySelector(".tip")?.textContent ?? ""');
   check('a tooltip shows over a sidebar button', /Settings/.test(tip), JSON.stringify(tip));
   await sleep(300);
