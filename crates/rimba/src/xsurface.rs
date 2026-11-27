@@ -1490,18 +1490,23 @@ unsafe fn watch_host(xlib: &Xlib, conn: &mut Conn, display: *mut xlib::Display, 
     if conn.hosts.insert(host) {
         unsafe {
             (xlib.XSelectInput)(display, host, SubstructureNotifyMask);
-            (xlib.XGrabButton)(
-                display,
-                xlib::AnyButton as c_uint,
-                xlib::AnyModifier,
-                host,
-                0,
-                ButtonPressMask as c_uint,
-                xlib::GrabModeSync,
-                xlib::GrabModeAsync,
-                0,
-                0,
-            );
+            // Buttons 1-3 only: the wheel (4-7) is never grabbed. Under XWayland a replayed grab
+            // of a wheel button reaches Chromium (XInput2) without its scroll, so pages did not
+            // scroll on KDE (kwin/page_input.py).
+            for button in [xlib::Button1, xlib::Button2, xlib::Button3] {
+                (xlib.XGrabButton)(
+                    display,
+                    button as c_uint,
+                    xlib::AnyModifier,
+                    host,
+                    0,
+                    ButtonPressMask as c_uint,
+                    xlib::GrabModeSync,
+                    xlib::GrabModeAsync,
+                    0,
+                    0,
+                );
+            }
         }
     }
 }
