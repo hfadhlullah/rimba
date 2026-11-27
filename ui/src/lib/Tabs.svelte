@@ -341,7 +341,7 @@
       {/if}
     {/each}
   </nav>
-  <button class="tab-new" title="New tab (Ctrl+T)" onclick={() => send('tab.new')}>
+  <button class="tab-new" data-anim="plus" title="New tab (Ctrl+T)" onclick={() => send('tab.new')}>
     <Plus size={16} strokeWidth={1.7} />
     <span class="tab-new__t">{target.on ? 'Open as tab' : 'New tab'}</span>
   </button>

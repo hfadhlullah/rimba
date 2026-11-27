@@ -48,7 +48,7 @@
     {/if}
     <span class="tab__t">{title}</span>
   </button>
-  <button class="tab__x" aria-label="Close tab" title="Close tab (Ctrl+W)" onclick={onclose}>
+  <button class="tab__x" data-anim="close" aria-label="Close tab" title="Close tab (Ctrl+W)" onclick={onclose}>
     <X size={12} strokeWidth={1.8} />
   </button>
 </div>

@@ -17,3 +17,16 @@ svg { flex-shrink: 0; }
 ::-webkit-scrollbar { display: none; }
 /* Off-screen panels are see-through outside their panel, whatever a component sets on html. */
 html.osr, html.osr body { background: transparent !important; }
+
+/* Icon motion on hover, like the Settings gear (45deg turn): each icon moves the way it acts.
+   200 ms, ease-out; none when the system asks for reduced motion. */
+[data-anim] svg { transition: transform 200ms var(--ease-out); }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  [data-anim='back']:hover:not(:disabled) svg { transform: translateX(-3px); }
+  [data-anim='forward']:hover:not(:disabled) svg,
+  [data-anim='open']:hover svg { transform: translateX(3px); }
+  [data-anim='reload']:hover svg { transform: rotate(180deg); }
+  [data-anim='plus']:hover svg,
+  [data-anim='close']:hover svg { transform: rotate(90deg); }
+  [data-anim='panel']:hover svg { transform: scale(1.12); }
+}

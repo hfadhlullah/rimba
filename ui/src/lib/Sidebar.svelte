@@ -217,18 +217,19 @@
       <button class="wc wc--min" aria-label="Minimise" title="Minimise" onclick={() => send('window.min')}><Minus size={9} strokeWidth={3} /></button>
       <button class="wc wc--max" aria-label="Maximise" title="Maximise (double-click the top row)" onclick={() => send('window.max')}><Maximize2 size={8} strokeWidth={3} /></button>
     </div>
-    <button class="ib" aria-label={pinned ? 'Unpin sidebar' : 'Pin sidebar'} title={pinned ? 'Unpin sidebar (Ctrl+S)' : 'Pin sidebar (Ctrl+S)'} aria-pressed={pinned} onclick={() => send('sidebar.pin', { on: pinned ? '0' : '1' })}>
+    <button class="ib" data-anim="panel" aria-label={pinned ? 'Unpin sidebar' : 'Pin sidebar'} title={pinned ? 'Unpin sidebar (Ctrl+S)' : 'Pin sidebar (Ctrl+S)'} aria-pressed={pinned} onclick={() => send('sidebar.pin', { on: pinned ? '0' : '1' })}>
       <PanelLeft size={18} strokeWidth={1.8} />
     </button>
     <span class="side__grow" aria-hidden="true"></span>
-    <button class="ib" aria-label="Back" title="Back (Alt+Left)" disabled={!canBack} onclick={() => send('nav.back')}>
+    <button class="ib" data-anim="back" aria-label="Back" title="Back (Alt+Left)" disabled={!canBack} onclick={() => send('nav.back')}>
       <ChevronLeft size={20} strokeWidth={1.8} />
     </button>
-    <button class="ib" aria-label="Forward" title="Forward (Alt+Right)" disabled={!canForward} onclick={() => send('nav.forward')}>
+    <button class="ib" data-anim="forward" aria-label="Forward" title="Forward (Alt+Right)" disabled={!canForward} onclick={() => send('nav.forward')}>
       <ChevronRight size={20} strokeWidth={1.8} />
     </button>
     <button
       class="ib"
+      data-anim={loading ? 'close' : 'reload'}
       aria-label={loading ? 'Stop' : 'Reload'}
       title={loading ? 'Stop' : 'Reload (F5)'}
       onclick={() => send(loading ? 'nav.stop' : 'nav.reload')}
@@ -256,7 +257,7 @@
       <span class="find__n num" aria-live="polite">{findText ? `${findCount.active}/${findCount.count}` : ''}</span>
       <button class="ib ib--sm" aria-label="Previous match" title="Previous (Shift+Enter)" onclick={() => send('find.prev')}><ChevronUp size={16} strokeWidth={1.8} /></button>
       <button class="ib ib--sm" aria-label="Next match" title="Next (Enter)" onclick={() => send('find.next')}><ChevronDown size={16} strokeWidth={1.8} /></button>
-      <button class="ib ib--sm" aria-label="Close find" title="Close (Esc)" onclick={closeFind}><X size={16} strokeWidth={1.8} /></button>
+      <button class="ib ib--sm" data-anim="close" aria-label="Close find" title="Close (Esc)" onclick={closeFind}><X size={16} strokeWidth={1.8} /></button>
     </div>
   {/if}
 

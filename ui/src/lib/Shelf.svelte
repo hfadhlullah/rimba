@@ -140,7 +140,7 @@
         <ChevronDown size={16} strokeWidth={1.8} />
       </button>
     </h2>
-    <button class="shelf__box" class:is-pulse={countPulse} title="Open the Box, {count} {count === 1 ? 'item' : 'items'}" onclick={() => send('box.show')}>
+    <button class="shelf__box" data-anim="open" class:is-pulse={countPulse} title="Open the Box, {count} {count === 1 ? 'item' : 'items'}" onclick={() => send('box.show')}>
       <span>Box</span>
       <span class="shelf__count num" class:is-bumped={bumped}>{count}</span>
       <ChevronRight size={16} strokeWidth={1.7} />

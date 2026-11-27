@@ -417,9 +417,55 @@ pub fn page_rect_in_window(ui: &Ui) -> Rect {
     }
 }
 
+thread_local! {
+    /// A new tab whose page has not painted yet: its window is kept outside the visible area
+    /// (mapped, so Chromium renders it) until the page reports its first paint, so the window's
+    /// empty black and Chromium's blank white frame never show (`unveil`).
+    static VEILED: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// What a new page's first paint reports (the observer in `PAINT_SCRIPT`).
+pub const MSG_PAINT: &str = "__rimba_first_paint__";
+/// Reports the page's first paint, at once if it has painted already.
+pub const PAINT_SCRIPT: &str = "try{new PerformanceObserver(function(l,o){console.debug('__rimba_first_paint__');o.disconnect()}).observe({type:'paint',buffered:true})}catch(e){console.debug('__rimba_first_paint__')}";
+/// The longest a new page stays out of sight when it never reports a paint.
+const VEIL_MS: i64 = 1500;
+
+/// Keep tab `tab`'s new page out of sight until it paints (or `VEIL_MS`).
+pub fn veil(tab: u32) {
+    VEILED.with(|v| v.set(Some(tab)));
+    crate::bridge::post_ui_delayed(VEIL_MS, move || unveil(tab));
+}
+
+/// `is_veiled`, for the handlers (they run on the UI thread too).
+fn is_veiled_any(tab: u32) -> bool {
+    is_veiled(tab)
+}
+
+pub fn is_veiled(tab: u32) -> bool {
+    VEILED.with(|v| v.get() == Some(tab))
+}
+
+/// Tab `tab`'s page painted (or waited long enough): put it in place.
+pub fn unveil(tab: u32) {
+    if VEILED.with(|v| v.get() == Some(tab)) {
+        VEILED.with(|v| v.set(None));
+        forget_page_place();
+        place_page();
+    }
+}
+
 /// Put the shown page's window at the card (or over the whole window).
 pub fn place_page() {
-    let st = with_ui(|ui| (ui.page_xid != 0).then(|| (ui.page_xid, page_rect_in_window(ui))));
+    let st = with_ui(|ui| {
+        (ui.page_xid != 0).then(|| {
+            let mut r = page_rect_in_window(ui);
+            if ui.page_tab.is_some_and(is_veiled) {
+                r.x = -r.width - 100;
+            }
+            (ui.page_xid, r)
+        })
+    });
     let Some((xid, r)) = st else { return };
     let now = (xid, r.x, r.y, r.width, r.height);
     if PLACED.with(|p| p.replace(now)) != now {
@@ -1970,6 +2016,9 @@ wrap_load_handler! {
                 f.execute_java_script(Some(&CefString::from(crate::drop::DRAG_SCRIPT)), None, 0);
                 if f.is_main() == 1 {
                     f.execute_java_script(Some(&CefString::from(crate::hint::HINT_SCRIPT)), None, 0);
+                    if is_veiled_any(self.tab) {
+                        f.execute_java_script(Some(&CefString::from(PAINT_SCRIPT)), None, 0);
+                    }
                 }
             }
         }
@@ -1977,6 +2026,8 @@ wrap_load_handler! {
         fn on_load_end(&self, _b: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: i32) {
             if let Some(f) = frame {
                 if f.is_main() == 1 {
+                    let tab = self.tab;
+                    crate::bridge::post_ui(move || unveil(tab));
                     let url = CefString::from(&f.url()).to_string();
                     crate::tabs::on_load_end(self.tab, &url, http_status_code);
                 }
@@ -2022,6 +2073,10 @@ wrap_display_handler! {
             // hovered, and the answer to Ctrl+D's og:image question.
             let text = message.map(|m| m.to_string()).unwrap_or_default();
             let tab = self.tab;
+            if text == MSG_PAINT {
+                crate::bridge::post_ui(move || unveil(tab));
+                return 1;
+            }
             if text == crate::drop::MSG_DRAG_START { crate::drop::drag_started_in_page(); return 1; }
             if text == crate::drop::MSG_DRAG_EXTERNAL { crate::drop::drag_external_entered_page(); return 1; }
             if text == crate::drop::MSG_DRAG_END { crate::drop::drag_ended_in_page(); return 1; }
@@ -2721,8 +2776,10 @@ pub fn create_page_browser(url: &str, tab: u32, show: bool) -> bool {
     if parent == 0 {
         return false;
     }
-    if !show {
-        r.x = -r.width - 100;
+    // Made outside the visible area; a shown one comes in when it has painted (`veil`).
+    r.x = -r.width - 100;
+    if show {
+        veil(tab);
     }
     let info = WindowInfo {
         runtime_style: RuntimeStyle::CHROME,
