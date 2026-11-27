@@ -198,9 +198,21 @@ pub fn attach(w: &Window) {
     }
 }
 
-/// The overlay windows are hidden while the tab window is minimised or fullscreen.
+/// The overlay windows are hidden while the tab window is minimised, fullscreen or not on screen
+/// (unmapped, or on another desktop).
 fn overlays_allowed(ui: &Ui) -> bool {
-    !ui.fullscreen && ui.window.as_ref().is_some_and(|w| w.is_minimized() != 1)
+    !ui.fullscreen
+        && ui
+            .window
+            .as_ref()
+            .is_some_and(|w| w.is_minimized() != 1 && tab_on_screen(w))
+}
+
+/// The tab window is mapped and so is its frame (a desktop switch unmaps it without any
+/// minimised state).
+fn tab_on_screen(w: &Window) -> bool {
+    let h = w.window_handle();
+    h == 0 || crate::xsurface::viewable(h)
 }
 
 /// A held item's flyer is above everything else Rimba draws: raised again after any other
@@ -441,6 +453,9 @@ const SIDE_RADIUS: i32 = 16;
 /// that is still in view, so the panel comes out of the window's left edge and nothing is ever
 /// drawn outside the tab window. A fully slid-out panel is unmapped.
 fn place_sidebar(ui: &Ui) {
+    if osr(crate::panel::Kind::Sidebar) {
+        return place_sidebar_panel(ui);
+    }
     let Some(sb) = &ui.sidebar_win else { return };
     let b = win_bounds(ui);
     let sw = sidebar_width(b.width);
@@ -493,6 +508,37 @@ fn place_sidebar(ui: &Ui) {
     }
 }
 
+/// The off-screen sidebar: an X window of Rimba's own that the window manager does not manage, so
+/// it can only ever be where this puts it. It stays the size of the panel; sliding moves the
+/// window itself left (the tab window's edge clips it) while the frame it already drew moves
+/// with it, so the page is not drawn again per step.
+fn place_sidebar_panel(ui: &Ui) {
+    use crate::panel::{self, Kind};
+    let b = win_bounds(ui);
+    let sw = sidebar_width(b.width);
+    let hidden_px = (sw as f32 * (1.0 - ui.slide)).round().clamp(0.0, sw as f32) as i32;
+    let visible = sw - hidden_px;
+    let shown = (visible > 0 || ui.pinned) && overlays_allowed(ui);
+    panel::set_flat(Kind::Sidebar, card_active(ui));
+    if !shown {
+        panel::hide(Kind::Sidebar);
+        return;
+    }
+    let newly = panel::rect(Kind::Sidebar).is_none();
+    let rect = (
+        b.x + SIDE_INSET - hidden_px,
+        b.y + SIDE_INSET,
+        sw,
+        (b.height - 2 * SIDE_INSET).max(1),
+    );
+    let parent = ui.window.as_ref().map_or(0, |w| w.window_handle());
+    panel::present(Kind::Sidebar, rect, parent, (b.x, b.y, b.width, b.height));
+    if newly {
+        panel::raise(Kind::Sidebar);
+        crate::bridge::post_ui(raise_flyer);
+    }
+}
+
 /// The command bar's window: centred on the page card, 14% from the top, 640 px wide (less in
 /// a narrow window), as tall as its content up to 60% of the window.
 pub fn cmd_rect(ui: &Ui) -> Rect {
@@ -513,6 +559,19 @@ pub fn cmd_rect(ui: &Ui) -> Rect {
 /// whose tab window went fullscreen or minimised closes without taking the keyboard.
 fn place_cmd(ui: &Ui) {
     if !ui.cmd_open || ui.cmd_pending {
+        return;
+    }
+    if osr(crate::panel::Kind::Cmd) {
+        if !overlays_allowed(ui) {
+            crate::bridge::post_ui(|| crate::cmdbar::close(false));
+            return;
+        }
+        let (r, b) = (cmd_rect(ui), win_bounds(ui));
+        crate::panel::place(
+            crate::panel::Kind::Cmd,
+            (r.x, r.y, r.width, r.height),
+            (b.x, b.y, b.width, b.height),
+        );
         return;
     }
     let Some(cw) = &ui.cmd_win else { return };
@@ -541,6 +600,34 @@ pub fn place_cmd_now() {
 /// Map the command bar, above the tab window, and give it the keyboard. False when it cannot
 /// be shown (no window yet, or the tab window is fullscreen or minimised).
 pub fn show_cmd() -> bool {
+    if osr(crate::panel::Kind::Cmd) {
+        let shown = with_ui(|ui| {
+            overlays_allowed(ui).then(|| {
+                (
+                    cmd_rect(ui),
+                    ui.window.as_ref().map_or(0, |w| w.window_handle()),
+                    win_bounds(ui),
+                )
+            })
+        });
+        let Some((r, parent, b)) = shown else {
+            return false;
+        };
+        if !crate::panel::show(
+            crate::panel::Kind::Cmd,
+            (r.x, r.y, r.width, r.height),
+            parent,
+            (b.x, b.y, b.width, b.height),
+        ) {
+            return false;
+        }
+        crate::panel::raise(crate::panel::Kind::Cmd);
+        // The window is mapped when its first frame is ready; the keyboard follows it.
+        crate::panel::when_mapped(crate::panel::Kind::Cmd, || {
+            crate::panel::focus(crate::panel::Kind::Cmd)
+        });
+        return true;
+    }
     let shown = with_ui(|ui| {
         if !overlays_allowed(ui) {
             return None;
@@ -576,6 +663,10 @@ pub fn show_cmd() -> bool {
 }
 
 pub fn hide_cmd() {
+    if osr(crate::panel::Kind::Cmd) {
+        crate::panel::hide(crate::panel::Kind::Cmd);
+        return;
+    }
     if let Some(w) = with_ui(|ui| ui.cmd_win.clone()) {
         w.hide();
     }
@@ -1027,7 +1118,21 @@ pub fn layout() {
             ui.slide = 1.0;
         }
         place_sidebar(ui);
-        if let Some(dw) = &ui.drop_win {
+        if osr(crate::panel::Kind::Zone) {
+            let rect = zone_rect(&card_rect(ui));
+            if ui.drop_visible && overlays_allowed(ui) {
+                let parent = ui.window.as_ref().map_or(0, |w| w.window_handle());
+                crate::panel::present(
+                    crate::panel::Kind::Zone,
+                    (rect.x, rect.y, rect.width, rect.height),
+                    parent,
+                    (b.x, b.y, b.width, b.height),
+                );
+                crate::panel::raise(crate::panel::Kind::Zone);
+            } else {
+                crate::panel::hide(crate::panel::Kind::Zone);
+            }
+        } else if let Some(dw) = &ui.drop_win {
             let rect = zone_rect(&card_rect(ui));
             if ui.drop_visible && overlays_allowed(ui) {
                 prepare(dw, &rect, rect.width, 16, crate::platform::ALL_CORNERS, 0);
@@ -1054,20 +1159,16 @@ pub fn layout() {
         place_box(ui);
         place_settings(ui);
         crate::bridge::post_ui(raise_flyer);
-        ui.sidebar.clone().map(|v| {
-            (
-                v,
-                crate::messages::to_json(&crate::messages::Layout {
-                    sidebar_width: sw,
-                    pinned: ui.pinned,
-                    expanded: ui.expanded,
-                    flat: card_active(ui),
-                }),
-            )
-        })
+        let json = crate::messages::to_json(&crate::messages::Layout {
+            sidebar_width: sw,
+            pinned: ui.pinned,
+            expanded: ui.expanded,
+            flat: card_active(ui),
+        });
+        (ui.sidebar.is_some() || osr(crate::panel::Kind::Sidebar)).then_some(json)
     });
-    if let Some((view, json)) = sidebar_event {
-        emit(&view, "layout", &json);
+    if let Some(json) = sidebar_event {
+        emit_sidebar("layout", &json);
     }
     apply_card();
     sync_corners();
@@ -1296,13 +1397,10 @@ pub fn set_drop_visible(on: bool) {
             crate::flyer::start_near_poll();
         }
         layout();
-        if let Some(view) = with_ui(|ui| ui.drop.clone()) {
-            emit(
-                &view,
-                if on { "drop.show" } else { "drop.hide" },
-                &crate::messages::to_json(&crate::messages::Empty {}),
-            );
-        }
+        emit_zone(
+            if on { "drop.show" } else { "drop.hide" },
+            &crate::messages::to_json(&crate::messages::Empty {}),
+        );
     }
 }
 
@@ -1406,14 +1504,36 @@ pub fn emit(view: &BrowserView, name: &str, json: &str) {
     }
 }
 
+/// Whether `kind` is drawn off-screen (an X window of Rimba's own) rather than as a CEF window.
+fn osr(kind: crate::panel::Kind) -> bool {
+    crate::panel::enabled(kind)
+}
+
+pub fn emit_zone(name: &str, json: &str) {
+    if osr(crate::panel::Kind::Zone) {
+        crate::panel::wake(crate::panel::Kind::Zone);
+        crate::panel::emit(crate::panel::Kind::Zone, name, json);
+    } else if let Some(view) = with_ui(|ui| ui.drop.clone()) {
+        emit(&view, name, json);
+    }
+}
+
 pub fn emit_sidebar(name: &str, json: &str) {
-    if let Some(view) = with_ui(|ui| ui.sidebar.clone()) {
+    if osr(crate::panel::Kind::Sidebar) {
+        crate::panel::emit(crate::panel::Kind::Sidebar, name, json);
+    } else if let Some(view) = with_ui(|ui| ui.sidebar.clone()) {
         emit(&view, name, json);
     }
 }
 
 pub fn emit_cmd(name: &str, json: &str) {
-    if let Some(view) = with_ui(|ui| ui.cmd.clone()) {
+    if osr(crate::panel::Kind::Cmd) {
+        // A hidden page does not render: wake it, the open waits for its first height.
+        if name == "cmd.open" {
+            crate::panel::wake(crate::panel::Kind::Cmd);
+        }
+        crate::panel::emit(crate::panel::Kind::Cmd, name, json);
+    } else if let Some(view) = with_ui(|ui| ui.cmd.clone()) {
         emit(&view, name, json);
     }
 }
@@ -1451,6 +1571,9 @@ pub fn emit_overlays(name: &str, json: &str) {
         crate::panel::Kind::Toast,
         crate::panel::Kind::Hint,
         crate::panel::Kind::Flyer,
+        crate::panel::Kind::Zone,
+        crate::panel::Kind::Cmd,
+        crate::panel::Kind::Sidebar,
     ] {
         if crate::panel::enabled(kind) {
             crate::panel::emit(kind, name, json);
@@ -1578,6 +1701,14 @@ pub fn activation_changed() {
 pub fn focus_sidebar_for(event: &str) {
     set_hold(true);
     set_sidebar_expanded(true, 0.0);
+    if osr(crate::panel::Kind::Sidebar) {
+        // The panel is mapped when its first frame is ready (at once when it already is out).
+        crate::panel::when_mapped(crate::panel::Kind::Sidebar, || {
+            crate::panel::focus(crate::panel::Kind::Sidebar)
+        });
+        emit_sidebar(event, "{}");
+        return;
+    }
     if let Some(sw) = with_ui(|ui| ui.sidebar_win.clone()) {
         sw.show();
         crate::platform::set_skip_taskbar(&sw, true);
@@ -1953,7 +2084,7 @@ fn before_popup(
 }
 
 wrap_keyboard_handler! {
-    struct ShortcutKeyboardHandler;
+    pub(crate) struct ShortcutKeyboardHandler;
 
     impl KeyboardHandler {
         fn on_pre_key_event(
@@ -2173,7 +2304,7 @@ wrap_client! {
 // The command bar takes only the shortcuts that make sense inside it: Ctrl+T and Ctrl+L switch
 // its mode (and clear it), Ctrl+Q quits. Ctrl+W, Ctrl+Tab and the rest are for the page.
 wrap_keyboard_handler! {
-    struct CmdKeyboardHandler;
+    pub(crate) struct CmdKeyboardHandler;
 
     impl KeyboardHandler {
         fn on_pre_key_event(
@@ -2476,6 +2607,9 @@ impl Overlay {
             Overlay::Toast => Some(crate::panel::Kind::Toast),
             Overlay::Hint => Some(crate::panel::Kind::Hint),
             Overlay::Flyer => Some(crate::panel::Kind::Flyer),
+            Overlay::Drop => Some(crate::panel::Kind::Zone),
+            Overlay::Cmd => Some(crate::panel::Kind::Cmd),
+            Overlay::Sidebar => Some(crate::panel::Kind::Sidebar),
             _ => None,
         }
     }
@@ -2520,7 +2654,7 @@ pub fn desk_color() -> u32 {
 }
 
 thread_local! {
-    static FOLLOW: std::cell::Cell<Option<(i32, i32, i32, i32, bool)>> = const { std::cell::Cell::new(None) };
+    static FOLLOW: std::cell::Cell<Option<(i32, i32, i32, i32, bool, bool)>> = const { std::cell::Cell::new(None) };
 }
 
 static FOLLOW_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -2548,6 +2682,7 @@ pub fn follow_now() {
             b.width,
             b.height,
             ui.window.as_ref().is_some_and(|w| w.is_minimized() == 1),
+            ui.window.as_ref().is_some_and(tab_on_screen),
         )
     });
     let changed = FOLLOW.with(|f| f.replace(Some(now)) != Some(now));

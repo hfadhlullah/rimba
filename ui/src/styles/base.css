@@ -15,3 +15,5 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
 svg { flex-shrink: 0; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 ::-webkit-scrollbar { display: none; }
+/* Off-screen panels are see-through outside their panel, whatever a component sets on html. */
+html.osr, html.osr body { background: transparent !important; }

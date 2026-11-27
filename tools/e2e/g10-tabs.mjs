@@ -5,7 +5,7 @@
 // finally a window-manager close request quits cleanly with the session saved first.
 // Usage: OUT=<dir> node g10-tabs.mjs     (see run.sh)
 import { execSync, spawn } from 'node:child_process';
-import { sleep, cdp, sh, windowId, geometry, click, move, shot, check, startRimba, stopRimba, logText, until, serve, webPages, sidebarTabs, rustTabs, bridge, titleOf, targets } from './lib.mjs';
+import { sleep, cdp, sh, windowId, geometry, click, move, shot, check, startRimba, stopRimba, logText, until, serve, webPages, sidebarTabs, rustTabs, bridge, titleOf, targets, named } from './lib.mjs';
 
 const out = process.env.OUT || '.';
 const srv = serve(8130);
@@ -73,7 +73,8 @@ try {
   for (const dx of [150, 100, 60, 30, 12, 5, 4, 3]) { sh(`xdotool mousemove ${g.x + dx} ${g.y + 400 + (dx % 3)}`); await sleep(40); }
   await sleep(900);
   const w6 = xwins().filter((w) => w.viewable && w.managed);
-  check('G-22 with the sidebar revealed it is a second mapped window but is not listed', w6.length >= 2 && w6.filter((w) => !w.skip).length === 1, JSON.stringify(w6.map((w) => [w.name.slice(0, 14), w.skip ? 'skip' : 'listed'])));
+  // (The off-screen sidebar is not managed by the window manager: it is not in its client list at all.)
+  check('G-22 with the sidebar revealed it is a second mapped window but is not listed', (w6.length >= 2 || !!named('Rimba sidebar')) && w6.filter((w) => !w.skip).length === 1, JSON.stringify(w6.map((w) => [w.name.slice(0, 14), w.skip ? 'skip' : 'listed'])));
   shot(`${out}/g10-sidebar-revealed.png`);
   sh(`xdotool mousemove ${g.x + 900} ${g.y + 500}`); await sleep(1200);
 

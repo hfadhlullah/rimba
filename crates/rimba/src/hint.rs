@@ -97,6 +97,13 @@ fn acceptable(image: bool, url: &str) -> bool {
 
 /// The page of `tab` reported a hover (`json` is the part after the message prefix).
 pub fn reported(tab: u32, json: &str) {
+    // The hint no longer shows on a hover: hovering a picture or a link near the edge made it
+    // appear at random. While something is dragged the drop zone (`drop.rs`) is the Save target
+    // (it shows for a page drag, files from outside, a held tab), and saving without a drag stays
+    // on Ctrl+D and the command bar. `RIMBA_HOVER_HINT=1` brings the old hover back.
+    if !std::env::var("RIMBA_HOVER_HINT").is_ok_and(|v| v == "1") {
+        return;
+    }
     let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
         return;
     };

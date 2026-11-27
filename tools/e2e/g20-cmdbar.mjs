@@ -4,6 +4,7 @@
 // (xdotool); the bar and the tabs are read over DevTools. Screenshots for the design check go
 // to $OUT when SHOTS=1 (see shots in g20-cmdbar-shots.mjs).
 // Usage: OUT=<dir> node g20-cmdbar.mjs     (see run.sh)
+import { panelRect } from './panel-lib.mjs';
 import { sleep, cdp, sh, geometry, click, shot, check, startRimba, stopRimba, logText, until, serve, webPages, sidebarTabs, bridge, targets } from './lib.mjs';
 
 const out = process.env.OUT || '.';
@@ -47,7 +48,8 @@ try {
   for (const n of ['B', 'C', 'D', 'E']) { await bridge('tab.open', { url: calm(n) }); await sleep(1500); }
   await until(async () => (await sidebarTabs()).length === 5, 'five tabs');
   check('setup: five tabs', (await sidebarTabs()).length === 5, (await tabs()).join(', '));
-  check('the bar window exists from the start and is not shown', !barWin() && !!anyBarWin(), `window ${anyBarWin()}`);
+  // (Off-screen, the bar's window is made at its first show, not at start.)
+  check('the bar is not shown at the start', !barWin(), `window ${anyBarWin()}`);
   const g = geometry(mainWin());
   await click(g.x + 900, g.y + 500); await sleep(400);
 
@@ -190,18 +192,18 @@ try {
   const state = sh(`xprop -id ${bw2} _NET_WM_STATE`);
   check('G-13 the bar is left out of the taskbar and pager', /SKIP_TASKBAR/.test(state) && /SKIP_PAGER/.test(state), state.trim());
   check('G-13 exactly one bar window', sh('xdotool search --name "Rimba command bar" | wc -l') === '1');
-  let mw = geometry(mainWin()), bgm = geometry(bw2);
+  let mw = geometry(mainWin()), bgm = panelRect(bw2, 'cmd');
   const cx = (gg) => gg.x + gg.w / 2;
   check('G-13 the bar is centred on the tab window, 14% from the top, 640 wide', Math.abs(cx(bgm) - cx(mw)) <= 2 && Math.abs(bgm.y - (mw.y + Math.round(mw.h * 0.14))) <= 3 && bgm.w === 640, `bar ${JSON.stringify(bgm)} window ${JSON.stringify(mw)}`);
   shot(`${out}/g20-bar-open.png`);
   sh(`xdotool windowmove ${mainWin()} 120 60`); await sleep(900);
-  mw = geometry(mainWin()); bgm = geometry(barWin() || bw2);
+  mw = geometry(mainWin()); bgm = panelRect(barWin() || bw2, 'cmd');
   check('G-13 after the window moved the bar is centred on it again', Math.abs(cx(bgm) - cx(mw)) <= 2 && Math.abs(bgm.y - (mw.y + Math.round(mw.h * 0.14))) <= 3, `bar ${JSON.stringify(bgm)} window ${JSON.stringify(mw)}`);
   sh(`xdotool windowsize ${mainWin()} 1100 700`); await sleep(1200);
-  mw = geometry(mainWin()); bgm = geometry(barWin() || bw2);
+  mw = geometry(mainWin()); bgm = panelRect(barWin() || bw2, 'cmd');
   check('G-13 after the window was resized the bar is centred again', Math.abs(cx(bgm) - cx(mw)) <= 2 && Math.abs(bgm.y - (mw.y + Math.round(mw.h * 0.14))) <= 3, `bar ${JSON.stringify(bgm)} window ${JSON.stringify(mw)}`);
   sh(`xdotool windowsize ${mainWin()} 560 600`); await sleep(1200);
-  check('G-13 in a narrow window the bar is narrower than 640', geometry(barWin() || bw2).w < 640 || geometry(mainWin()).w >= 640 + 48, JSON.stringify(geometry(barWin() || bw2)));
+  check('G-13 in a narrow window the bar is narrower than 640', panelRect(barWin() || bw2, 'cmd').w < 640 || geometry(mainWin()).w >= 640 + 48, JSON.stringify(panelRect(barWin() || bw2, 'cmd')));
   sh(`xdotool windowsize ${mainWin()} 1280 800`); await sleep(1000);
   sh('xdotool key Escape'); await waitShut();
   // fullscreen

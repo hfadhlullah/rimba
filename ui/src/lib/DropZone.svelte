@@ -11,6 +11,9 @@
   let caught = $state(false);
   let near = $state(0);
   let target = $state('Unsorted');
+  // Drawn off-screen into a window of Rimba's own (`?osr`): see-through outside the panel, with a
+  // shadow when a compositor runs (Rust sets `glass` and the margins --pm-*).
+  if (location.search.includes('osr')) document.documentElement.classList.add('osr');
   let caughtTimer2: ReturnType<typeof setTimeout> | undefined;
   let caughtTimer: ReturnType<typeof setTimeout> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -119,9 +122,10 @@
      corners; the glow of the concept (a soft halo outside the panel) cannot leave the window, so
      it is drawn as an inner ring that strengthens as the item nears (`--near`). */
   :global(html), :global(body) { background: var(--glass-strong); }
+  :global(html.osr), :global(html.osr body) { background: transparent; }
   .drop {
     position: absolute;
-    inset: 0;
+    inset: var(--pm-t, 0px) var(--pm-r, 0px) var(--pm-b, 0px) var(--pm-l, 0px);
     display: grid;
     opacity: 0;
     transition: opacity var(--t-zone) var(--ease-out);
@@ -143,6 +147,7 @@
     transition: background-color var(--t-hover) var(--ease-out), color var(--t-hover) var(--ease-out), box-shadow var(--t-hover) var(--ease-out);
     transform-origin: 100% 50%;
   }
+  :global(html.glass) .drop__panel { box-shadow: var(--sh-float), inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-line); }
   .drop__panel::before { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px var(--moss), inset 0 0 28px var(--moss-glow); opacity: calc(var(--near, 0) * 0.75); pointer-events: none; }
   .drop__ring { position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 3px var(--moss); opacity: 0; pointer-events: none; }
   .drop__panel :global(svg) { transition: transform var(--t-zone) var(--ease-out); }
@@ -159,5 +164,6 @@
   .drop__t { font-size: var(--text-ui); font-weight: var(--w-bold); color: var(--ink); }
   .drop__s { font-size: var(--text-label); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .drop.is-over .drop__panel { background: var(--drop-over); color: var(--moss-ink); box-shadow: inset 0 0 0 2px var(--moss); }
+  :global(html.glass) .drop.is-over .drop__panel { box-shadow: var(--sh-float), inset 0 0 0 2px var(--moss); }
   .drop.is-over .drop__panel :global(svg) { transform: translateY(3px); }
 </style>

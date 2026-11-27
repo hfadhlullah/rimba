@@ -14,7 +14,10 @@ const data = mkdtempSync(join(TMP, 'rimba-g36-'));
 let h = startRimba({ data, args: [`http://localhost:${PORT}/demo.html`] });
 const win0 = () => mainWin();
 const px = (x, y) => sh(`magick import -window root -crop 1x1+${x}+${y} +repage txt:- | tail -1`).match(/#([0-9A-F]{6})/)?.[1] ?? '';
-const sbGeo = () => { const w = named('Rimba sidebar'); return w ? geometry(w) : null; };
+// The sidebar panel's rectangle (a see-through window also holds its shadow margin).
+const sbGeo = () => { const w = named('Rimba sidebar'); return w ? panelRect(w, 'sidebar') : null; };
+// Where the page of the sidebar has its origin, relative to the panel (0, or -8 with a shadow margin).
+const org = async () => (await cdp('#sidebar', 'window.__origin ?? 0')) || 0;
 const iw = () => cdp(`localhost:${PORT}`, 'window.innerWidth');
 const key = (k) => sh(`xdotool key --clearmodifiers ${k}`);
 const shaped = (w) => /Bounding shape|Shape/i.test(sh(`xwininfo -shape -id ${w} 2>&1 || true`)) && !/not shaped|no shape/i.test(sh(`xwininfo -shape -id ${w} 2>&1 || true`));
@@ -49,7 +52,7 @@ try {
   const foot2 = await cdp('#sidebar', `Array.from(document.querySelectorAll('.side__foot button')).map(b => b.getAttribute('aria-label')).length`);
   check('G-05 collapsed, the footer is the gear and the grip', foot2 === 2, String(foot2));
   const grip = await cdp('#sidebar', `(() => { const r = document.querySelector('.shelf__handle').getBoundingClientRect(); return [r.x + r.width/2, r.y + r.height/2]; })()`);
-  move(g.x + 8 + grip[0], g.y + 8 + grip[1]); await sleep(300); sh('xdotool click 1'); await sleep(700);
+  const o1 = await org(); move(g.x + 8 + o1 + grip[0], g.y + 8 + o1 + grip[1]); await sleep(300); sh('xdotool click 1'); await sleep(700);
   check('G-06 a click on the grip opens the Shelf', await cdp('#sidebar', `!document.querySelector('.shelf').classList.contains('is-collapsed')`));
 
   // ---- G-06 rows (800 px tall: one row of three)
@@ -90,7 +93,10 @@ try {
   const t0 = Date.now();
   for (let i = 0; i < 12; i++) { const s = sbGeo(); const sx = await cdp('#sidebar', "getComputedStyle(document.documentElement).getPropertyValue('--slide-x')").catch(() => ''); if (s) xs.push([Date.now() - t0, s.x, s.w, sx.trim()]); await sleep(30); }
   const distinct = new Set(xs.map((a) => a[3])).size;
-  check('G-03 the panel slides inside its window: --slide-x changes across frames while the window stays put', distinct >= 3 && new Set(xs.map((a) => a[1])).size === 1, JSON.stringify(xs.slice(0, 8)));
+  // CEF window: the page slides inside a window that stays put. Off-screen panel: the window moves,
+  // cut to the tab window by its shape, and the page is not drawn again per step.
+  const offscreen = xs.every((a) => a[3] === '' || a[3] === '0px');
+  check('G-03 the panel slides: --slide-x changes across frames while the window stays put (off-screen: the window itself moves, same size)', offscreen ? new Set(xs.map((a) => a[1])).size >= 3 && new Set(xs.map((a) => a[2])).size === 1 : distinct >= 3 && new Set(xs.map((a) => a[1])).size === 1, JSON.stringify(xs.slice(0, 8)));
   await sleep(600);
   check('G-03 it is fully in place within 320 ms (+50) of the first movement', xs.at(-1)?.[1] === g.x + 8 && xs.some((a) => a[3] !== '0px'), JSON.stringify(xs.map((a) => [a[0], a[3]])));
 
@@ -99,8 +105,9 @@ try {
   const ids0 = (await sidebarTabs()).map((t) => t.id);
   move(g.x + 150, g.y + 300); await sleep(300);
   let r1 = await rowOf(0);
-  move(g.x + 8 + r1[0], g.y + 8 + r1[1]); await sleep(200); sh('xdotool mousedown 1'); await sleep(150);
-  for (let i = 1; i <= 6; i++) { move(g.x + 8 + r1[0] + 20, g.y + 8 + r1[1] + i * 10); await sleep(40); }
+  const o2 = await org();
+  move(g.x + 8 + o2 + r1[0], g.y + 8 + o2 + r1[1]); await sleep(200); sh('xdotool mousedown 1'); await sleep(150);
+  for (let i = 1; i <= 6; i++) { move(g.x + 8 + o2 + r1[0] + 20, g.y + 8 + o2 + r1[1] + i * 10); await sleep(40); }
   await sleep(500);
   const ghost = await cdp('#sidebar', `(() => { const el = document.querySelector('.ghost'); if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, w: r.width, tf: getComputedStyle(el).transform }; })()`);
   const ptr = [r1[0] + 20, r1[1] + 60];
@@ -110,8 +117,9 @@ try {
   check('G-07 Esc restores the order with no slot or ghost left', noSlot && JSON.stringify((await sidebarTabs()).map((t) => t.id)) === JSON.stringify(ids0), `${noSlot} ${(await sidebarTabs()).map((t) => t.id)} vs ${ids0} ${await cdp('#sidebar', "document.querySelectorAll('.tab-slot').length + ',' + !!document.querySelector('.ghost')")}`);
   const moves0 = (logText(h).match(/\[bridge\] tab\.move/g) || []).length;
   r1 = await rowOf(0);
-  move(g.x + 8 + r1[0], g.y + 8 + r1[1]); await sleep(200); sh('xdotool mousedown 1'); await sleep(150);
-  for (let i = 1; i <= 8; i++) { move(g.x + 8 + r1[0], g.y + 8 + r1[1] + i * 14); await sleep(40); }
+  const o3 = await org();
+  move(g.x + 8 + o3 + r1[0], g.y + 8 + o3 + r1[1]); await sleep(200); sh('xdotool mousedown 1'); await sleep(150);
+  for (let i = 1; i <= 8; i++) { move(g.x + 8 + o3 + r1[0], g.y + 8 + o3 + r1[1] + i * 14); await sleep(40); }
   await sleep(400); sh('xdotool mouseup 1'); await sleep(900);
   const moves1 = (logText(h).match(/\[bridge\] tab\.move/g) || []).length;
   const ids1 = (await sidebarTabs()).map((t) => t.id);
@@ -144,7 +152,7 @@ try {
   const label = open ? await cdp('#sidebar', `document.querySelector('.tab-new__t').textContent`) : '';
   check('G-09 carried to the left edge the sidebar opens and the New tab row reads "Open as tab"', open && label === 'Open as tab', `${open} ${label}`);
   const tg = await cdp('#sidebar', `(() => { const r = document.querySelector('.tabgroup').getBoundingClientRect(); return [r.x + r.width/2, r.y + r.height/2]; })()`);
-  move(g.x + 8 + tg[0], g.y + 8 + tg[1]); await sleep(200); move(g.x + 8 + tg[0] + 1, g.y + 8 + tg[1]); await sleep(400);
+  const o4 = await org(); move(g.x + 8 + o4 + tg[0], g.y + 8 + o4 + tg[1]); await sleep(200); move(g.x + 8 + o4 + tg[0] + 1, g.y + 8 + o4 + tg[1]); await sleep(400);
   sh('xdotool mouseup 1'); await sleep(2000);
   const urls = (await webPages()).map((p) => p.url);
   check('G-09 released on the tab list: the card opens as a tab', (await sidebarTabs()).length === tabsBefore + 1 && urls.some((u) => u.includes('name=card')), `${tabsBefore} -> ${(await sidebarTabs()).length}`);

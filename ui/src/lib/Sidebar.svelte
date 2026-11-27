@@ -11,6 +11,7 @@
   import SettingsIcon from '@lucide/svelte/icons/settings';
   import Search from '@lucide/svelte/icons/search';
   import Tabs from './Tabs.svelte';
+  import Tooltip from './Tooltip.svelte';
   import Favorites from './Favorites.svelte';
   import Shelf from './Shelf.svelte';
   import { on, send } from './bridge';
@@ -69,7 +70,11 @@
   function onLeave(e: MouseEvent) {
     // Leaving to the left is the gap between the panel and the window edge (the hotspot is in it): Rust
     // closes the panel after the pointer has been away from it and that gap for a moment.
-    const edge = e.clientY <= 0 || e.clientX >= window.innerWidth - 1 || e.clientY >= window.innerHeight - 1;
+    // (the panel's own box: off-screen, the window also holds a shadow margin around it)
+    const r = side?.getBoundingClientRect();
+    const edge = r
+      ? e.clientY <= r.top || e.clientX >= r.right - 1 || e.clientY >= r.bottom - 1
+      : e.clientY <= 0 || e.clientX >= window.innerWidth - 1 || e.clientY >= window.innerHeight - 1;
     if (edge) scheduleHide();
   }
 
@@ -275,6 +280,7 @@
     </div>
   {/if}
 </aside>
+<Tooltip />
 
 <style>
   /* The overlay window is the panel: Rust places it 8 px inside the tab window and clips it to
@@ -285,7 +291,7 @@
   :global(html), :global(body) { background: var(--sidebar-solid); }
   .side {
     position: absolute;
-    inset: 0;
+    inset: var(--pm-t, 0px) var(--pm-r, 0px) var(--pm-b, 0px) var(--pm-l, 0px);
     display: flex;
     flex-direction: column;
     gap: var(--s-3);
@@ -297,6 +303,8 @@
     transform: translateX(var(--slide-x, 0px));
   }
   /* Pinned next to the page card (Zen): the content sits right on the window colour. */
+  /* Off-screen with a compositor: the edge shadow falls on the page beside the panel. */
+  :global(html.glass) .side:not(.is-flat) { box-shadow: var(--sh-edge), var(--sh-float), inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-line); }
   .side.is-flat { border-radius: 0; background: var(--sidebar-solid); box-shadow: none; }
   .side > :global(*:not(.ghost, .menu, .menu-scrim, .shelf.is-collapsed)) { position: relative; }
 

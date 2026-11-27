@@ -49,6 +49,13 @@ pub struct Slide {
     pub x: i32,
 }
 
+/// `tooltip.show`: the text of the tooltip an off-screen panel's page asks for (the page draws it;
+/// there is no native tooltip window).
+#[derive(Serialize, TS)]
+pub struct TooltipShow {
+    pub text: String,
+}
+
 /// `page.url`: the active tab's address changed.
 #[derive(Serialize, TS)]
 pub struct PageUrl {
@@ -353,6 +360,8 @@ pub struct FindResult {
 const EVENTS: &[(&str, &str)] = &[
     ("layout", "Layout"),
     ("slide", "Slide"),
+    ("tooltip.show", "TooltipShow"),
+    ("tooltip.hide", "Empty"),
     ("page.url", "PageUrl"),
     ("page.title", "PageTitle"),
     ("page.loading", "PageLoading"),
@@ -397,6 +406,7 @@ pub fn typescript() -> String {
     for decl in [
         Layout::decl(),
         Slide::decl(),
+        TooltipShow::decl(),
         PageUrl::decl(),
         PageTitle::decl(),
         PageLoading::decl(),

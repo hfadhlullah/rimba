@@ -216,7 +216,8 @@ pub fn open(mode: Mode) {
         (Mode::Here, Some(u)) => (Mode::Here, u),
         _ => (Mode::New, String::new()),
     };
-    let ready = views::with_ui(|ui| ui.cmd_win.is_some() && ui.cmd.is_some());
+    let ready = crate::panel::enabled(crate::panel::Kind::Cmd)
+        || views::with_ui(|ui| ui.cmd_win.is_some() && ui.cmd.is_some());
     if !ready {
         return;
     }

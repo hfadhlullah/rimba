@@ -13,6 +13,8 @@ export const depthOf = (win) => +/Depth: (\d+)/.exec(sh(`xwininfo -id ${win}`))[
 export function panelRect(win, kind = 'toast') {
   const g = geometry(win);
   if (depthOf(win) !== 32) return g;
+  // The sidebar's margin reaches its tab window's edge on three sides: 8 px left, top and bottom, 56 on the right.
+  if (kind === 'sidebar') return { x: g.x + 8, y: g.y + 8, w: g.w - 8 - MARGIN, h: g.h - 16 };
   const r = kind === 'hint' ? 0 : MARGIN;
   return { x: g.x + MARGIN, y: g.y + MARGIN, w: g.w - MARGIN - r, h: g.h - 2 * MARGIN };
 }

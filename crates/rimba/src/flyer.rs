@@ -327,9 +327,7 @@ thread_local! {
 }
 
 fn emit_drop(name: &str, json: &str) {
-    if let Some(v) = with_ui(|ui| ui.drop.clone()) {
-        views::emit(&v, name, json);
-    }
+    views::emit_zone(name, json);
 }
 
 /// How near (0 to 1) and whether over the zone, for a pointer at x, y.

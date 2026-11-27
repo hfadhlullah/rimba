@@ -8,6 +8,8 @@ flat: boolean, };
 
 export type Slide = { x: number, };
 
+export type TooltipShow = { text: string, };
+
 export type PageUrl = { url: string, };
 
 export type PageTitle = { title: string, };
@@ -153,6 +155,8 @@ export type SettingsNote = { what: string, text: string, };
 export interface Events {
   'layout': Layout;
   'slide': Slide;
+  'tooltip.show': TooltipShow;
+  'tooltip.hide': Empty;
   'page.url': PageUrl;
   'page.title': PageTitle;
   'page.loading': PageLoading;

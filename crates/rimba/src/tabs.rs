@@ -1174,6 +1174,10 @@ fn refocus_try(left: u32) {
             ui.sidebar.clone(),
         )
     });
+    if hold && crate::panel::enabled(crate::panel::Kind::Sidebar) {
+        crate::panel::focus(crate::panel::Kind::Sidebar);
+        return;
+    }
     if hold {
         if let Some(sb) = sb {
             sb.activate();

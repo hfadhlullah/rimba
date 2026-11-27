@@ -14,18 +14,40 @@ use std::collections::HashMap;
 use std::ffi::CString;
 use std::io::Read;
 use std::os::fd::AsRawFd;
-use std::os::raw::{c_int, c_long, c_uchar, c_uint};
+use std::os::raw::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong};
 use std::os::unix::net::UnixStream;
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use x11_dl::xlib::{
     self, AllocNone, ButtonPress, ButtonPressMask, ButtonRelease, ButtonReleaseMask, CWBackPixel,
-    CWBackPixmap, CWBorderPixel, CWColormap, CWEventMask, CWOverrideRedirect, EnterNotify,
-    EnterWindowMask, Expose, ExposureMask, InputHint, InputOutput, LeaveNotify, LeaveWindowMask,
-    MotionNotify, PPosition, PointerMotionMask, PropModeReplace, ReparentNotify,
-    StructureNotifyMask, TrueColor, USPosition, USSize, XEvent, XImage, XRectangle,
-    XSetWindowAttributes, XVisualInfo, Xlib, ZPixmap,
+    CWBackPixmap, CWBorderPixel, CWColormap, CWEventMask, CWOverrideRedirect, ClientMessage,
+    EnterNotify, EnterWindowMask, Expose, ExposureMask, FocusChangeMask, FocusIn, FocusOut,
+    InputHint, InputOutput, KeyPress, KeyPressMask, KeyRelease, KeyReleaseMask, LeaveNotify,
+    LeaveWindowMask, MotionNotify, PPosition, PointerMotionMask, PropModeReplace, ReparentNotify,
+    SelectionNotify, StructureNotifyMask, SubstructureNotifyMask, SubstructureRedirectMask,
+    TrueColor, USPosition, USSize, XEvent, XImage, XRectangle, XSetWindowAttributes, XVisualInfo,
+    Xlib, ZPixmap,
 };
+
+/// The X libraries, opened once for the process (they used to be opened again at every call).
+struct Libs {
+    xlib: Xlib,
+    xfixes: Option<x11_dl::xfixes::Xlib>,
+    xcursor: Option<x11_dl::xcursor::Xcursor>,
+}
+
+fn libs() -> Option<&'static Libs> {
+    static LIBS: OnceLock<Option<Libs>> = OnceLock::new();
+    LIBS.get_or_init(|| {
+        Some(Libs {
+            xlib: Xlib::open().ok()?,
+            xfixes: x11_dl::xfixes::Xlib::open().ok(),
+            xcursor: x11_dl::xcursor::Xcursor::open().ok(),
+        })
+    })
+    .as_ref()
+}
 
 struct Conn {
     display: usize,
@@ -36,13 +58,17 @@ struct Conn {
     screen: i32,
     gcs: HashMap<u64, usize>,
     cursors: HashMap<String, u64>,
+    /// The input method and one input context per window that takes the keyboard (0 = none).
+    im: usize,
+    im_tried: bool,
+    ics: HashMap<u64, usize>,
 }
 
 static CONN: Mutex<Option<Conn>> = Mutex::new(None);
 static KICK: OnceLock<UnixStream> = OnceLock::new();
 
-/// What the pointer did in a window of ours (window coordinates in pixels).
-#[derive(Clone, Copy, Debug)]
+/// What the pointer, the keyboard or a drag did in a window of ours (window coordinates in pixels).
+#[derive(Clone, Debug)]
 pub enum Ev {
     Button {
         xid: u64,
@@ -67,9 +93,69 @@ pub enum Ev {
         state: u32,
     },
     /// Part of the window was uncovered and must be drawn again.
-    Expose { xid: u64 },
+    Expose {
+        xid: u64,
+    },
     /// A window manager put the window in a frame of its own.
-    Reparent { xid: u64 },
+    Reparent {
+        xid: u64,
+    },
+    /// A key went down or up. `text` is what it types (empty for a key that types nothing);
+    /// `commit` marks text the input method committed (no key behind it).
+    Key {
+        xid: u64,
+        keycode: u32,
+        state: u32,
+        press: bool,
+        keysym: u64,
+        text: String,
+        commit: bool,
+    },
+    /// The window got or lost the keyboard focus.
+    Focus {
+        xid: u64,
+        focus: bool,
+    },
+    /// A drag entered the window: what it carries (all the data is already read).
+    DndEnter {
+        xid: u64,
+        src: u64,
+        data: DndData,
+    },
+    DndPos {
+        xid: u64,
+        src: u64,
+        x: i32,
+        y: i32,
+    },
+    DndLeave {
+        xid: u64,
+    },
+    DndDrop {
+        xid: u64,
+        src: u64,
+    },
+    /// Some top-level window was restacked, moved or resized: a window that is not managed
+    /// (the sidebar) may now be under its tab window.
+    Restack,
+    /// A window of ours was moved or resized (by anyone: its owner checks it is where it
+    /// should be).
+    Configured {
+        xid: u64,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+    },
+}
+
+/// What a drag from another application (or a page) carries, as text.
+#[derive(Clone, Debug, Default)]
+pub struct DndData {
+    pub uris: String,
+    pub moz: String,
+    pub html: String,
+    pub text: String,
 }
 
 /// Dropped after the connection's lock is released: the thread that reads events is told to look
@@ -91,9 +177,10 @@ pub fn open() -> bool {
     if guard.is_some() {
         return true;
     }
-    let Ok(xlib) = Xlib::open() else {
+    let Some(libs) = libs() else {
         return false;
     };
+    let xlib = &libs.xlib;
     let display = unsafe { (xlib.XOpenDisplay)(std::ptr::null()) };
     if display.is_null() {
         eprintln!("[panel] cannot open the X connection; no off-screen panels");
@@ -119,7 +206,18 @@ pub fn open() -> bool {
         screen,
         gcs: HashMap::new(),
         cursors: HashMap::new(),
+        im: 0,
+        im_tried: false,
+        ics: HashMap::new(),
     });
+    unsafe {
+        // Restacking of top-level windows (an unmanaged panel must stay above its tab window).
+        (xlib.XSelectInput)(display, root, SubstructureNotifyMask);
+    }
+    if let Some(conn) = guard.as_mut() {
+        conn.im = unsafe { open_im(xlib, display) };
+        conn.im_tried = true;
+    }
     drop(guard);
     let Ok((wake_rx, wake_tx)) = UnixStream::pair() else {
         return false;
@@ -134,10 +232,283 @@ pub fn open() -> bool {
         .is_ok()
 }
 
+/// The input method of the user's session (XMODIFIERS), or 0 when there is none.
+unsafe fn open_im(xlib: &Xlib, display: *mut xlib::Display) -> usize {
+    unsafe {
+        (xlib.XSetLocaleModifiers)(c"".as_ptr());
+        let im = (xlib.XOpenIM)(
+            display,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        if std::env::var_os("RIMBA_DEBUG").is_some() {
+            eprintln!(
+                "[panel] input method: {}",
+                if im.is_null() { "none" } else { "open" }
+            );
+        }
+        im as usize
+    }
+}
+
+/// An input context for the window: the candidates appear at the caret (XIMPreeditPosition,
+/// moved by `set_ime_spot`), or, when the method cannot, in its own window.
+unsafe fn create_ic(xlib: &Xlib, im: usize, xid: u64, w: i32, h: i32) -> usize {
+    unsafe {
+        let im = im as xlib::XIM;
+        let mut area = XRectangle {
+            x: 0,
+            y: 0,
+            width: w.max(1) as u16,
+            height: h.max(1) as u16,
+        };
+        let mut spot = xlib::XPoint { x: 10, y: 20 };
+        let nested = (xlib.XVaCreateNestedList)(
+            0,
+            c"area".as_ptr(),
+            &mut area as *mut XRectangle,
+            c"spotLocation".as_ptr(),
+            &mut spot as *mut xlib::XPoint,
+            std::ptr::null::<c_char>(),
+        );
+        let mut ic = (xlib.XCreateIC)(
+            im,
+            c"inputStyle".as_ptr(),
+            xlib::XIMPreeditPosition | xlib::XIMStatusNothing,
+            c"clientWindow".as_ptr(),
+            xid,
+            c"focusWindow".as_ptr(),
+            xid,
+            c"preeditAttributes".as_ptr(),
+            nested,
+            std::ptr::null::<c_char>(),
+        );
+        if !nested.is_null() {
+            (xlib.XFree)(nested);
+        }
+        if ic.is_null() {
+            ic = (xlib.XCreateIC)(
+                im,
+                c"inputStyle".as_ptr(),
+                xlib::XIMPreeditNothing | xlib::XIMStatusNothing,
+                c"clientWindow".as_ptr(),
+                xid,
+                c"focusWindow".as_ptr(),
+                xid,
+                std::ptr::null::<c_char>(),
+            );
+        }
+        ic as usize
+    }
+}
+
+/// The atoms the drag-and-drop protocol (XDND) and the focus protocol use.
+struct Atoms {
+    enter: u64,
+    position: u64,
+    status: u64,
+    leave: u64,
+    drop: u64,
+    finished: u64,
+    selection: u64,
+    type_list: u64,
+    aware: u64,
+    prop: u64,
+    copy: u64,
+    wm_protocols: u64,
+    take_focus: u64,
+    incr: u64,
+}
+
+fn xatoms(xlib: &Xlib, display: *mut xlib::Display) -> &'static Atoms {
+    static A: OnceLock<Atoms> = OnceLock::new();
+    A.get_or_init(|| Atoms {
+        enter: atom(xlib, display, "XdndEnter"),
+        position: atom(xlib, display, "XdndPosition"),
+        status: atom(xlib, display, "XdndStatus"),
+        leave: atom(xlib, display, "XdndLeave"),
+        drop: atom(xlib, display, "XdndDrop"),
+        finished: atom(xlib, display, "XdndFinished"),
+        selection: atom(xlib, display, "XdndSelection"),
+        type_list: atom(xlib, display, "XdndTypeList"),
+        aware: atom(xlib, display, "XdndAware"),
+        prop: atom(xlib, display, "RIMBA_XDND_DATA"),
+        copy: atom(xlib, display, "XdndActionCopy"),
+        wm_protocols: atom(xlib, display, "WM_PROTOCOLS"),
+        take_focus: atom(xlib, display, "WM_TAKE_FOCUS"),
+        incr: atom(xlib, display, "INCR"),
+    })
+}
+
+/// A drag that is entering a window of ours: its data is read one type at a time.
+struct Dnd {
+    target: u64,
+    src: u64,
+    /// (type atom, which part of `DndData` it fills): 0 uris, 1 moz url, 2 html, 3 text.
+    wanted: Vec<(u64, u8)>,
+    next: usize,
+    data: DndData,
+    entered: bool,
+    started: Instant,
+    last_pos: Option<(i32, i32)>,
+    drop: bool,
+    /// The source's timestamp (from its first position or the drop): a selection is asked for
+    /// with it, a source answers an older request with nothing.
+    time: Option<u64>,
+    /// Where the drag last was, and whether the data was asked for again at the drop (some
+    /// sources answer only once the drop has happened).
+    last_xy: (i32, i32),
+    refetched: bool,
+}
+
+/// How long a drag's data may take before the drag goes on with what has arrived.
+const DND_WAIT: Duration = Duration::from_millis(600);
+
+/// The key's character: what a key types on its own (the keysym tells; no input method).
+fn keysym_char(sym: u64) -> Option<char> {
+    match sym {
+        0x20..=0x7e | 0xa0..=0xff => char::from_u32(sym as u32),
+        0x0100_0000..=0x0110_ffff => char::from_u32((sym - 0x0100_0000) as u32),
+        0xff0d | 0xff8d => Some('\r'),
+        0xff80 => Some(' '),
+        0xffaa => Some('*'),
+        0xffab => Some('+'),
+        0xffad => Some('-'),
+        0xffae => Some('.'),
+        0xffaf => Some('/'),
+        0xffb0..=0xffb9 => char::from_u32('0' as u32 + (sym - 0xffb0) as u32),
+        _ => None,
+    }
+}
+
+/// Text from a selection: UTF-16 (with or without a byte-order mark) or UTF-8.
+fn decode_text(bytes: &[u8]) -> String {
+    let utf16 = |le: bool, b: &[u8]| -> String {
+        let units: Vec<u16> = b
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| {
+                if le {
+                    u16::from_le_bytes([c[0], c[1]])
+                } else {
+                    u16::from_be_bytes([c[0], c[1]])
+                }
+            })
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xff, 0xfe, rest @ ..] => utf16(true, rest),
+        [0xfe, 0xff, rest @ ..] => utf16(false, rest),
+        // No mark, but every other byte is zero: UTF-16 little endian (Firefox's x-moz-url).
+        b if b.len() >= 4 && b.len() % 2 == 0 && b.iter().skip(1).step_by(2).all(|x| *x == 0) => {
+            utf16(true, b)
+        }
+        b => String::from_utf8_lossy(b)
+            .trim_end_matches('\0')
+            .to_string(),
+    }
+}
+
+/// Ask for the next type a drag carries (or, with none left, hand the drag on).
+unsafe fn dnd_next(
+    xlib: &Xlib,
+    display: *mut xlib::Display,
+    a: &Atoms,
+    d: &mut Dnd,
+    events: &mut Vec<Ev>,
+) {
+    unsafe {
+        if let Some((t, _)) = d.wanted.get(d.next) {
+            (xlib.XConvertSelection)(
+                display,
+                a.selection,
+                *t,
+                a.prop,
+                d.target,
+                d.time.unwrap_or(0),
+            );
+            (xlib.XFlush)(display);
+        } else {
+            dnd_ready(d, events);
+        }
+    }
+}
+
+/// All the data (or all that came in time) is here: the drag enters, then goes on where it was.
+fn dnd_ready(d: &mut Dnd, events: &mut Vec<Ev>) {
+    d.next = d.wanted.len();
+    if !d.entered {
+        d.entered = true;
+        events.push(Ev::DndEnter {
+            xid: d.target,
+            src: d.src,
+            data: d.data.clone(),
+        });
+    }
+    if let Some((x, y)) = d.last_pos.take() {
+        events.push(Ev::DndPos {
+            xid: d.target,
+            src: d.src,
+            x,
+            y,
+        });
+    }
+    if d.drop {
+        events.push(Ev::DndDrop {
+            xid: d.target,
+            src: d.src,
+        });
+    }
+}
+
+/// The text properties of the window `win` named `prop`, deleted after reading. None for a type
+/// that came in pieces (INCR) or not at all.
+unsafe fn read_property(
+    xlib: &Xlib,
+    display: *mut xlib::Display,
+    a: &Atoms,
+    win: u64,
+    prop: u64,
+) -> Option<Vec<u8>> {
+    unsafe {
+        let (mut ty, mut fmt, mut n, mut after) = (0u64, 0i32, 0u64, 0u64);
+        let mut data: *mut c_uchar = std::ptr::null_mut();
+        let r = (xlib.XGetWindowProperty)(
+            display,
+            win,
+            prop,
+            0,
+            0x00ff_ffff,
+            1,
+            0,
+            &mut ty,
+            &mut fmt,
+            &mut n,
+            &mut after,
+            &mut data,
+        );
+        if r != 0 || data.is_null() {
+            return None;
+        }
+        let bytes = if ty == a.incr || fmt != 8 {
+            None
+        } else {
+            Some(std::slice::from_raw_parts(data, n as usize).to_vec())
+        };
+        (xlib.XFree)(data as *mut _);
+        bytes
+    }
+}
+
 #[allow(non_upper_case_globals)]
 fn event_loop(fd: i32, mut wake: UnixStream) {
-    let Ok(xlib) = Xlib::open() else { return };
+    let Some(libs) = libs() else { return };
+    let xlib = &libs.xlib;
     let wake_fd = wake.as_raw_fd();
+    let mut dnd: Option<Dnd> = None;
     loop {
         let mut fds = [
             libc::pollfd {
@@ -151,7 +522,13 @@ fn event_loop(fd: i32, mut wake: UnixStream) {
                 revents: 0,
             },
         ];
-        let r = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+        // Asleep until something comes, except while a drag's data is being read.
+        let timeout = if dnd.as_ref().is_some_and(|d| d.next < d.wanted.len()) {
+            50
+        } else {
+            -1
+        };
+        let r = unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout) };
         if r < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
             return;
         }
@@ -160,11 +537,17 @@ fn event_loop(fd: i32, mut wake: UnixStream) {
         let Ok(guard) = CONN.lock() else { return };
         let Some(conn) = guard.as_ref() else { return };
         let display = conn.display as *mut xlib::Display;
+        let root = conn.root;
+        let a = xatoms(xlib, display);
         let mut events: Vec<Ev> = Vec::new();
         unsafe {
             while (xlib.XPending)(display) > 0 {
                 let mut ev: XEvent = std::mem::zeroed();
                 (xlib.XNextEvent)(display, &mut ev);
+                // The input method sees every event first (a key it composes is not ours).
+                if (xlib.XFilterEvent)(&mut ev, 0) != 0 {
+                    continue;
+                }
                 match ev.get_type() {
                     ButtonPress | ButtonRelease => {
                         let b = ev.button;
@@ -202,13 +585,287 @@ fn event_loop(fd: i32, mut wake: UnixStream) {
                             xid: ev.reparent.window,
                         });
                     }
+                    xlib::ConfigureNotify => {
+                        let c = ev.configure;
+                        if c.event == c.window && conn.gcs.contains_key(&c.window) {
+                            events.push(Ev::Configured {
+                                xid: c.window,
+                                x: c.x,
+                                y: c.y,
+                                w: c.width,
+                                h: c.height,
+                            });
+                        }
+                        // A top-level window of anyone but a panel of ours changed place.
+                        if c.event == root
+                            && !conn.gcs.contains_key(&c.window)
+                            && !events.iter().any(|e| matches!(e, Ev::Restack))
+                        {
+                            events.push(Ev::Restack);
+                        }
+                    }
                     Expose => {
                         let e = ev.expose;
                         if e.count == 0 {
                             events.push(Ev::Expose { xid: e.window });
                         }
                     }
+                    FocusIn | FocusOut => {
+                        let f = ev.focus_change;
+                        // Only the focus the window really got or lost (not a grab, not a child).
+                        if (f.mode == 0 || f.mode == 3) && f.detail != 2 && f.detail != 5 {
+                            events.push(Ev::Focus {
+                                xid: f.window,
+                                focus: f.type_ == FocusIn,
+                            });
+                        }
+                    }
+                    KeyPress | KeyRelease => {
+                        let mut k = ev.key;
+                        let press = k.type_ == KeyPress;
+                        let ic = conn.ics.get(&k.window).copied();
+                        let mut keysym: c_ulong = 0;
+                        let mut buf = [0 as c_char; 128];
+                        let (mut text, mut commit) = (String::new(), false);
+                        match ic {
+                            Some(ic) if press => {
+                                let mut status: c_int = 0;
+                                let n = (xlib.Xutf8LookupString)(
+                                    ic as xlib::XIC,
+                                    &mut k,
+                                    buf.as_mut_ptr(),
+                                    127,
+                                    &mut keysym,
+                                    &mut status,
+                                );
+                                // XLookupChars 2, XLookupBoth 4: there is text. Only text, no key
+                                // behind it: what the input method committed.
+                                if (status == 2 || status == 4) && n > 0 {
+                                    let bytes: Vec<u8> =
+                                        buf[..n as usize].iter().map(|c| *c as u8).collect();
+                                    text = String::from_utf8_lossy(&bytes).to_string();
+                                }
+                                commit = status == 2;
+                                if status == 3 || (status == 4 && text.chars().all(|c| c < ' ')) {
+                                    text =
+                                        keysym_char(keysym).map(String::from).unwrap_or_default();
+                                }
+                            }
+                            _ => {
+                                (xlib.XLookupString)(
+                                    &mut k,
+                                    buf.as_mut_ptr(),
+                                    127,
+                                    &mut keysym,
+                                    std::ptr::null_mut(),
+                                );
+                                if press {
+                                    text =
+                                        keysym_char(keysym).map(String::from).unwrap_or_default();
+                                }
+                            }
+                        }
+                        events.push(Ev::Key {
+                            xid: k.window,
+                            keycode: k.keycode,
+                            state: k.state,
+                            press,
+                            keysym,
+                            text,
+                            commit,
+                        });
+                    }
+                    ClientMessage => {
+                        let c = ev.client_message;
+                        let l = c.data.as_longs();
+                        if std::env::var_os("RIMBA_DEBUG_DND").is_some() {
+                            eprintln!(
+                                "[xdnd] message {} to {:#x} data {:x?}",
+                                atom_name(xlib, display, c.message_type),
+                                c.window,
+                                l
+                            );
+                        }
+                        if c.message_type == a.wm_protocols && l[0] as u64 == a.take_focus {
+                            // The window manager offers the keyboard (a click, an activation):
+                            // take it. Only a window that is on screen can.
+                            let mut at: xlib::XWindowAttributes = std::mem::zeroed();
+                            if (xlib.XGetWindowAttributes)(display, c.window, &mut at) != 0
+                                && at.map_state == xlib::IsViewable
+                            {
+                                (xlib.XSetInputFocus)(display, c.window, 2, l[1] as u64);
+                            }
+                        } else if c.message_type == a.enter {
+                            let src = l[0] as u64;
+                            let more = l[1] & 1 != 0;
+                            let mut types: Vec<u64> = Vec::new();
+                            if more {
+                                // More than three types: they are in the source's XdndTypeList.
+                                let (mut ty, mut fmt, mut n, mut after) = (0u64, 0i32, 0u64, 0u64);
+                                let mut data: *mut c_uchar = std::ptr::null_mut();
+                                if (xlib.XGetWindowProperty)(
+                                    display,
+                                    src,
+                                    a.type_list,
+                                    0,
+                                    1024,
+                                    0,
+                                    xlib::XA_ATOM,
+                                    &mut ty,
+                                    &mut fmt,
+                                    &mut n,
+                                    &mut after,
+                                    &mut data,
+                                ) == 0
+                                    && !data.is_null()
+                                {
+                                    if fmt == 32 {
+                                        let p = data as *const c_ulong;
+                                        for i in 0..n as usize {
+                                            types.push(*p.add(i));
+                                        }
+                                    }
+                                    (xlib.XFree)(data as *mut _);
+                                }
+                            } else {
+                                types.extend(l[2..5].iter().map(|t| *t as u64).filter(|t| *t != 0));
+                            }
+                            // The parts of a drag Rimba understands, the best text type once.
+                            let mut wanted: Vec<(u64, u8)> = Vec::new();
+                            let mut have_text = false;
+                            for t in types {
+                                let name = atom_name(xlib, display, t);
+                                let kind = match name.as_str() {
+                                    "text/uri-list" => 0,
+                                    "text/x-moz-url" => 1,
+                                    "text/html" => 2,
+                                    "text/plain;charset=utf-8" | "UTF8_STRING" | "text/plain" => 3,
+                                    _ => continue,
+                                };
+                                if kind == 3 {
+                                    if have_text {
+                                        continue;
+                                    }
+                                    have_text = true;
+                                }
+                                wanted.push((t, kind));
+                            }
+                            if std::env::var_os("RIMBA_DEBUG_DND").is_some() {
+                                eprintln!("[xdnd] wanted {:?} more={more}", wanted);
+                            }
+                            let mut d = Dnd {
+                                target: c.window,
+                                src,
+                                wanted,
+                                next: 0,
+                                data: DndData::default(),
+                                entered: false,
+                                started: Instant::now(),
+                                last_pos: None,
+                                drop: false,
+                                time: None,
+                                last_xy: (0, 0),
+                                refetched: false,
+                            };
+                            // The data is asked for with the first position's timestamp.
+                            if d.wanted.is_empty() {
+                                dnd_ready(&mut d, &mut events);
+                            }
+                            dnd = Some(d);
+                        } else if c.message_type == a.position {
+                            if let Some(d) = dnd.as_mut().filter(|d| d.target == c.window) {
+                                let (rx, ry) = ((l[2] >> 16) as i32 & 0xffff, l[2] as i32 & 0xffff);
+                                let (mut x, mut y, mut child) = (0, 0, 0u64);
+                                (xlib.XTranslateCoordinates)(
+                                    display, root, c.window, rx, ry, &mut x, &mut y, &mut child,
+                                );
+                                d.last_xy = (x, y);
+                                if d.entered {
+                                    events.push(Ev::DndPos {
+                                        xid: d.target,
+                                        src: d.src,
+                                        x,
+                                        y,
+                                    });
+                                } else {
+                                    d.last_pos = Some((x, y));
+                                    if d.time.is_none() {
+                                        d.time = Some(l[3] as u64);
+                                        dnd_next(xlib, display, a, d, &mut events);
+                                    }
+                                }
+                            }
+                        } else if c.message_type == a.leave {
+                            if let Some(d) = dnd.take().filter(|d| d.target == c.window) {
+                                if d.entered {
+                                    events.push(Ev::DndLeave { xid: d.target });
+                                }
+                            }
+                        } else if c.message_type == a.drop {
+                            if let Some(d) = dnd.as_mut().filter(|d| d.target == c.window) {
+                                d.drop = true;
+                                let empty = d.data.uris.is_empty()
+                                    && d.data.text.is_empty()
+                                    && d.data.html.is_empty()
+                                    && d.data.moz.is_empty();
+                                if d.time.is_none()
+                                    || (empty && !d.refetched && !d.wanted.is_empty())
+                                {
+                                    // Nothing came yet: ask (again) with the drop's timestamp,
+                                    // and hand the drag on, entered, when it is here.
+                                    d.refetched = true;
+                                    d.time = Some(l[2] as u64);
+                                    d.entered = false;
+                                    d.last_pos = Some(d.last_xy);
+                                    d.next = 0;
+                                    dnd_next(xlib, display, a, d, &mut events);
+                                } else if d.entered {
+                                    events.push(Ev::DndDrop {
+                                        xid: d.target,
+                                        src: d.src,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    SelectionNotify => {
+                        let s = ev.selection;
+                        if std::env::var_os("RIMBA_DEBUG_DND").is_some() {
+                            eprintln!(
+                                "[xdnd] selection notify property {} target {}",
+                                s.property,
+                                atom_name(xlib, display, s.target)
+                            );
+                        }
+                        if let Some(d) = dnd.as_mut().filter(|d| d.target == s.requestor) {
+                            if s.property != 0 {
+                                if let Some(bytes) =
+                                    read_property(xlib, display, a, s.requestor, s.property)
+                                {
+                                    let text = decode_text(&bytes);
+                                    match d.wanted.get(d.next).map(|w| w.1) {
+                                        Some(0) => d.data.uris = text,
+                                        Some(1) => d.data.moz = text,
+                                        Some(2) => d.data.html = text,
+                                        Some(3) => d.data.text = text,
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            d.next += 1;
+                            dnd_next(xlib, display, a, d, &mut events);
+                        }
+                    }
                     _ => {}
+                }
+            }
+            // A drag whose data is slow goes on with what it has.
+            if let Some(d) = dnd.as_mut() {
+                if d.next < d.wanted.len() && d.started.elapsed() > DND_WAIT {
+                    dnd_ready(d, &mut events);
+                }
+                if d.drop && d.entered && d.next >= d.wanted.len() && !events.is_empty() {
+                    // The drop went out with the events above; the drag is over.
                 }
             }
         }
@@ -225,17 +882,29 @@ fn event_loop(fd: i32, mut wake: UnixStream) {
 
 /// Run `f` with the connection locked; the event thread is woken afterwards.
 fn with<R>(f: impl FnOnce(&Xlib, &mut Conn, *mut xlib::Display) -> R) -> Option<R> {
-    let xlib = Xlib::open().ok()?;
+    let xlib = &libs()?.xlib;
     let _kick = Kick;
     let mut guard = CONN.lock().ok()?;
     let conn = guard.as_mut()?;
     let display = conn.display as *mut xlib::Display;
-    Some(f(&xlib, conn, display))
+    Some(f(xlib, conn, display))
 }
 
 fn atom(xlib: &Xlib, display: *mut xlib::Display, name: &str) -> u64 {
     let c = CString::new(name).unwrap_or_default();
     unsafe { (xlib.XInternAtom)(display, c.as_ptr(), 0) }
+}
+
+fn atom_name(xlib: &Xlib, display: *mut xlib::Display, a: u64) -> String {
+    unsafe {
+        let p = (xlib.XGetAtomName)(display, a);
+        if p.is_null() {
+            return String::new();
+        }
+        let s = std::ffi::CStr::from_ptr(p).to_string_lossy().to_string();
+        (xlib.XFree)(p as *mut _);
+        s
+    }
 }
 
 /// Whether a compositing manager owns `_NET_WM_CM_S<screen>`: 32-bit windows are then see-through.
@@ -263,8 +932,13 @@ pub struct Spec<'a> {
     /// May the window manager give it the keyboard when it is mapped? No for the mouse-only
     /// panels: hovering one must never take the keyboard from the page.
     pub focusable: bool,
-    /// Not managed by the window manager at all (the spike compares it with a managed window).
+    /// Not managed by the window manager at all: it cannot be moved, resized, framed or
+    /// restacked by it (the sidebar and the flyer; Rimba places and raises them itself).
     pub override_redirect: bool,
+    /// Takes the keyboard (key and focus events, an input context, WM_TAKE_FOCUS).
+    pub keys: bool,
+    /// A target for drags from other windows and applications (XDND).
+    pub dnd: bool,
 }
 
 /// Create a window, not mapped. A composited one is 32-bit ARGB, transparent until drawn.
@@ -279,6 +953,9 @@ pub fn create(spec: &Spec) -> Option<u64> {
             | EnterWindowMask
             | LeaveWindowMask
             | StructureNotifyMask;
+        if spec.keys {
+            attrs.event_mask |= KeyPressMask | KeyReleaseMask | FocusChangeMask;
+        }
         attrs.override_redirect = spec.override_redirect as c_int;
         let (depth, visual, mask) = if composited {
             attrs.colormap = conn.cmap32;
@@ -401,6 +1078,32 @@ pub fn create(spec: &Spec) -> Option<u64> {
             (xlib.XSetTransientForHint)(display, xid, spec.parent);
         }
         size_hints(xlib, display, xid, spec.x, spec.y, spec.w, spec.h);
+        if spec.dnd {
+            let a = xatoms(xlib, display);
+            let version: [c_long; 1] = [5];
+            (xlib.XChangeProperty)(
+                display,
+                xid,
+                a.aware,
+                xlib::XA_ATOM,
+                32,
+                PropModeReplace,
+                version.as_ptr() as *const c_uchar,
+                1,
+            );
+        }
+        if spec.keys {
+            // Globally active: the window manager never gives it the keyboard on its own, it
+            // offers it (WM_TAKE_FOCUS) when the person clicks it or it is activated.
+            let mut protocols = [xatoms(xlib, display).take_focus];
+            (xlib.XSetWMProtocols)(display, xid, protocols.as_mut_ptr(), 1);
+            if conn.im != 0 {
+                let ic = create_ic(xlib, conn.im, xid, spec.w, spec.h);
+                if ic != 0 {
+                    conn.ics.insert(xid, ic);
+                }
+            }
+        }
         let gc = (xlib.XCreateGC)(display, xid, 0, std::ptr::null_mut());
         conn.gcs.insert(xid, gc as usize);
         Some(xid)
@@ -438,6 +1141,9 @@ pub fn destroy(xid: u64) {
     with(|xlib, conn, display| unsafe {
         if let Some(gc) = conn.gcs.remove(&xid) {
             (xlib.XFreeGC)(display, gc as xlib::GC);
+        }
+        if let Some(ic) = conn.ics.remove(&xid) {
+            (xlib.XDestroyIC)(ic as xlib::XIC);
         }
         (xlib.XDestroyWindow)(display, xid);
         (xlib.XFlush)(display);
@@ -494,9 +1200,67 @@ pub fn unmap(xid: u64) {
     });
 }
 
+/// To the top of the whole screen: only for the flyer a held item is dragged with.
 pub fn raise(xid: u64) {
     with(|xlib, _, display| unsafe {
         (xlib.XRaiseWindow)(display, xid);
+        (xlib.XFlush)(display);
+    });
+}
+
+/// The top-level window (the window manager's frame, or the window itself) that holds `w`.
+fn top_of(xlib: &Xlib, display: *mut xlib::Display, mut w: u64) -> u64 {
+    unsafe {
+        for _ in 0..8 {
+            let (mut root, mut parent, mut kids, mut n) = (0u64, 0u64, std::ptr::null_mut(), 0u32);
+            if (xlib.XQueryTree)(display, w, &mut root, &mut parent, &mut kids, &mut n) == 0 {
+                return w;
+            }
+            if !kids.is_null() {
+                (xlib.XFree)(kids as *mut _);
+            }
+            if parent == 0 || parent == root {
+                return w;
+            }
+            w = parent;
+        }
+        w
+    }
+}
+
+/// Whether `xid` is on screen (it and every window above it are mapped). True when there is
+/// no X connection to ask (the overlays are then ordinary windows the window manager hides).
+pub fn viewable(xid: u64) -> bool {
+    with(|xlib, _, display| unsafe {
+        let mut attrs: xlib::XWindowAttributes = std::mem::zeroed();
+        (xlib.XGetWindowAttributes)(display, xid, &mut attrs) != 0
+            && attrs.map_state == xlib::IsViewable
+    })
+    .unwrap_or(true)
+}
+
+/// Directly above the top-level window that holds `parent`, never above other applications'
+/// windows. Does nothing while `parent` is not on screen.
+pub fn raise_above(xid: u64, parent: u64) {
+    if parent == 0 {
+        return;
+    }
+    with(|xlib, _, display| unsafe {
+        let mut attrs: xlib::XWindowAttributes = std::mem::zeroed();
+        if (xlib.XGetWindowAttributes)(display, parent, &mut attrs) == 0
+            || attrs.map_state != xlib::IsViewable
+        {
+            return;
+        }
+        let mut ch: xlib::XWindowChanges = std::mem::zeroed();
+        ch.sibling = top_of(xlib, display, parent);
+        ch.stack_mode = xlib::Above;
+        (xlib.XConfigureWindow)(
+            display,
+            xid,
+            (xlib::CWSibling | xlib::CWStackMode) as u32,
+            &mut ch,
+        );
         (xlib.XFlush)(display);
     });
 }
@@ -505,7 +1269,7 @@ pub fn raise(xid: u64) {
 /// fallback without a compositor), otherwise what takes the pointer. An empty list means no
 /// part of the window takes it.
 pub fn set_shape(xid: u64, bounding: bool, rects: &mut [XRectangle]) {
-    let Ok(xf) = x11_dl::xfixes::Xlib::open() else {
+    let Some(xf) = libs().and_then(|l| l.xfixes.as_ref()) else {
         return;
     };
     with(|xlib, _, display| unsafe {
@@ -545,7 +1309,7 @@ pub fn set_shape(xid: u64, bounding: bool, rects: &mut [XRectangle]) {
 
 /// Show `name` (an X cursor theme name) over the window.
 pub fn set_cursor(xid: u64, name: &str) {
-    let Ok(xc) = x11_dl::xcursor::Xcursor::open() else {
+    let Some(xc) = libs().and_then(|l| l.xcursor.as_ref()) else {
         return;
     };
     with(|xlib, conn, display| unsafe {
@@ -652,4 +1416,173 @@ pub fn put(
         }
         (xlib.XFlush)(display);
     });
+}
+
+/// Give the keyboard to the window now (it must be on screen).
+pub fn focus(xid: u64) {
+    with(|xlib, _, display| unsafe {
+        let mut at: xlib::XWindowAttributes = std::mem::zeroed();
+        if (xlib.XGetWindowAttributes)(display, xid, &mut at) != 0
+            && at.map_state == xlib::IsViewable
+        {
+            (xlib.XSetInputFocus)(display, xid, 2, 0);
+            (xlib.XFlush)(display);
+        }
+    });
+}
+
+/// Ask the window manager to activate the window (a managed one), and take the keyboard too.
+pub fn activate(xid: u64) {
+    with(|xlib, conn, display| unsafe {
+        let mut ev: XEvent = std::mem::zeroed();
+        ev.client_message = xlib::XClientMessageEvent {
+            type_: ClientMessage,
+            serial: 0,
+            send_event: 1,
+            display,
+            window: xid,
+            message_type: atom(xlib, display, "_NET_ACTIVE_WINDOW"),
+            format: 32,
+            data: xlib::ClientMessageData::from([1 as c_long, 0, 0, 0, 0]),
+        };
+        (xlib.XSendEvent)(
+            display,
+            conn.root,
+            0,
+            SubstructureRedirectMask | SubstructureNotifyMask,
+            &mut ev,
+        );
+        let mut at: xlib::XWindowAttributes = std::mem::zeroed();
+        if (xlib.XGetWindowAttributes)(display, xid, &mut at) != 0
+            && at.map_state == xlib::IsViewable
+        {
+            (xlib.XSetInputFocus)(display, xid, 2, 0);
+        }
+        (xlib.XFlush)(display);
+    });
+}
+
+/// The input method's focus follows the window's.
+pub fn ime_focus(xid: u64, on: bool) {
+    with(|xlib, conn, _| unsafe {
+        if let Some(ic) = conn.ics.get(&xid) {
+            if on {
+                (xlib.XSetICFocus)(*ic as xlib::XIC);
+            } else {
+                (xlib.XUnsetICFocus)(*ic as xlib::XIC);
+            }
+        }
+    });
+}
+
+/// Where the caret is (window pixels): the input method puts its candidates there.
+pub fn set_ime_spot(xid: u64, x: i32, y: i32) {
+    with(|xlib, conn, _| unsafe {
+        if let Some(ic) = conn.ics.get(&xid) {
+            let mut spot = xlib::XPoint {
+                x: x as i16,
+                y: y as i16,
+            };
+            let nested = (xlib.XVaCreateNestedList)(
+                0,
+                c"spotLocation".as_ptr(),
+                &mut spot as *mut xlib::XPoint,
+                std::ptr::null::<c_char>(),
+            );
+            (xlib.XSetICValues)(
+                *ic as xlib::XIC,
+                c"preeditAttributes".as_ptr(),
+                nested,
+                std::ptr::null::<c_char>(),
+            );
+            if !nested.is_null() {
+                (xlib.XFree)(nested);
+            }
+        }
+    });
+}
+
+fn dnd_message(xid: u64, src: u64, kind: fn(&Atoms) -> u64, data: [c_long; 5]) {
+    with(|xlib, _, display| unsafe {
+        let a = xatoms(xlib, display);
+        let mut ev: XEvent = std::mem::zeroed();
+        ev.client_message = xlib::XClientMessageEvent {
+            type_: ClientMessage,
+            serial: 0,
+            send_event: 1,
+            display,
+            window: src,
+            message_type: kind(a),
+            format: 32,
+            data: xlib::ClientMessageData::from(data),
+        };
+        let _ = xid;
+        (xlib.XSendEvent)(display, src, 0, 0, &mut ev);
+        (xlib.XFlush)(display);
+    });
+}
+
+/// Answer the source's position: whether the window takes a drop here (copy).
+pub fn dnd_status(xid: u64, src: u64, accept: bool) {
+    let copy = with(|xlib, _, display| xatoms(xlib, display).copy).unwrap_or(0) as c_long;
+    dnd_message(
+        xid,
+        src,
+        |a| a.status,
+        [
+            xid as c_long,
+            accept as c_long,
+            0,
+            0,
+            if accept { copy } else { 0 },
+        ],
+    );
+}
+
+/// The drop was handled.
+pub fn dnd_finished(xid: u64, src: u64, accepted: bool) {
+    let copy = with(|xlib, _, display| xatoms(xlib, display).copy).unwrap_or(0) as c_long;
+    dnd_message(
+        xid,
+        src,
+        |a| a.finished,
+        [
+            xid as c_long,
+            accepted as c_long,
+            if accepted { copy } else { 0 },
+            0,
+            0,
+        ],
+    );
+}
+
+/// Whether `xid` is below the top-level window that holds `other` in the stacking order.
+pub fn is_below(xid: u64, other: u64) -> bool {
+    with(|xlib, conn, display| unsafe {
+        let other_top = top_of(xlib, display, other);
+        let (mut root, mut parent, mut kids, mut n) = (0u64, 0u64, std::ptr::null_mut(), 0u32);
+        if (xlib.XQueryTree)(
+            display,
+            conn.root,
+            &mut root,
+            &mut parent,
+            &mut kids,
+            &mut n,
+        ) == 0
+        {
+            return false;
+        }
+        let mut below = false;
+        if !kids.is_null() {
+            let list = std::slice::from_raw_parts(kids, n as usize);
+            let (a, b) = (
+                list.iter().position(|w| *w == xid),
+                list.iter().position(|w| *w == other_top),
+            );
+            below = matches!((a, b), (Some(a), Some(b)) if a < b);
+            (xlib.XFree)(kids as *mut _);
+        }
+        below
+    })
+    .unwrap_or(false)
 }

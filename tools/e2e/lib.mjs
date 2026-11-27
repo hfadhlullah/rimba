@@ -125,10 +125,11 @@ export function startRimba({ data, args = [], env = {}, extension = false, log }
     if (!existsSync(link)) symlinkSync(process.env.BITWARDEN_DIR, link);
   }
   const fd = openSync(log, 'a');
-  const e = { ...process.env, ...env, DISPLAY, XDG_DATA_HOME: data, RIMBA_DEBUG: '1' };
+  // The hover Save hint is off by default; the checks of the hint window turn it on (g51 checks it is off).
+  const e = { RIMBA_HOVER_HINT: '1', ...process.env, ...env, DISPLAY, XDG_DATA_HOME: data, RIMBA_DEBUG: '1' };
   delete e.WAYLAND_DISPLAY;
   const proc = spawn('./rimba', ['--ozone-platform=x11', `--remote-debugging-port=${PORT}`, ...args], {
-    cwd: join(ROOT, 'target/bundle'),
+    cwd: join(ROOT, process.env.E2E_BUNDLE || 'target/bundle'),
     env: e,
     detached: true,
     stdio: ['ignore', fd, fd],
@@ -319,4 +320,13 @@ export function storeCopy(data, from, name) {
   copyFileSync(from, join(dir, name));
   chmodSync(join(dir, name), 0o600);
   return name;
+}
+
+/** Top-level windows bottom to top, override-redirect windows included (`stack.py`):
+ *  [{ id, x, y, w, h, name }]. _NET_CLIENT_LIST_STACKING leaves the unmanaged panels out. */
+export function rootStack() {
+  return sh(`python3 -I ${join(ROOT, 'tools/e2e/stack.py')}`).split('\n').filter(Boolean).map((l) => {
+    const [id, x, y, w, h, ...n] = l.split(' ');
+    return { id: +id, x: +x, y: +y, w: +w, h: +h, name: n.join(' ') };
+  });
 }

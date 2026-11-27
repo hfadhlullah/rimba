@@ -16,6 +16,7 @@ mod favorites;
 mod flyer;
 mod hint;
 mod import;
+mod keymap;
 mod messages;
 mod panel;
 mod platform;

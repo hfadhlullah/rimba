@@ -11,6 +11,7 @@
 // Usage: node g27-box.mjs     (see run.sh; needs `just build`)
 import { mkdtempSync, readFileSync, existsSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { panelRect } from './panel-lib.mjs';
 import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, rustTabs, mainWin, named, boxWin, dbRows, dbExec, seedRows, storeCopy, fakeXdgOpen, screenOfEl, dragBetween, attach, makePng, logText, TMP, results } from './lib.mjs';
 
 const PORT = 8163;
@@ -372,7 +373,7 @@ try {
   await key('ctrl+t', 100); await until(() => named('Rimba command bar'), 'the bar', 5000); await sleep(700);
   const cb = await attach('#cmdbar');
   const emptyBar = await cb.eval(`(() => { const l = document.querySelector('.cmd__list'); return { fits: l.scrollHeight <= l.clientHeight + 1, sh: l.scrollHeight, ch: l.clientHeight, groups: Array.from(document.querySelectorAll('.cmd__group')).map(g => g.textContent), rows: document.querySelectorAll('.cmd__row').length, box: document.querySelectorAll('.cmd__row[data-kind=box]').length }; })()`);
-  const barH = geometry(named('Rimba command bar')).h;
+  const barH = panelRect(named('Rimba command bar'), 'cmd').h; // (a see-through window also holds its shadow margin)
   check('G-15 the empty bar lists the newest saves under "Box" and fits at 800 px without scrolling', emptyBar.fits && barH <= 480 && emptyBar.groups.includes('Box') && emptyBar.box >= 1, `${JSON.stringify(emptyBar)} window ${barH}px of ${win().h} (cap 60% = ${Math.floor(win().h * 0.6)})`);
   await typeText('terracotta'); await sleep(700);
   const fernRows = await cb.eval(`Array.from(document.querySelectorAll('.cmd__row[data-kind=box]')).map(r => r.querySelector('.cmd__t').textContent)`);

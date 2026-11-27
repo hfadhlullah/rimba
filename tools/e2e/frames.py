@@ -3,7 +3,7 @@
 file appears, and reports frames in which a watched rectangle shows an unshaped or white window.
   frames.py <out.json> <stop-file> name:x,y,w,h[:corners] ...
 A region must hold only the page (flat #ff00ff) or the overlay's own painted panel. A frame is
-bad when (a) one of the region's corner pixels (corners = tl,tr,bl,br letters, default all) is
+bad when (a) one of the region's corner pixels (corners = tl,tr,bl,br letters, default all, `none` for no corner test) is
 not the page colour, i.e. the window is shown square, or (b) 25% or more of the sampled points
 are near-white (all channels >= 0xf8), i.e. the empty default background."""
 import json, os, sys, time
@@ -30,7 +30,7 @@ while not os.path.exists(stop):
         why = []
         pos = {'tl': (0, 0), 'tr': (w - 1, 0), 'bl': (0, h - 1), 'br': (w - 1, h - 1)}
         for c in corners.split(','):
-            if c and px(*pos[c]) != MAG:
+            if c in pos and px(*pos[c]) != MAG:
                 why.append('corner ' + c + ' ' + '%02x%02x%02x' % px(*pos[c]))
         pts = white = 0
         for cy in range(2, h, 8):

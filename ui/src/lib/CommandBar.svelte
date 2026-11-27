@@ -19,6 +19,7 @@
   import File from '@lucide/svelte/icons/file';
   import SettingsIcon from '@lucide/svelte/icons/settings';
   import { on, send } from './bridge';
+  import Tooltip from './Tooltip.svelte';
   import type { BoxItemInfo, CmdHit, FavInfo, TabInfo } from './messages';
   import { glyphColor, hostOf } from './glyph';
   import { itemTitle, kindLabel } from './box';
@@ -300,6 +301,9 @@
   // of every answer (its sequence number and whether it was shown).
   const stamp = () => performance.timeOrigin + performance.now();
   const marks = window as unknown as Record<string, unknown>;
+  // Drawn off-screen into a window of Rimba's own (`?osr`): see-through outside the panel, with a
+  // shadow when a compositor runs (Rust sets `glass` and the margins --pm-*).
+  if (location.search.includes('osr')) document.documentElement.classList.add('osr');
 
   function onKey(e: KeyboardEvent) {
     marks.__cmdKeyAt = performance.timeOrigin + e.timeStamp;
@@ -493,6 +497,7 @@
     <div bind:this={foot} hidden></div>
   {/if}
 </div>
+<Tooltip />
 
 {#snippet tile(r: Row, i: number)}
   <div
@@ -551,16 +556,18 @@
      solid panel that fills its window: `--glass-strong` over the desk colour, a hairline and a
      top highlight inside the edge. The window is as tall as the content (Rust sets it). */
   :global(html), :global(body) { background: var(--sidebar-solid); }
+  :global(html.osr), :global(html.osr body) { background: transparent; }
   .cmd {
     position: absolute;
     border-radius: 16px;
-    inset: 0;
+    inset: var(--pm-t, 0px) var(--pm-r, 0px) var(--pm-b, 0px) var(--pm-l, 0px);
     display: flex;
     flex-direction: column;
     padding: var(--s-2);
     background: var(--glass-strong);
     box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-line);
   }
+  :global(html.glass) .cmd { box-shadow: var(--sh-float), inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-line); }
   .cmd__field {
     display: flex;
     align-items: center;

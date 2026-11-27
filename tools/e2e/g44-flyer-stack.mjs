@@ -4,15 +4,14 @@
 //   E2E_SIZE=1280x800 OUT=<dir> tools/e2e/run.sh g44-flyer-stack.mjs     (needs `just build`)
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep, sh, move, cdp, bridge, mainWin, geometry, named, hoverEdge, until, startRimba, stopRimba, check, results, TMP, ROOT } from './lib.mjs';
+import { sleep, sh, move, cdp, bridge, mainWin, geometry, named, hoverEdge, rootStack, until, startRimba, stopRimba, check, results, TMP, ROOT } from './lib.mjs';
 
 const OUT = process.env.OUT || join(ROOT, 'target/e2e-tmp/shots');
 mkdirSync(join(OUT, 'app'), { recursive: true });
 const data = mkdtempSync(join(TMP, 'rimba-g44-'));
 const h = startRimba({ data });
-const stacking = () => (sh('xprop -root _NET_CLIENT_LIST_STACKING').split('#')[1] || '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => parseInt(x, 16));
-const nameOf = (id) => sh(`xdotool getwindowname 0x${id.toString(16)} 2>/dev/null || true`);
-const mapped = (id) => /IsViewable/.test(sh(`xwininfo -id 0x${id.toString(16)} 2>&1 || true`));
+// The stacking order of the top-level windows, the unmanaged panels (sidebar, zone, flyer) included.
+const rimbaNames = () => rootStack().map((w) => w.name).filter((n) => /^Rimba|^Aust/.test(n));
 try {
   await until(() => cdp('#sidebar', '1'), 'sidebar', 30000);
   await sleep(2500);
@@ -31,13 +30,12 @@ try {
   move(px, py); await sleep(150); move(px + 1, py); await sleep(800);
   const fly = named('Rimba flyer');
   check('the flyer window is shown while the tab is carried over the page', !!fly);
-  const rimba = stacking().filter((id) => mapped(id) && /^Rimba|^Aust/.test(nameOf(id)));
-  const names = rimba.map(nameOf);
-  check('the flyer is last (topmost) among Rimba windows in _NET_CLIENT_LIST_STACKING', names.at(-1) === 'Rimba flyer', names.join(' < '));
+  const names = rimbaNames();
+  check('the flyer is last (topmost) among Rimba windows in the stacking order', names.at(-1) === 'Rimba flyer', names.join(' < '));
   // The Save zone mapped after the flyer (or the sidebar re-placed): raise again, still topmost
   await bridge('drop.hide').catch(() => {});
   move(px - 40, py + 20); await sleep(400); move(px, py); await sleep(500);
-  const names2 = stacking().filter((id) => mapped(id) && /^Rimba|^Aust/.test(nameOf(id))).map(nameOf);
+  const names2 = rimbaNames();
   check('still topmost after the Save zone and the sidebar were placed again', names2.at(-1) === 'Rimba flyer', names2.join(' < '));
   sh(`magick import -window root -crop ${g.w}x${g.h}+${g.x}+${g.y} +repage ${join(OUT, 'app', 'tab-out-flyer.png')}`);
   sh('xdotool key Escape'); await sleep(300); sh('xdotool mouseup 1'); await sleep(600);

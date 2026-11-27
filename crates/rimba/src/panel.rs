@@ -28,21 +28,44 @@ pub enum Kind {
     Toast,
     Hint,
     Flyer,
+    Zone,
+    Cmd,
+    Sidebar,
 }
 
 /// The panels that can be drawn off-screen, in the order `RIMBA_PANELS=osr` turns them on.
-const ALL: [Kind; 3] = [Kind::Toast, Kind::Hint, Kind::Flyer];
+const ALL: [Kind; 6] = [
+    Kind::Toast,
+    Kind::Hint,
+    Kind::Flyer,
+    Kind::Zone,
+    Kind::Cmd,
+    Kind::Sidebar,
+];
 
 /// Space around a panel for its shadow, in CSS pixels: `--sh-float` reaches 32 px to the sides
 /// and 56 px below, `--lift-shadow` 30 and 52.
 const MARGIN: i32 = 56;
 
 impl Kind {
+    /// The name in `RIMBA_PANELS=osr:<list>`.
     fn name(self) -> &'static str {
         match self {
             Kind::Toast => "toast",
             Kind::Hint => "hint",
             Kind::Flyer => "flyer",
+            Kind::Zone => "zone",
+            Kind::Cmd => "cmd",
+            Kind::Sidebar => "sidebar",
+        }
+    }
+
+    /// The page's route (`rimba://ui/index.html#<route>`).
+    fn route(self) -> &'static str {
+        match self {
+            Kind::Zone => "dropzone",
+            Kind::Cmd => "cmdbar",
+            k => k.name(),
         }
     }
 
@@ -52,30 +75,65 @@ impl Kind {
             Kind::Toast => "Rimba toast",
             Kind::Hint => "Rimba hint",
             Kind::Flyer => "Rimba flyer",
+            Kind::Zone => "Rimba drop zone",
+            Kind::Cmd => "Rimba command bar",
+            Kind::Sidebar => "Rimba sidebar",
         }
     }
 
     /// Shadow margins (left, top, right, bottom): the hint is flush with the window's right edge,
-    /// so it has none there.
+    /// so it has none there. The sidebar is 8 px inside its tab window: margins that reach the
+    /// tab window's edge on three sides (the shadow is cut there anyway) and room for the shadow
+    /// on its right, so the page's coordinates are the tab window's.
     fn margins(self) -> (i32, i32, i32, i32) {
         match self {
             Kind::Hint => (MARGIN, MARGIN, 0, MARGIN),
+            Kind::Sidebar => (
+                crate::views::SIDE_INSET,
+                crate::views::SIDE_INSET,
+                MARGIN,
+                crate::views::SIDE_INSET,
+            ),
             _ => (MARGIN, MARGIN, MARGIN, MARGIN),
         }
     }
 
     /// Corner radius and corners of the panel's rounded rectangle for a `w` x `h` panel.
-    fn shape(self, h: i32) -> (i32, i32) {
+    fn shape(self, h: i32, flat: bool) -> (i32, i32) {
         match self {
             Kind::Toast => (h / 2, ALL_CORNERS),
             Kind::Hint => (16, LEFT_CORNERS),
             Kind::Flyer => (8, ALL_CORNERS),
+            Kind::Zone | Kind::Cmd => (16, ALL_CORNERS),
+            Kind::Sidebar => (if flat { 0 } else { 16 }, ALL_CORNERS),
         }
     }
 
     /// Whether the panel takes the pointer. The flyer follows the pointer and lets it through.
     fn takes_pointer(self) -> bool {
         self != Kind::Flyer
+    }
+
+    /// Whether the panel takes the keyboard (and the input method).
+    fn keys(self) -> bool {
+        matches!(self, Kind::Cmd | Kind::Sidebar)
+    }
+
+    /// Whether the panel is a target for drags from other windows.
+    fn dnd(self) -> bool {
+        matches!(self, Kind::Zone | Kind::Sidebar)
+    }
+
+    /// Not managed by the window manager: it cannot move, resize, frame or restack the panel, so
+    /// the panel is always exactly where Rimba puts it (the sidebar sticks to its window; the
+    /// flyer is above everything; a drag started in a page finds only such windows as targets).
+    fn unmanaged(self) -> bool {
+        matches!(self, Kind::Sidebar | Kind::Flyer | Kind::Zone)
+    }
+
+    /// Whether the panel moves with its window drawn once (the sidebar's slide).
+    fn slides(self) -> bool {
+        self == Kind::Sidebar
     }
 
     fn index(self) -> usize {
@@ -131,6 +189,25 @@ struct Inner {
     last_bounding: RefCell<Vec<x11_dl::xlib::XRectangle>>,
     css: Cell<(bool, i32)>,
     cm: Cell<(bool, Option<Instant>)>,
+    /// Flat on the window colour (the pinned sidebar): square, no shadow.
+    flat: Cell<bool>,
+    /// The window's top left on screen, in pixels (CEF's screen coordinates).
+    origin: Cell<(i32, i32)>,
+    /// The panel's own box inside its window (the window less the shadow margin), in pixels.
+    inner_box: Cell<(i32, i32, i32, i32)>,
+    /// What part of the window is drawn (the tab window's clip), window pixels.
+    vis: Cell<(i32, i32, i32, i32)>,
+    /// The last frame (premultiplied BGRA), for a panel that slides: what a newly uncovered part
+    /// of the window is drawn from, without asking the page for a new frame.
+    cache: RefCell<(Vec<u8>, i32, i32)>,
+    /// The drag over the window: its data, whether it entered the page, where it was last, who
+    /// is dragging, and whether the page takes a drop (from `update_drag_cursor`).
+    dnd: RefCell<Option<DragData>>,
+    dnd_entered: Cell<bool>,
+    dnd_last: Cell<(i32, i32)>,
+    dnd_src: Cell<u64>,
+    dnd_accept: Cell<bool>,
+    focused: Cell<bool>,
 }
 
 thread_local! {
@@ -174,6 +251,17 @@ pub fn create(kind: Kind) {
             last_bounding: RefCell::new(Vec::new()),
             css: Cell::new((false, -1)),
             cm: Cell::new((false, None)),
+            flat: Cell::new(false),
+            origin: Cell::new((0, 0)),
+            inner_box: Cell::new((0, 0, 0, 0)),
+            vis: Cell::new((0, 0, 0, 0)),
+            cache: RefCell::new((Vec::new(), 0, 0)),
+            dnd: RefCell::new(None),
+            dnd_entered: Cell::new(false),
+            dnd_last: Cell::new((0, 0)),
+            dnd_src: Cell::new(0),
+            dnd_accept: Cell::new(true),
+            focused: Cell::new(false),
         }))
     });
     let mut client = PanelClient::new(kind);
@@ -188,7 +276,7 @@ pub fn create(kind: Kind) {
         "{}://{}/index.html?osr#{}",
         crate::scheme::SCHEME,
         crate::scheme::HOST,
-        kind.name()
+        kind.route()
     );
     let ok = browser_host_create_browser(
         Some(&info),
@@ -273,6 +361,22 @@ pub fn show(
     true
 }
 
+/// Show the panel, or just move it when it already is shown (no new frame is asked for).
+pub fn present(
+    kind: Kind,
+    rect: (i32, i32, i32, i32),
+    parent: u64,
+    clip: (i32, i32, i32, i32),
+) -> bool {
+    match inner(kind) {
+        Some(i) if i.shown.get() => {
+            i.parent.set(parent);
+            layout(&i, rect, clip)
+        }
+        _ => show(kind, rect, parent, clip),
+    }
+}
+
 /// Move and resize a panel that is shown (or about to be).
 pub fn place(kind: Kind, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32)) {
     if let Some(i) = inner(kind) {
@@ -296,6 +400,48 @@ fn composited_now(i: &Rc<Inner>) -> bool {
     let now = xsurface::composited();
     i.cm.set((now, Some(Instant::now())));
     now
+}
+
+/// `rects` cut to the box `vis` (x0, y0, x1, y1): what is left of each, none for what is outside.
+fn clip_rects(
+    rects: &[x11_dl::xlib::XRectangle],
+    vis: (i32, i32, i32, i32),
+) -> Vec<x11_dl::xlib::XRectangle> {
+    rects
+        .iter()
+        .filter_map(|r| {
+            let (x0, y0) = ((r.x as i32).max(vis.0), (r.y as i32).max(vis.1));
+            let (x1, y1) = (
+                (r.x as i32 + r.width as i32).min(vis.2),
+                (r.y as i32 + r.height as i32).min(vis.3),
+            );
+            (x1 > x0 && y1 > y0).then_some(x11_dl::xlib::XRectangle {
+                x: x0 as i16,
+                y: y0 as i16,
+                width: (x1 - x0) as u16,
+                height: (y1 - y0) as u16,
+            })
+        })
+        .collect()
+}
+
+/// The panel is flat on the window colour (the pinned sidebar) or a rounded panel again.
+pub fn set_flat(kind: Kind, flat: bool) {
+    if let Some(i) = inner(kind) {
+        i.flat.set(flat);
+    }
+}
+
+/// How far the page's coordinates are from the panel's own top left, in CSS pixels (the shadow
+/// margin of a composited window), so a rectangle the page reports can be made the panel's.
+pub fn page_shift(kind: Kind) -> (i32, i32) {
+    match inner(kind) {
+        Some(i) if i.composited.get() => {
+            let m = kind.margins();
+            (m.0, m.1)
+        }
+        _ => (0, 0),
+    }
 }
 
 fn layout(i: &Rc<Inner>, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32)) -> bool {
@@ -334,7 +480,9 @@ fn layout(i: &Rc<Inner>, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32))
             w,
             h,
             focusable: false,
-            override_redirect: std::env::var_os("RIMBA_PANEL_OR").is_some(),
+            override_redirect: i.kind.unmanaged() || std::env::var_os("RIMBA_PANEL_OR").is_some(),
+            keys: i.kind.keys(),
+            dnd: i.kind.dnd(),
         };
         let Some(xid) = xsurface::create(&spec) else {
             eprintln!("[panel] cannot create the {} window", i.kind.name());
@@ -343,7 +491,9 @@ fn layout(i: &Rc<Inner>, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32))
         i.xid.set(xid);
         i.composited.set(composited);
         i.mapped.set(false);
-    } else {
+        // The cached frame belongs to the old window.
+        *i.cache.borrow_mut() = (Vec::new(), 0, 0);
+    } else if !i.kind.unmanaged() {
         xsurface::set_transient(i.xid.get(), i.parent.get());
     }
     let xid = i.xid.get();
@@ -351,47 +501,83 @@ fn layout(i: &Rc<Inner>, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32))
     i.rect.set(rect);
     i.scale.set(scale);
     i.win.set((w, h));
+    i.origin.set((x, y));
+    i.inner_box.set((ml_px, mt_px, rect.2, rect.3));
     i.view.set((
         ((w as f32 / scale).round() as i32).max(1),
         ((h as f32 / scale).round() as i32).max(1),
     ));
     xsurface::place(xid, x, y, w, h, !i.mapped.get());
-    // What takes the pointer (composited) or what is drawn at all (not): the panel's rounded
-    // rectangle. In the shadow margin the pointer reaches the page behind.
-    let (radius, corners) = i.kind.shape(rect.3);
+    // The part of the window inside the tab window: nothing is ever drawn outside it.
+    let vis = (
+        (clip.0 - x).max(0),
+        (clip.1 - y).max(0),
+        (clip.0 + clip.2 - x).min(w),
+        (clip.1 + clip.3 - y).min(h),
+    );
+    // The panel's rounded rectangle, in window coordinates, cut to the visible part.
+    let (radius, corners) = i.kind.shape(rect.3, i.flat.get());
     let mut rects = crate::platform::shape_rects(rect.2, rect.3, radius, corners, 0);
+    for r in rects.iter_mut() {
+        r.x += ml_px as i16;
+        r.y += mt_px as i16;
+    }
+    let mut rects = clip_rects(&rects, vis);
+    let fresh = !i.mapped.get();
     if composited {
-        for r in rects.iter_mut() {
-            r.x += ml_px as i16;
-            r.y += mt_px as i16;
+        // What takes the pointer: the panel's rounded rectangle only (in the shadow margin the
+        // pointer reaches the page behind). What is drawn: the visible part of the window.
+        let mut input = if i.kind.takes_pointer() {
+            rects.clone()
+        } else {
+            Vec::new()
+        };
+        if *i.input.borrow() != input || fresh {
+            *i.input.borrow_mut() = input.clone();
+            xsurface::set_shape(xid, false, &mut input);
         }
-        if !i.kind.takes_pointer() {
-            rects.clear();
-        }
-        let changed = *i.input.borrow() != rects;
-        if changed || !i.mapped.get() {
-            *i.input.borrow_mut() = rects.clone();
-            xsurface::set_shape(xid, false, &mut rects);
-        }
-        // What is drawn: the window, less what lies outside the tab window.
-        let (cx0, cy0) = ((clip.0 - x).max(0), (clip.1 - y).max(0));
-        let (cx1, cy1) = ((clip.0 + clip.2 - x).min(w), (clip.1 + clip.3 - y).min(h));
         let mut visible = vec![x11_dl::xlib::XRectangle {
-            x: cx0 as i16,
-            y: cy0 as i16,
-            width: (cx1 - cx0).max(1) as u16,
-            height: (cy1 - cy0).max(1) as u16,
+            x: vis.0 as i16,
+            y: vis.1 as i16,
+            width: (vis.2 - vis.0).max(1) as u16,
+            height: (vis.3 - vis.1).max(1) as u16,
         }];
-        if *i.last_bounding.borrow() != visible || !i.mapped.get() {
+        if *i.last_bounding.borrow() != visible || fresh {
             *i.last_bounding.borrow_mut() = visible.clone();
             xsurface::set_shape(xid, true, &mut visible);
         }
-    } else if *i.last_bounding.borrow() != rects || !i.mapped.get() {
+    } else if *i.last_bounding.borrow() != rects || fresh {
+        *i.input.borrow_mut() = if i.kind.takes_pointer() {
+            rects.clone()
+        } else {
+            Vec::new()
+        };
         *i.last_bounding.borrow_mut() = rects.clone();
         xsurface::set_shape(xid, true, &mut rects);
         if !i.kind.takes_pointer() {
             xsurface::set_shape(xid, false, &mut []);
         }
+    }
+    // A panel that slides draws what its move uncovered from the frame it already has.
+    let old = i.vis.replace(vis);
+    if i.kind.slides() && old != vis && i.mapped.get() {
+        let mut strips: Vec<(i32, i32, i32, i32)> = Vec::new();
+        if old.1 != vis.1 || old.3 != vis.3 || old.2 <= old.0 {
+            strips.push((vis.0, vis.1, vis.2 - vis.0, vis.3 - vis.1));
+        } else {
+            if vis.0 < old.0 {
+                strips.push((vis.0, vis.1, old.0.min(vis.2) - vis.0, vis.3 - vis.1));
+            }
+            if vis.2 > old.2 {
+                strips.push((
+                    old.2.max(vis.0),
+                    vis.1,
+                    vis.2 - old.2.max(vis.0),
+                    vis.3 - vis.1,
+                ));
+            }
+        }
+        put_cached(i, &strips);
     }
     if size_changed {
         if let Some(host) = i.browser.borrow().as_ref().and_then(|b| b.host()) {
@@ -403,7 +589,7 @@ fn layout(i: &Rc<Inner>, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32))
     if i.css.get() != (composited, (scale * 100.0) as i32) {
         i.css.set((composited, (scale * 100.0) as i32));
         let code = format!(
-            "(()=>{{const r=document.documentElement;r.classList.toggle('glass',{composited});const s=r.style;s.setProperty('--pm-l','{ml}px');s.setProperty('--pm-t','{mt}px');s.setProperty('--pm-r','{mr}px');s.setProperty('--pm-b','{mb}px')}})()"
+            "(()=>{{const r=document.documentElement;r.classList.toggle('glass',{composited});const s=r.style;s.setProperty('--pm-l','{ml}px');s.setProperty('--pm-t','{mt}px');s.setProperty('--pm-r','{mr}px');s.setProperty('--pm-b','{mb}px');window.__origin=-{ml}}})()"
         );
         if let Some(frame) = i.browser.borrow().as_ref().and_then(|b| b.main_frame()) {
             frame.execute_java_script(Some(&CefString::from(code.as_str())), None, 0);
@@ -412,10 +598,60 @@ fn layout(i: &Rc<Inner>, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32))
     true
 }
 
+/// Draw `rects` (window pixels) again from the cached frame.
+fn put_cached(i: &Rc<Inner>, rects: &[(i32, i32, i32, i32)]) {
+    let cache = i.cache.borrow();
+    if cache.0.is_empty() || rects.is_empty() || i.xid.get() == 0 {
+        return;
+    }
+    let backdrop = crate::views::surface_color() & 0x00ff_ffff;
+    xsurface::put(
+        i.xid.get(),
+        i.composited.get(),
+        backdrop,
+        &cache.0,
+        cache.1,
+        cache.2,
+        rects,
+    );
+}
+
+thread_local! {
+    /// Run when the panel's window is on screen (its first frame was drawn).
+    static AFTER_MAP: RefCell<Vec<(Kind, Box<dyn FnOnce()>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Run `f` once the panel's window is mapped (now, when it already is).
+pub fn when_mapped(kind: Kind, f: impl FnOnce() + 'static) {
+    if inner(kind).is_some_and(|i| i.mapped.get()) {
+        f();
+    } else {
+        AFTER_MAP.with(|a| a.borrow_mut().push((kind, Box::new(f))));
+    }
+}
+
 fn map_now(i: &Rc<Inner>) {
     if i.xid.get() != 0 && !i.mapped.get() {
+        // An override-redirect window maps at the top of the screen: never while its tab window
+        // is not on screen, and straight back under any other application's window.
+        let stacked = i.kind.unmanaged() && i.kind != Kind::Flyer;
+        if stacked && i.parent.get() != 0 && !xsurface::viewable(i.parent.get()) {
+            return;
+        }
         xsurface::map(i.xid.get());
         i.mapped.set(true);
+        if stacked {
+            xsurface::raise_above(i.xid.get(), i.parent.get());
+        }
+        let ready: Vec<_> = AFTER_MAP.with(|a| {
+            let mut a = a.borrow_mut();
+            let (mine, rest): (Vec<_>, Vec<_>) = a.drain(..).partition(|(k, _)| *k == i.kind);
+            *a = rest;
+            mine
+        });
+        for (_, f) in ready {
+            f();
+        }
         if debug() {
             if let Some(t) = i.shown_at.get() {
                 eprintln!(
@@ -431,6 +667,7 @@ fn map_now(i: &Rc<Inner>) {
 pub fn hide(kind: Kind) {
     let Some(i) = inner(kind) else { return };
     i.shown.set(false);
+    let had_keys = i.focused.replace(false);
     i.generation.set(i.generation.get().wrapping_add(1));
     if i.mapped.get() {
         xsurface::unmap(i.xid.get());
@@ -439,6 +676,12 @@ pub fn hide(kind: Kind) {
     // A hidden page stops drawing: nothing runs while no panel is on screen.
     if let Some(host) = i.browser.borrow().as_ref().and_then(|b| b.host()) {
         host.was_hidden(1);
+    }
+    // The keyboard was in the panel: unmapped, it falls to the root window.
+    if had_keys {
+        // Later, not now: the caller may hold the UI state, which the refocus reads.
+        crate::bridge::post_ui(crate::tabs::refocus);
+        crate::bridge::post_ui_delayed(80, crate::tabs::refocus);
     }
 }
 
@@ -450,7 +693,13 @@ pub fn rect(kind: Kind) -> Option<(i32, i32, i32, i32)> {
 pub fn raise(kind: Kind) {
     if let Some(i) = inner(kind) {
         if i.mapped.get() {
-            xsurface::raise(i.xid.get());
+            if kind.unmanaged() && kind != Kind::Flyer {
+                xsurface::raise_above(i.xid.get(), i.parent.get());
+            } else {
+                // The window manager keeps a managed transient above its parent; the flyer is
+                // held by the user and goes above all.
+                xsurface::raise(i.xid.get());
+            }
         }
     }
 }
@@ -469,6 +718,16 @@ pub fn set_parent(parent: u64) {
 
 /// Close the browsers and windows (at quit).
 pub fn close_all() {
+    CORNERS.with(|c| {
+        let mut c = c.borrow_mut();
+        for x in c.xids.iter_mut() {
+            if *x != 0 {
+                xsurface::destroy(*x);
+                *x = 0;
+            }
+        }
+        c.mapped = false;
+    });
     let all: Vec<Rc<Inner>> = PANELS.with(|p| p.borrow_mut().drain(..).collect());
     for i in all {
         if i.xid.get() != 0 {
@@ -498,6 +757,12 @@ fn modifiers(state: u32) -> u32 {
     if state & 8 != 0 {
         m |= 8; // alt
     }
+    if state & 0x10 != 0 {
+        m |= 256; // num lock
+    }
+    if state & 0x80 != 0 {
+        m |= 4096; // altgr
+    }
     if state & 256 != 0 {
         m |= 16; // left button
     }
@@ -510,17 +775,188 @@ fn modifiers(state: u32) -> u32 {
     m
 }
 
+fn ops() -> DragOperationsMask {
+    DragOperationsMask::from(sys::cef_drag_operations_mask_t::DRAG_OPERATION_EVERY)
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut k = 0;
+    while k < b.len() {
+        if b[k] == b'%' && k + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[k + 1..k + 3], 16) {
+                out.push(v);
+                k += 3;
+                continue;
+            }
+        }
+        out.push(b[k]);
+        k += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+/// CEF's drag data from what the drag carries: files by their paths, a link, text, html.
+fn build_drag(d: &xsurface::DndData) -> Option<DragData> {
+    let dd = drag_data_create()?;
+    let mut link: Option<String> = None;
+    let mut title = String::new();
+    for l in d
+        .uris
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        if let Some(rest) = l.strip_prefix("file://") {
+            // file://host/path or file:///path
+            let path = if rest.starts_with('/') {
+                rest
+            } else {
+                rest.find('/').map_or("", |k| &rest[k..])
+            };
+            let path = percent_decode(path);
+            let name = path.rsplit('/').next().unwrap_or("").to_string();
+            dd.add_file(
+                Some(&CefString::from(path.as_str())),
+                Some(&CefString::from(name.as_str())),
+            );
+        } else if link.is_none() {
+            link = Some(l.to_string());
+        }
+    }
+    if link.is_none() {
+        let mut lines = d.moz.lines();
+        if let Some(u) = lines.next().map(str::trim).filter(|u| !u.is_empty()) {
+            link = Some(u.to_string());
+            title = lines.next().unwrap_or("").trim().to_string();
+        }
+    }
+    if let Some(u) = &link {
+        dd.set_link_url(Some(&CefString::from(u.as_str())));
+        if !title.is_empty() {
+            dd.set_link_title(Some(&CefString::from(title.as_str())));
+        }
+    }
+    if !d.html.is_empty() {
+        dd.set_fragment_html(Some(&CefString::from(d.html.as_str())));
+    }
+    if !d.text.is_empty() {
+        dd.set_fragment_text(Some(&CefString::from(d.text.as_str())));
+    }
+    Some(dd)
+}
+
+/// A key went down or up in a panel: the events CEF wants (a raw key, then the characters).
+fn send_key(host: &BrowserHost, keycode: u32, state: u32, press: bool, keysym: u64, text: &str) {
+    let mods = modifiers(state) & !(16 | 32 | 64);
+    let code = crate::keymap::windows_key_code(keysym);
+    let mut ev = KeyEvent {
+        type_: if press {
+            KeyEventType::RAWKEYDOWN
+        } else {
+            KeyEventType::KEYUP
+        },
+        modifiers: mods,
+        windows_key_code: code,
+        native_key_code: keycode as i32,
+        is_system_key: (mods & 8 != 0 && mods & 4096 == 0) as i32,
+        ..Default::default()
+    };
+    if (0xffb0..=0xffb9).contains(&keysym) {
+        ev.modifiers |= 512;
+    }
+    host.send_key_event(Some(&ev));
+    // Characters for what the key types; not for a shortcut (Ctrl or Alt held, no AltGr).
+    let shortcut = mods & 4 != 0 || (mods & 8 != 0 && mods & 4096 == 0);
+    if press && !shortcut {
+        for c in text
+            .chars()
+            .filter(|c| *c >= ' ' && *c != '\u{7f}' || *c == '\r')
+        {
+            let mut units = [0u16; 2];
+            for u in c.encode_utf16(&mut units) {
+                let ch = KeyEvent {
+                    type_: KeyEventType::CHAR,
+                    modifiers: mods,
+                    windows_key_code: if c.is_ascii() { *u as i32 } else { 0 },
+                    native_key_code: keycode as i32,
+                    character: *u,
+                    unmodified_character: *u,
+                    ..Default::default()
+                };
+                host.send_key_event(Some(&ch));
+            }
+        }
+    }
+}
+
+/// A window manager raises a tab window when it is clicked, over the panels it does not manage:
+/// they go back above it (the flyer above all).
+fn restack() {
+    let all: Vec<Rc<Inner>> = PANELS.with(|p| p.borrow().clone());
+    for i in all.iter().filter(|i| i.kind.unmanaged() && i.mapped.get()) {
+        if i.kind != Kind::Flyer && xsurface::is_below(i.xid.get(), i.parent.get()) {
+            xsurface::raise_above(i.xid.get(), i.parent.get());
+        }
+    }
+    if let Some(f) = all.iter().find(|i| i.kind == Kind::Flyer && i.mapped.get()) {
+        xsurface::raise(f.xid.get());
+    }
+}
+
+/// Give the keyboard to the panel (the command bar opened, the sidebar's find box). A window
+/// manager maps a window a moment after it is asked to, so the attempt is repeated until the
+/// window has it.
+pub fn focus(kind: Kind) {
+    let Some(i) = inner(kind) else { return };
+    if let Some(host) = i.browser.borrow().as_ref().and_then(|b| b.host()) {
+        host.set_focus(1);
+    }
+    try_focus(kind, 0);
+}
+
+fn try_focus(kind: Kind, n: usize) {
+    let Some(i) = inner(kind) else { return };
+    // Never take the keyboard from another application.
+    if !i.shown.get() || i.focused.get() || crate::platform::foreign_active() {
+        return;
+    }
+    if i.mapped.get() {
+        if kind.unmanaged() {
+            xsurface::focus(i.xid.get());
+        } else {
+            xsurface::activate(i.xid.get());
+        }
+    }
+    if let Some(ms) = [30, 80, 200, 500].get(n) {
+        crate::bridge::post_ui_delayed(*ms, move || try_focus(kind, n + 1));
+    }
+}
+
 /// The pointer did something in one of the windows (called on the UI thread).
 pub fn x_event(ev: Ev) {
+    if matches!(ev, Ev::Restack) {
+        restack();
+        return;
+    }
     if corner_event(&ev) {
         return;
     }
-    let xid = match ev {
+    let xid = match &ev {
         Ev::Button { xid, .. }
         | Ev::Motion { xid, .. }
         | Ev::Crossing { xid, .. }
         | Ev::Expose { xid }
-        | Ev::Reparent { xid } => xid,
+        | Ev::Reparent { xid }
+        | Ev::Key { xid, .. }
+        | Ev::Focus { xid, .. }
+        | Ev::DndEnter { xid, .. }
+        | Ev::DndPos { xid, .. }
+        | Ev::DndLeave { xid }
+        | Ev::DndDrop { xid, .. }
+        | Ev::Configured { xid, .. } => *xid,
+        Ev::Restack => return,
     };
     let Some(i) = by_xid(xid) else { return };
     let Some(host) = i.browser.borrow().as_ref().and_then(|b| b.host()) else {
@@ -533,7 +969,15 @@ pub fn x_event(ev: Ev) {
         modifiers: modifiers(state),
     };
     match ev {
-        Ev::Expose { .. } => host.invalidate(PaintElementType::VIEW),
+        Ev::Expose { .. } => {
+            if i.kind.slides() && !i.cache.borrow().0.is_empty() {
+                // Drawn again from the frame we have (a slide exposes a lot).
+                let (w, h) = i.win.get();
+                put_cached(&i, &[(0, 0, w, h)]);
+            } else {
+                host.invalidate(PaintElementType::VIEW);
+            }
+        }
         Ev::Reparent { .. } => {
             // Without a compositor the pointer shape is the default (the whole window), except
             // for a panel the pointer passes through.
@@ -557,6 +1001,11 @@ pub fn x_event(ev: Ev) {
             ..
         } => match button {
             1..=3 => {
+                // A click on a panel that takes the keyboard gives it the keyboard (an unmanaged
+                // window gets no offer from the window manager).
+                if press && i.kind.keys() && i.kind.unmanaged() && !i.focused.get() {
+                    xsurface::focus(xid);
+                }
                 let kind = match button {
                     1 => MouseButtonType::LEFT,
                     2 => MouseButtonType::MIDDLE,
@@ -590,6 +1039,103 @@ pub fn x_event(ev: Ev) {
             }
             _ => {}
         },
+        Ev::Focus { focus, .. } => {
+            if i.kind.keys() {
+                i.focused.set(focus);
+                host.set_focus(focus as i32);
+                xsurface::ime_focus(xid, focus);
+            }
+        }
+        Ev::Key {
+            keycode,
+            state,
+            press,
+            keysym,
+            text,
+            commit,
+            ..
+        } => {
+            if !i.kind.keys() {
+                return;
+            }
+            if commit {
+                if !text.is_empty() {
+                    let range = Range {
+                        from: u32::MAX,
+                        to: u32::MAX,
+                    };
+                    host.ime_commit_text(Some(&CefString::from(text.as_str())), Some(&range), 0);
+                }
+                return;
+            }
+            send_key(&host, keycode, state, press, keysym, &text);
+        }
+        Ev::DndEnter { src, data, .. } => {
+            if std::env::var_os("RIMBA_DEBUG_DND").is_some() {
+                eprintln!("[xdnd] enter {} data {:?}", i.kind.name(), data);
+            }
+            if i.dnd_entered.replace(false) {
+                // The data came late (at the drop): the drag enters again, with it.
+                host.drag_target_drag_leave();
+            }
+            let dd = build_drag(&data);
+            if let Some(d) = &dd {
+                crate::drop::remember_files(d);
+            }
+            *i.dnd.borrow_mut() = dd;
+            i.dnd_entered.set(false);
+            i.dnd_accept.set(true);
+            i.dnd_src.set(src);
+        }
+        Ev::DndPos { src, x, y, .. } => {
+            // In the shadow margin the window is not a target: only the panel itself is.
+            let (bx, by, bw, bh) = i.inner_box.get();
+            let inside = x >= bx && y >= by && x < bx + bw && y < by + bh;
+            if !inside {
+                if i.dnd_entered.replace(false) {
+                    host.drag_target_drag_leave();
+                }
+                xsurface::dnd_status(xid, src, false);
+                return;
+            }
+            let e = at(x, y, 0);
+            if !i.dnd_entered.replace(true) {
+                if let Some(d) = i.dnd.borrow_mut().as_mut() {
+                    host.drag_target_drag_enter(Some(d), Some(&e), ops());
+                }
+            }
+            host.drag_target_drag_over(Some(&e), ops());
+            i.dnd_last.set((x, y));
+            xsurface::dnd_status(xid, src, i.dnd_accept.get());
+        }
+        Ev::Restack => {}
+        Ev::Configured { x, y, w, h, .. } => {
+            // Something else moved or resized the window (a window manager's gesture, a tool):
+            // a panel belongs exactly where Rimba put it.
+            let (ex, ey) = i.origin.get();
+            let (ew, eh) = i.win.get();
+            if i.mapped.get() && i.kind.unmanaged() && (x, y, w, h) != (ex, ey, ew, eh) {
+                xsurface::place(xid, ex, ey, ew, eh, false);
+            }
+        }
+        Ev::DndLeave { .. } => {
+            if i.dnd_entered.replace(false) {
+                host.drag_target_drag_leave();
+            }
+            *i.dnd.borrow_mut() = None;
+        }
+        Ev::DndDrop { src, .. } => {
+            if std::env::var_os("RIMBA_DEBUG_DND").is_some() {
+                eprintln!("[xdnd] drop {}", i.kind.name());
+            }
+            let took = i.dnd_entered.replace(false);
+            if took {
+                let (x, y) = i.dnd_last.get();
+                host.drag_target_drop(Some(&at(x, y, 0)));
+            }
+            xsurface::dnd_finished(xid, src, took);
+            *i.dnd.borrow_mut() = None;
+        }
     }
 }
 
@@ -605,6 +1151,13 @@ wrap_client! {
         fn render_handler(&self) -> Option<RenderHandler> { Some(PanelRender::new(self.kind)) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(PanelDisplay::new(self.kind)) }
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(PanelNoMenu::new()) }
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> {
+            match self.kind {
+                Kind::Cmd => Some(crate::views::CmdKeyboardHandler::new()),
+                Kind::Sidebar => Some(crate::views::ShortcutKeyboardHandler::new()),
+                _ => None,
+            }
+        }
     }
 }
 
@@ -684,6 +1237,52 @@ wrap_render_handler! {
             1
         }
 
+        fn screen_point(
+            &self,
+            _browser: Option<&mut Browser>,
+            view_x: i32,
+            view_y: i32,
+            screen_x: Option<&mut i32>,
+            screen_y: Option<&mut i32>,
+        ) -> i32 {
+            // The page's screenX/screenY (a window drag, a tab dragged out) are real screen pixels.
+            let Some(i) = inner(self.kind) else { return 0 };
+            let (ox, oy) = i.origin.get();
+            let s = i.scale.get();
+            if let (Some(x), Some(y)) = (screen_x, screen_y) {
+                *x = ox + (view_x as f32 * s).round() as i32;
+                *y = oy + (view_y as f32 * s).round() as i32;
+                return 1;
+            }
+            0
+        }
+
+        fn on_ime_composition_range_changed(
+            &self,
+            _browser: Option<&mut Browser>,
+            _selected_range: Option<&Range>,
+            character_bounds: Option<&[Rect]>,
+        ) {
+            // The input method puts its candidates at the caret: below the last character.
+            let (Some(i), Some(b)) = (inner(self.kind), character_bounds.and_then(|b| b.last())) else {
+                return;
+            };
+            if i.xid.get() != 0 {
+                let s = i.scale.get();
+                xsurface::set_ime_spot(
+                    i.xid.get(),
+                    ((b.x + b.width) as f32 * s) as i32,
+                    ((b.y + b.height) as f32 * s) as i32,
+                );
+            }
+        }
+
+        fn update_drag_cursor(&self, _browser: Option<&mut Browser>, operation: DragOperationsMask) {
+            if let Some(i) = inner(self.kind) {
+                i.dnd_accept.set(operation != DragOperationsMask::from(sys::cef_drag_operations_mask_t::DRAG_OPERATION_NONE));
+            }
+        }
+
         fn on_paint(
             &self,
             _browser: Option<&mut Browser>,
@@ -707,6 +1306,23 @@ wrap_render_handler! {
             }
             let started = Instant::now();
             let frame = unsafe { std::slice::from_raw_parts(buffer, (width * height * 4) as usize) };
+            if self.kind.slides() {
+                // Keep the frame: the slide draws newly uncovered parts from it.
+                let mut c = i.cache.borrow_mut();
+                if c.1 != width || c.2 != height || c.0.len() != frame.len() {
+                    *c = (frame.to_vec(), width, height);
+                } else if let Some(r) = dirty_rects.filter(|r| !r.is_empty()) {
+                    for d in r {
+                        let (x0, x1) = (d.x.max(0) as usize, ((d.x + d.width).min(width)).max(0) as usize);
+                        for row in d.y.max(0)..(d.y + d.height).min(height) {
+                            let o = (row * width) as usize * 4;
+                            c.0[o + x0 * 4..o + x1 * 4].copy_from_slice(&frame[o + x0 * 4..o + x1 * 4]);
+                        }
+                    }
+                } else {
+                    c.0.copy_from_slice(frame);
+                }
+            }
             let rects: Vec<(i32, i32, i32, i32)> = match dirty_rects {
                 Some(r) if !r.is_empty() => r.iter().map(|r| (r.x, r.y, r.width, r.height)).collect(),
                 _ => vec![(0, 0, width, height)],
@@ -737,6 +1353,21 @@ wrap_display_handler! {
     }
 
     impl DisplayHandler {
+        fn on_tooltip(&self, _browser: Option<&mut Browser>, text: Option<&mut CefString>) -> i32 {
+            // No native tooltip window off-screen: the page draws it (Tooltip.svelte).
+            let t = text.map(|t| t.to_string()).unwrap_or_default();
+            if t.is_empty() {
+                emit(self.kind, "tooltip.hide", "{}");
+            } else {
+                emit(
+                    self.kind,
+                    "tooltip.show",
+                    &crate::messages::to_json(&crate::messages::TooltipShow { text: t }),
+                );
+            }
+            1
+        }
+
         fn on_cursor_change(
             &self,
             _browser: Option<&mut Browser>,
@@ -899,6 +1530,8 @@ pub fn show_corners(rect: (i32, i32, i32, i32), parent: u64, color: u32) {
                     h: r,
                     focusable: false,
                     override_redirect: false,
+                    keys: false,
+                    dnd: false,
                 };
                 if let Some(x) = xsurface::create(&spec) {
                     c.xids[k] = x;
@@ -949,6 +1582,10 @@ pub fn hide_corners() {
 
 /// Above every other window of Rimba (the Box covers the card, corners included).
 pub fn raise_corners() {
+    // A raise to the top while another app is in front would put the corners over it.
+    if crate::platform::foreign_active() {
+        return;
+    }
     CORNERS.with(|c| {
         let c = c.borrow();
         if c.mapped {

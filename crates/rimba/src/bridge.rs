@@ -146,7 +146,8 @@ fn dispatch(cmd: &str, query: &str) {
                     .and_then(|v| v.parse::<i32>().ok())
                     .unwrap_or(0)
             };
-            views::with_ui(|ui| ui.shelf_slot = Some((n("x"), n("y"), n("w"), n("h"))));
+            let (dx, dy) = crate::panel::page_shift(crate::panel::Kind::Sidebar);
+            views::with_ui(|ui| ui.shelf_slot = Some((n("x") - dx, n("y") - dy, n("w"), n("h"))));
         }
         // A drag started in the sidebar is on: Esc (which goes to the page's window) cancels it.
         "drag.hold" => {
@@ -159,7 +160,8 @@ fn dispatch(cmd: &str, query: &str) {
                     .and_then(|v| v.parse::<i32>().ok())
                     .unwrap_or(0)
             };
-            views::with_ui(|ui| ui.tabs_rect = Some((n("x"), n("y"), n("w"), n("h"))));
+            let (dx, dy) = crate::panel::page_shift(crate::panel::Kind::Sidebar);
+            views::with_ui(|ui| ui.tabs_rect = Some((n("x") - dx, n("y") - dy, n("w"), n("h"))));
         }
         "ui.dark" => {
             let reduce = param(query, "reduce").as_deref() == Some("1");
@@ -195,6 +197,7 @@ fn dispatch(cmd: &str, query: &str) {
             }
         }
         "drop.ready" => views::drop_ready(),
+        "drop.show" => views::set_drop_visible(true),
         "drop.hide" => views::set_drop_visible(false),
         "drop.item" => crate::drop::received(
             &param(query, "kind").unwrap_or_default(),
