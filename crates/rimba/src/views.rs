@@ -15,7 +15,9 @@ use std::sync::{Arc, OnceLock};
 
 use rimba_adblock::Blocker;
 
-pub const HOTSPOT: i32 = 6;
+/// How far in from the window's left edge the pointer reveals the hidden sidebar (after the
+/// "Sidebar reveal" delay). 6 px was too hard to hit (user, 2026-11-27).
+pub const HOTSPOT: i32 = 16;
 pub const DROP_W: i32 = 120;
 const DROP_INSET: i32 = 8;
 const CMD_W: i32 = 640;
@@ -1495,7 +1497,7 @@ pub fn sidebar_ready() {
 }
 
 // The hidden sidebar shows nothing at the left edge (design rule). Its overlay is invisible
-// while hidden and the pointer reaching the window's left 6 px is polled for.
+// while hidden and the pointer reaching the window's left HOTSPOT px is polled for.
 wrap_task! {
     struct EdgePoll;
 
