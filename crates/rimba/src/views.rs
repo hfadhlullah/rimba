@@ -117,8 +117,8 @@ pub fn blocker() -> Option<Arc<Blocker>> {
     BLOCKER.read().ok().and_then(|b| b.clone())
 }
 
-/// Load EasyList / EasyPrivacy from `~/.local/share/rimba/filters/*.txt` (see
-/// `tools/fetch-filterlists.sh`). No lists means no blocking, and a warning.
+/// Load EasyList / EasyPrivacy (see `filters_dir`: the bundle ships them). No lists means no
+/// blocking, and a warning.
 pub fn init_blocker() {
     let b = build_blocker();
     if let Ok(mut slot) = BLOCKER.write() {
@@ -139,8 +139,28 @@ pub fn rebuild_blocker() {
         });
 }
 
+/// Where the filter lists are: the data folder's own copies when it has any (newer lists put
+/// there by hand), else the ones that ship next to the executable.
+fn filters_dir() -> std::path::PathBuf {
+    let own = crate::app::data_dir().join("filters");
+    let has = |d: &std::path::Path| {
+        std::fs::read_dir(d).is_ok_and(|rd| {
+            rd.flatten()
+                .any(|e| e.path().extension().is_some_and(|x| x == "txt"))
+        })
+    };
+    if has(&own) {
+        return own;
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("filters")))
+        .filter(|d| has(d))
+        .unwrap_or(own)
+}
+
 fn build_blocker() -> Blocker {
-    let dir = crate::app::data_dir().join("filters");
+    let dir = filters_dir();
     let mut lists = Vec::new();
     // RIMBA_NO_ADBLOCK=1 leaves the engine empty (benchmark runs without blocking).
     let skip = std::env::var_os("RIMBA_NO_ADBLOCK").is_some();

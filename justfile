@@ -25,6 +25,21 @@ build profile="debug": ui
     cp -al "{{cef_dir}}"/. target/bundle/
     cp -f target/{{profile}}/rimba target/bundle/rimba
     cp -r ui/dist target/bundle/ui
+    # Ad blocking works out of the box: EasyList and EasyPrivacy ship with the bundle (fetched
+    # once into third_party/filters, refreshed when older than a week). Rimba prefers newer
+    # copies in ~/.local/share/rimba/filters when there are any.
+    mkdir -p third_party/filters
+    for l in easylist easyprivacy; do
+      f="third_party/filters/$l.txt"
+      if [ ! -s "$f" ] || [ -n "$(find "$f" -mtime +7)" ]; then
+        curl -fsSL --max-time 60 "https://easylist.to/easylist/$l.txt" -o "$f.new" && mv "$f.new" "$f" || rm -f "$f.new"
+      fi
+    done
+    if ls third_party/filters/*.txt >/dev/null 2>&1; then
+      mkdir -p target/bundle/filters && cp third_party/filters/*.txt target/bundle/filters/
+    else
+      echo "warning: no filter lists (offline?): ad blocking is off in this bundle" >&2
+    fi
     echo "bundle ready: target/bundle/rimba"
 
 # Install a release build for daily use in ~/.local/opt/rimba-dev and add Rimba to the app
