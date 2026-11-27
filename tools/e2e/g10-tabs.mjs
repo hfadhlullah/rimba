@@ -1,4 +1,5 @@
-// G-01R, G-03, G-04, G-09, G-20, G-21, G-22: tabs, one frameless Chrome-style window per tab.
+// G-01R, G-03, G-04, G-09, G-20, G-21, G-22: tabs. Since phase 10 one window with the window
+// manager's frame holds every tab's page as a child window (it was one frameless window per tab).
 // Busy pages (title, favicon and loading state changing all the time) survive open / switch /
 // close rounds; every list action; address, title and buttons follow the active tab; switch
 // timing; no desktop frame between pages; keys reach the new page; one window in the window list;
@@ -250,8 +251,10 @@ try {
   while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200);
   const log = logText(h);
   check('G-01R quit by Ctrl+Q: exit code 0', h.proc.exitCode === 0, `exit ${h.proc.exitCode} signal ${h.proc.signalCode} after ${Date.now() - t0} ms`);
-  const iSave = log.indexOf('[tabs] quit: session saved'), iEnd = log.indexOf('[tabs] last window closed');
-  check('G-01R the session is saved before the windows close', iSave >= 0 && iEnd > iSave);
+  // Phase 10: the pages close first, then the one window ("last page closed"; it was the last tab
+  // window). Same order checked: the session is saved before anything closes.
+  const iSave = log.indexOf('[tabs] quit: session saved'), iEnd = log.indexOf('[tabs] last page closed');
+  check('G-01R the session is saved before the pages and the window close', iSave >= 0 && iEnd > iSave);
   const rows = execSync(`python3 -I -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(len(c.execute('select * from tabs').fetchall()))" ${h.data}/rimba/rimba.db`, { encoding: 'utf8' }).trim();
   check('G-01R the saved session holds the open tabs', +rows === (await sidebarTabs().catch(() => [])).length || +rows >= 1, `${rows} rows`);
 } catch (e) {

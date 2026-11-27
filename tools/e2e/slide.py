@@ -7,7 +7,8 @@ d = display.Display()
 w = d.create_resource_object('window', int(sys.argv[1], 0))
 out, stop = sys.argv[2], sys.argv[3]
 t0, last, log = time.time(), None, []
-while not os.path.exists(stop):
+t_end = t0 + 120  # never past two minutes, whatever the caller does
+while not os.path.exists(stop) and time.time() < t_end and len(log) < 100000:
     try:
         x = w.get_geometry().x
     except Exception:

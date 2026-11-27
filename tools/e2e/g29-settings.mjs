@@ -11,7 +11,7 @@
 // Usage: node g29-settings.mjs     (see run.sh; needs `just build`)
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep, cdp, sh, geometry, click, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, rustTabs, mainWin, named, boxWin, dbRows, dbExec, screenOfEl, attach, logText, TMP } from './lib.mjs';
+import { sleep, cdp, sh, geometry, click, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, rustTabs, mainWin, named, boxWin, dbRows, dbExec, screenOfEl, attach, logText, TMP, wmQuit } from './lib.mjs';
 
 const PORT = 8171;
 const data = mkdtempSync(join(TMP, 'rimba-g29-'));
@@ -34,7 +34,7 @@ const srv = serve(PORT, {
 const page = (n) => `http://localhost:${PORT}/tab-page.html?name=${n}`;
 const count = (t) => dbRows(data, `SELECT count(*) FROM ${t}`)[0][0];
 const settingsRows = () => Object.fromEntries(dbRows(data, 'SELECT key, value FROM settings'));
-const quit = async (h) => { await bridge('window.close'); const t0 = Date.now(); while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200); };
+const quit = async (h) => { wmQuit(); const t0 = Date.now(); while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200); };
 const key = async (k, wait = 250) => { sh(`xdotool key ${k}`); await sleep(wait); };
 const typeText = async (t) => { sh(`xdotool type --delay 60 -- ${JSON.stringify(t)}`); await sleep(400); };
 const setWin = () => named('Rimba Settings');

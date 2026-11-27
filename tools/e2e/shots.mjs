@@ -1,7 +1,7 @@
 // Screenshots for the report: the sidebar with tabs and the new-tab state, at 1280x800 and
 // 1440x900, light and dark (the colour scheme is emulated on the sidebar through DevTools, since
 // Xvfb has no desktop setting). Usage: OUT=<dir> node shots.mjs   (see run.sh, display 1440x900)
-import { sleep, cdp, sh, windowId, geometry, click, startRimba, stopRimba, until, serve, webPages, sidebarTabs, bridge, shot, targets } from './lib.mjs';
+import { sleep, cdp, sh, windowId, geometry, click, startRimba, stopRimba, until, serve, webPages, sidebarTabs, bridge, shot, targets, wmToggleMax } from './lib.mjs';
 const out = process.env.OUT || '.';
 const srv = serve(8130);
 const d = (t, c) => `http://localhost:8130/demo.html?t=${encodeURIComponent(t)}&c=${c}`;
@@ -25,17 +25,17 @@ try {
   const g0 = geometry(windowId());
   await click(g0.x + 900, g0.y + 500); sh('xdotool key ctrl+s'); await sleep(1500);
   for (const [w, label] of [[1280, '1280x800'], [1440, '1440x900']]) {
-    if (w === 1440) { await bridge('window.max'); await sleep(1500); }
+    if (w === 1440) { wmToggleMax(); await sleep(1500); }
     for (const scheme of ['light', 'dark']) {
       await withScheme(scheme, async () => { shot(`${out}/shot-tabs-${label}-${scheme}.png`); });
     }
   }
-  await bridge('window.max'); await sleep(1200); // back to 1280x800
+  wmToggleMax(); await sleep(1200); // back to 1280x800
   // the new-tab state
   for (const id of (await sidebarTabs()).map((t) => t.id)) { await bridge('tab.close', { id: String(id) }); await sleep(500); }
   await sleep(2500);
   for (const [w, label] of [[1280, '1280x800'], [1440, '1440x900']]) {
-    if (w === 1440) { await bridge('window.max'); await sleep(1500); }
+    if (w === 1440) { wmToggleMax(); await sleep(1500); }
     for (const scheme of ['light', 'dark']) {
       await withScheme(scheme, async () => { shot(`${out}/shot-newtab-${label}-${scheme}.png`); });
     }

@@ -6,7 +6,7 @@ import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep, sh, cdp, geometry, windowId, startRimba, stopRimba, logText, until, serve, webPages, sidebarTabs, bridge, check, TMP, ROOT } from './lib.mjs';
+import { sleep, sh, cdp, geometry, windowId, startRimba, stopRimba, logText, until, serve, webPages, sidebarTabs, bridge, check, TMP, ROOT, wmQuit } from './lib.mjs';
 
 const srv = serve(8130);
 const page = (n) => `http://localhost:8130/tab-page.html?name=${n}`;
@@ -29,7 +29,7 @@ try {
   await bridge('settings.set', { key: 'start_pinned', value: '1' }); await sleep(500);
   const before = { order: await titles(), active: await active() };
   console.log('before closing:', JSON.stringify(before));
-  const t0 = Date.now(); await bridge('window.close');
+  const t0 = Date.now(); wmQuit();
   while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200);
   check('first run closes cleanly (exit 0)', h.proc.exitCode === 0, `exit ${h.proc.exitCode}`);
 

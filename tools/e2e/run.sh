@@ -5,6 +5,16 @@
 # Each check starts and stops its own Rimba (see lib.mjs). Needs Xvfb, openbox, xdotool,
 # ImageMagick and node. BITWARDEN_DIR=<unpacked extension> enables the --bitwarden checks.
 set -u
+# Everything below (Xvfb, the window manager, every Rimba and sampler a check starts) runs in a
+# memory-limited scope of its own: a check that runs away is killed, not the desktop (a KWin check
+# once grew to 21.5 GB and the kernel took the user's launcher with it). E2E_MEM sets the limit.
+# Without systemd-run nothing runs (never uncapped); lib.mjs also refuses to start Rimba outside a
+# memory limit, so a check run with plain `node` fails instead of running uncapped.
+if [ -z "${RIMBA_E2E_SCOPE:-}" ]; then
+  command -v systemd-run >/dev/null || { echo "refusing to run: systemd-run is needed to cap the checks' memory (E2E_MEM, default 4G)" >&2; exit 2; }
+  export RIMBA_E2E_SCOPE=1
+  exec systemd-run --user --scope -q -p MemoryMax="${E2E_MEM:-4G}" -p MemorySwapMax=0 "$0" "$@"
+fi
 here="$(cd "$(dirname "$0")" && pwd)"
 disp="${E2E_DISPLAY:-:94}"; num="${disp#:}"
 # Test profiles (about 100-150 MB each) go in one folder per run under target/, on the home

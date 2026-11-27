@@ -74,6 +74,9 @@ struct Conn {
     /// Tab windows an embedded window was put in: their own children are watched (Chromium
     /// raises its drawing window over ours when the window is resized).
     hosts: std::collections::HashSet<u64>,
+    /// The drag relay (`start_relay`): Rimba's window, the main window it stands in for, and the
+    /// shown page's window drags go to.
+    relay: (u64, u64, u64),
 }
 
 static CONN: Mutex<Option<Conn>> = Mutex::new(None);
@@ -235,6 +238,7 @@ pub fn open() -> bool {
         ics: HashMap::new(),
         embedded: HashMap::new(),
         hosts: std::collections::HashSet::new(),
+        relay: (0, 0, 0),
     });
     unsafe {
         // An embedded window can be destroyed by the X server with its tab window between two of
@@ -781,6 +785,15 @@ fn event_loop(fd: i32, mut wake: UnixStream) {
                                 l
                             );
                         }
+                        let (relay, relay_top, relay_page) = conn.relay;
+                        let xdnd = [a.enter, a.position, a.leave, a.drop, a.status, a.finished];
+                        if relay != 0
+                            && (c.window == relay || c.window == relay_top)
+                            && xdnd.contains(&c.message_type)
+                        {
+                            relay_message(xlib, display, a, &c, (relay, relay_top, relay_page));
+                            continue;
+                        }
                         if c.message_type == a.wm_protocols && l[0] as u64 == a.take_focus {
                             // The window manager offers the keyboard (a click, an activation):
                             // take it. Only a window that is on screen can.
@@ -973,6 +986,196 @@ fn event_loop(fd: i32, mut wake: UnixStream) {
             });
         }
     }
+}
+
+/// The source of the drag the relay is passing on.
+static RELAY_SRC: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A drag from another application, addressed to the main window (its XdndProxy is the relay):
+/// passed on to the shown page's window with the relay as its source, and the page's answers go
+/// back to the real source as the main window's. The data goes from the source to the page
+/// directly (XdndSelection). With no page shown the drag is refused. (Called on the event thread,
+/// which holds the connection.)
+unsafe fn relay_message(
+    xlib: &Xlib,
+    display: *mut xlib::Display,
+    a: &Atoms,
+    c: &xlib::XClientMessageEvent,
+    (relay, top, page): (u64, u64, u64),
+) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut data: [c_long; 5] = [0; 5];
+    for (i, v) in data.iter_mut().enumerate() {
+        *v = c.data.get_long(i);
+    }
+    let send = |to: u64, kind: u64, data: [c_long; 5]| unsafe {
+        let mut ev: XEvent = std::mem::zeroed();
+        ev.client_message = xlib::XClientMessageEvent {
+            type_: ClientMessage,
+            serial: 0,
+            send_event: 1,
+            display,
+            window: to,
+            message_type: kind,
+            format: 32,
+            data: xlib::ClientMessageData::from(data),
+        };
+        (xlib.XSendEvent)(display, to, 0, 0, &mut ev);
+    };
+    let kind = c.message_type;
+    if kind == a.status || kind == a.finished {
+        // The page's answer: to the source, as the main window's.
+        let src = RELAY_SRC.load(Relaxed);
+        if src != 0 {
+            data[0] = top as c_long;
+            send(src, kind, data);
+        }
+    } else {
+        let src = data[0] as u64;
+        RELAY_SRC.store(src, Relaxed);
+        if page == 0 {
+            // Nothing to drop on: refuse at each position, finish a drop as not accepted.
+            if kind == a.position {
+                send(src, a.status, [top as c_long, 0, 0, 0, 0]);
+            } else if kind == a.drop {
+                send(src, a.finished, [top as c_long, 0, 0, 0, 0]);
+            }
+        } else {
+            if kind == a.enter {
+                // More than three types (or actions to ask about): the page reads them from the
+                // window named as the source.
+                for prop in [a.type_list, atom(xlib, display, "XdndActionList")] {
+                    let (mut ty, mut fmt, mut n, mut after) = (0u64, 0i32, 0u64, 0u64);
+                    let mut p: *mut c_uchar = std::ptr::null_mut();
+                    if unsafe {
+                        (xlib.XGetWindowProperty)(
+                            display, src, prop, 0, 1024, 0, 0, &mut ty, &mut fmt, &mut n,
+                            &mut after, &mut p,
+                        )
+                    } == 0
+                        && !p.is_null()
+                    {
+                        unsafe {
+                            (xlib.XChangeProperty)(
+                                display,
+                                relay,
+                                prop,
+                                ty,
+                                fmt,
+                                PropModeReplace,
+                                p,
+                                n as c_int,
+                            );
+                            (xlib.XFree)(p as *mut _);
+                        }
+                    }
+                }
+            }
+            data[0] = relay as c_long;
+            send(page, kind, data);
+        }
+        if kind == a.leave || kind == a.drop && page == 0 {
+            RELAY_SRC.store(0, Relaxed);
+        }
+    }
+    unsafe { (xlib.XFlush)(display) };
+}
+
+/// Take drags from other applications for the main window `top` (a window of Chromium's own with
+/// no page in it): a window of ours becomes its XdndProxy (see `relay_message`).
+pub fn start_relay(top: u64) {
+    with(|xlib, conn, display| unsafe {
+        if conn.relay.0 == 0 {
+            let mut at: XSetWindowAttributes = std::mem::zeroed();
+            let w = (xlib.XCreateWindow)(
+                display,
+                conn.root,
+                -10,
+                -10,
+                1,
+                1,
+                0,
+                0,
+                xlib::InputOnly as c_uint,
+                std::ptr::null_mut(),
+                0,
+                &mut at,
+            );
+            let version: [c_long; 1] = [5];
+            (xlib.XChangeProperty)(
+                display,
+                w,
+                xatoms(xlib, display).aware,
+                xlib::XA_ATOM,
+                32,
+                PropModeReplace,
+                version.as_ptr() as *const c_uchar,
+                1,
+            );
+            conn.relay.0 = w;
+        }
+        let w = conn.relay.0;
+        let proxy = atom(xlib, display, "XdndProxy");
+        let v: [c_long; 1] = [w as c_long];
+        for t in [top, w] {
+            (xlib.XChangeProperty)(
+                display,
+                t,
+                proxy,
+                xlib::XA_WINDOW,
+                32,
+                PropModeReplace,
+                v.as_ptr() as *const c_uchar,
+                1,
+            );
+        }
+        conn.relay.1 = top;
+        // Its own children are watched from the start (pages, Chromium's drawing window).
+        watch_host(xlib, conn, display, top);
+    });
+}
+
+/// The page drags from other applications go to now (0: none shown).
+pub fn set_relay_page(page: u64) {
+    with(|_, conn, _| conn.relay.2 = page);
+}
+
+/// Show a page's window (a child of the main window) on top of its siblings.
+pub fn show_child(xid: u64) {
+    with(|xlib, _, display| unsafe {
+        (xlib.XMapRaised)(display, xid);
+        (xlib.XFlush)(display);
+    });
+}
+
+/// Chromium draws the main window's own contents (its fill colour) in a child window its GPU
+/// process makes, and may map or restack it above the pages at any time: put any child of `host`
+/// that is not one of `ours` (the pages) or an embedded panel below the pages. Only when one
+/// is above a page, so this does not feed the restack events it answers.
+pub fn sink_foreign(host: u64, ours: &[u64]) {
+    if host == 0 || ours.is_empty() {
+        return;
+    }
+    with(|xlib, conn, display| unsafe {
+        let (mut root, mut parent, mut kids, mut n) = (0u64, 0u64, std::ptr::null_mut(), 0u32);
+        if (xlib.XQueryTree)(display, host, &mut root, &mut parent, &mut kids, &mut n) == 0
+            || kids.is_null()
+        {
+            return;
+        }
+        let list = std::slice::from_raw_parts(kids, n as usize).to_vec();
+        (xlib.XFree)(kids as *mut _);
+        // Bottom to top: a foreign window with a page below it.
+        let mut page_below = false;
+        for w in list {
+            if ours.contains(&w) {
+                page_below = true;
+            } else if page_below && !conn.gcs.contains_key(&w) && w != conn.relay.0 {
+                (xlib.XLowerWindow)(display, w);
+            }
+        }
+        (xlib.XFlush)(display);
+    });
 }
 
 /// Run `f` with the connection locked; the event thread is woken afterwards.

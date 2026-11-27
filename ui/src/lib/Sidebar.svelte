@@ -87,24 +87,6 @@
     }, GRACE_MS);
   }
 
-  // Empty parts of the sidebar move the window; double-click maximises. Overlay views do not
-  // get drag regions, so pointer moves are sent to Rust, which moves the window.
-  let dragging = false;
-  function dragStart(e: PointerEvent) {
-    if (e.button !== 0 || e.detail > 1) return;
-    dragging = true;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    send('window.drag', { x: String(e.screenX), y: String(e.screenY) });
-  }
-  function dragMove(e: PointerEvent) {
-    if (dragging) send('window.dragmove', { x: String(e.screenX), y: String(e.screenY) });
-  }
-  function dragEnd() {
-    if (!dragging) return;
-    dragging = false;
-    send('window.dragend');
-  }
-
   function setPinned(on: boolean) {
     pinned = on;
     if (on) {
@@ -215,18 +197,8 @@
     >
       {#if loading}<X size={20} strokeWidth={1.8} />{:else}<RotateCw size={20} strokeWidth={1.8} />{/if}
     </button>
-    <span class="side__grow drag" aria-hidden="true" onpointerdown={dragStart} onpointermove={dragMove} onpointerup={dragEnd} onpointercancel={dragEnd} ondblclick={() => send('window.max')}></span>
-    <div class="wcs" role="group" aria-label="Window">
-      <button class="wc" aria-label="Minimise" title="Minimise" onclick={() => send('window.min')}>
-        <ChevronDown size={16} strokeWidth={2.25} />
-      </button>
-      <button class="wc" aria-label="Maximise" title="Maximise (double-click the empty top row)" onclick={() => send('window.max')}>
-        <ChevronUp size={16} strokeWidth={2.25} />
-      </button>
-      <button class="wc wc--close" aria-label="Close window" title="Close" onclick={() => send('window.close')}>
-        <X size={16} strokeWidth={2.25} />
-      </button>
-    </div>
+    <!-- The window's own title bar minimises, maximises, closes and moves it (native frame). -->
+    <span class="side__grow" aria-hidden="true"></span>
   </div>
 
   {#if finding}
@@ -267,7 +239,7 @@
 
   <Tabs {tabs} active={activeTab} {grid} />
 
-  <div class="side__fill drag" aria-hidden="true" onpointerdown={dragStart} onpointermove={dragMove} onpointerup={dragEnd} onpointercancel={dragEnd} ondblclick={() => send('window.max')}></div>
+  <div class="side__fill" aria-hidden="true"></div>
 
   <Shelf />
 
@@ -311,7 +283,6 @@
   .side__nav { display: flex; align-items: center; }
   .side__grow { flex: 1; align-self: stretch; }
   .side__fill { flex: 1; }
-  .wcs { display: flex; gap: 2px; margin-inline-end: var(--s-1); }
 
   .ib {
     width: var(--target);
@@ -321,18 +292,8 @@
     border-radius: var(--r-control);
     color: var(--ink-2);
   }
-  .wc {
-    width: 28px;
-    height: 28px;
-    border-radius: var(--r-pill);
-    display: grid;
-    place-items: center;
-    color: var(--ink-3);
-  }
-  .wc:hover { background: var(--wc-hover); transition: background-color var(--t-hover) var(--ease-out); }
-  .wc--close:hover { background: var(--wc-close); color: var(--on-wc-close); }
   .ib:disabled { color: var(--ink-3); opacity: 0.5; cursor: default; }
-  .ib:active:not(:disabled), .wc:active { transform: scale(.97); transition: transform var(--t-press) var(--ease-out); }
+  .ib:active:not(:disabled) { transform: scale(.97); transition: transform var(--t-press) var(--ease-out); }
   .ib:not(:disabled):hover {
     background: var(--well);
     color: var(--ink);

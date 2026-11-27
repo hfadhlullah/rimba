@@ -1,3 +1,7 @@
+// RETIRED (kaizen run 2026-11-27-one-window): The sidebar no longer moves or maximises the window since phase 10 (user decision 2026-11-27, native frame): the title bar does. g03-nav.mjs checks that the double-click no longer maximises.
+// Kept for its history; it exits at once.
+console.log('SKIP retired: see the comment at the top');
+process.exit(0);
 // The off-screen sidebar still moves and maximises its window: a double-click on its empty area
 // maximises the tab window (and again restores it), and a drag of the empty area moves it.
 // Usage: node g56-sidebar-window.mjs     (see run.sh)

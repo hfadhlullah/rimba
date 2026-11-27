@@ -32,13 +32,11 @@ pub const HINT_H: i32 = 96;
 
 #[derive(Default)]
 pub struct Ui {
-    /// The tab window shown now (or the empty window of the new-tab state).
+    /// Rimba's one window: every page and panel is a child of it (see `window.rs`).
     pub window: Option<Window>,
-    /// The tab window the embedded panels (sidebar, command bar, Settings) are in. During a
-    /// switch it is the old window, still in front, until the new one is raised (`adopt_host`).
-    pub host: Option<Window>,
-    /// The shown tab's page (None in the new-tab state).
-    pub page: Option<BrowserView>,
+    /// The shown tab's page and its X window, a child of `window` (None in the new-tab state).
+    pub page: Option<Browser>,
+    pub page_xid: u64,
     pub page_tab: Option<u32>,
     pub sidebar: Option<BrowserView>,
     pub sidebar_win: Option<Window>,
@@ -181,7 +179,7 @@ pub fn sidebar_width(window_w: i32) -> i32 {
     (window_w / 5).clamp(240, 320)
 }
 
-/// Screen bounds of the shown tab window.
+/// Screen bounds of the window's client area (inside the window manager's frame).
 fn win_bounds(ui: &Ui) -> Rect {
     ui.window
         .as_ref()
@@ -194,7 +192,7 @@ fn win_bounds(ui: &Ui) -> Rect {
         })
 }
 
-/// Make an overlay window a transient of the shown tab window (call outside `with_ui`).
+/// Make an overlay window a transient of the window (call outside `with_ui`).
 pub fn attach(w: &Window) {
     if let Some(p) = with_ui(|ui| ui.window.clone()) {
         crate::platform::set_transient_for(w, &p);
@@ -218,42 +216,22 @@ fn tab_on_screen(w: &Window) -> bool {
     h == 0 || crate::xsurface::viewable(h)
 }
 
-/// The X window the embedded panels go in: the window in front during a switch, else the shown one.
+/// The window's X id: the parent of the pages and the embedded panels.
 fn host_xid(ui: &Ui) -> u64 {
-    ui.host
-        .as_ref()
-        .filter(|h| tab_on_screen(h))
-        .or(ui.window.as_ref())
-        .map_or(0, |w| w.window_handle())
+    ui.window.as_ref().map_or(0, |w| w.window_handle())
 }
 
-/// The shown tab window is in front now: the embedded panels move into it.
-pub fn adopt_host() {
-    let changed = with_ui(|ui| {
-        let same = match (&ui.host, &ui.window) {
-            (Some(h), Some(w)) => h.window_handle() == w.window_handle(),
-            (None, None) => true,
-            _ => false,
-        };
-        ui.host = ui.window.clone();
-        !same
-    });
-    if changed {
-        layout();
-    }
+/// The X id of Rimba's window (0 before it exists).
+pub fn main_xid() -> u64 {
+    with_ui(|ui| host_xid(ui))
 }
 
-/// `w` is about to close: panels still in it move to the shown window first (an X window takes
-/// its children with it).
-pub fn release_host(w: &Window) {
-    let held = with_ui(|ui| {
-        ui.host
-            .as_ref()
-            .is_some_and(|h| h.window_handle() == w.window_handle())
-    });
-    if held {
-        adopt_host();
-    }
+/// Something in the window was mapped or restacked (`Ev::HostRestack`): Chromium's own drawing
+/// window goes below the pages again, and the embedded panels above them.
+pub fn on_host_restack() {
+    let (host, pages) = (main_xid(), crate::tabs::page_xids());
+    crate::xsurface::sink_foreign(host, &pages);
+    crate::panel::restack_embedded();
 }
 
 /// A held item's flyer is above everything else Rimba draws: raised again after any other
@@ -321,8 +299,8 @@ pub fn apply_surface() {
     for w in wins {
         w.set_background_color(c);
     }
-    // The tab windows too: the margins around the page card are the window colour.
-    for w in crate::tabs::tab_windows() {
+    // The window too: the margins around the page card are the window colour.
+    if let Some(w) = with_ui(|ui| ui.window.clone()) {
         w.set_background_color(c);
     }
     crate::panel::recolor_corners(c);
@@ -368,7 +346,7 @@ pub fn zone_rect(b: &Rect) -> Rect {
     }
 }
 
-/// Screen bounds of the shown tab window.
+/// Screen bounds of the window's client area.
 pub fn window_rect() -> Rect {
     with_ui(|ui| win_bounds(ui))
 }
@@ -401,63 +379,35 @@ pub fn card_rect(ui: &Ui) -> Rect {
 }
 
 thread_local! {
-    /// The card insets last given to each tab window (by X id), so an unchanged one is not laid
-    /// out again.
-    static CARDS: RefCell<std::collections::HashMap<u64, (i32, i32, i32, i32)>> =
-        RefCell::new(std::collections::HashMap::new());
+    /// Where the shown page was last put (X id and rectangle in the window), so an unchanged one
+    /// is not moved again.
+    static PLACED: std::cell::Cell<(u64, i32, i32, i32, i32)> = const { std::cell::Cell::new((0, 0, 0, 0, 0)) };
 }
 
-/// Insets (top, left, bottom, right) of the page inside its tab window: the card's, or none.
-fn card_insets(ui: &Ui, has_page: bool, width: i32) -> (i32, i32, i32, i32) {
-    if ui.pinned && !ui.fullscreen && has_page {
-        (
-            CARD_INSET,
-            CARD_INSET + sidebar_width(width) + CARD_INSET,
-            CARD_INSET,
-            CARD_INSET,
-        )
-    } else {
-        (0, 0, 0, 0)
+/// The page's rectangle in the window's coordinates: the card's (pinned), or the whole window.
+pub fn page_rect_in_window(ui: &Ui) -> Rect {
+    let (b, c) = (win_bounds(ui), card_rect(ui));
+    Rect {
+        x: c.x - b.x,
+        y: c.y - b.y,
+        width: c.width,
+        height: c.height,
     }
 }
 
-/// Lay a tab window out for the page card (or edge to edge): the page view gets the insets and
-/// fills the rest. `width` is the window's width (the sidebar's width follows it).
-pub fn apply_card_to(window: &Window, has_page: bool, width: i32) {
-    let ins = with_ui(|ui| card_insets(ui, has_page, width));
-    let xid = window.window_handle();
-    if CARDS.with(|c| c.borrow().get(&xid) == Some(&ins)) {
-        return;
+/// Put the shown page's window at the card (or over the whole window).
+pub fn place_page() {
+    let st = with_ui(|ui| (ui.page_xid != 0).then(|| (ui.page_xid, page_rect_in_window(ui))));
+    let Some((xid, r)) = st else { return };
+    let now = (xid, r.x, r.y, r.width, r.height);
+    if PLACED.with(|p| p.replace(now)) != now {
+        crate::xsurface::place(xid, r.x, r.y, r.width, r.height, false);
     }
-    CARDS.with(|c| c.borrow_mut().insert(xid, ins));
-    let settings = BoxLayoutSettings {
-        horizontal: 1,
-        cross_axis_alignment: AxisAlignment::STRETCH,
-        inside_border_insets: Insets {
-            top: ins.0,
-            left: ins.1,
-            bottom: ins.2,
-            right: ins.3,
-        },
-        ..Default::default()
-    };
-    let layout = window.set_to_box_layout(Some(&settings));
-    if let (Some(layout), Some(mut page)) = (layout, window.child_view_at(0)) {
-        layout.set_flex_for_view(Some(&mut page), 1);
-    }
-    window.layout();
 }
 
-/// The shown tab window takes the card insets of the current state (pin, size, fullscreen).
-pub fn apply_card() {
-    let shown = with_ui(|ui| {
-        ui.window
-            .clone()
-            .map(|w| (w, ui.page.is_some(), win_bounds(ui).width))
-    });
-    if let Some((w, has_page, width)) = shown {
-        apply_card_to(&w, has_page, width);
-    }
+/// The place `place_page` remembers is forgotten (the page's window was hidden or replaced).
+pub fn forget_page_place() {
+    PLACED.with(|p| p.set((0, 0, 0, 0, 0)));
 }
 
 /// The corners of the page card follow it (or go away when it is not a card).
@@ -472,7 +422,13 @@ fn sync_corners() {
     });
     match st {
         Some((r, parent)) => {
-            crate::panel::show_corners((r.x, r.y, r.width, r.height), parent, surface_color())
+            let b = window_rect();
+            crate::panel::show_corners(
+                (r.x, r.y, r.width, r.height),
+                (b.x, b.y),
+                parent,
+                surface_color(),
+            )
         }
         None => crate::panel::hide_corners(),
     }
@@ -1074,6 +1030,7 @@ pub fn show_settings() -> bool {
         panel::raise(Kind::Settings);
         panel::when_mapped(Kind::Settings, || panel::focus(Kind::Settings));
         layout();
+        crate::tabs::refresh_window_title();
         return true;
     }
     let shown = with_ui(|ui| {
@@ -1110,6 +1067,7 @@ pub fn hide_settings_window() {
         ui.settings_open = false;
         ui.settings_win.clone()
     });
+    crate::tabs::refresh_window_title();
     if osr(crate::panel::Kind::Settings) {
         crate::panel::hide(crate::panel::Kind::Settings);
         return;
@@ -1176,6 +1134,7 @@ pub fn show_box() -> bool {
         panel::raise(Kind::Box);
         panel::when_mapped(Kind::Box, || panel::focus(Kind::Box));
         layout();
+        crate::tabs::refresh_window_title();
         return true;
     }
     let shown = with_ui(|ui| {
@@ -1234,6 +1193,7 @@ pub fn hide_box_window() {
         ui.box_open = false;
         ui.box_win.clone()
     });
+    crate::tabs::refresh_window_title();
     if osr(crate::panel::Kind::Box) {
         crate::panel::hide(crate::panel::Kind::Box);
         return;
@@ -1305,32 +1265,8 @@ pub fn layout() {
     if let Some(json) = sidebar_event {
         emit_sidebar("layout", &json);
     }
-    apply_card();
+    place_page();
     sync_corners();
-    apply_window_corners();
-}
-
-/// Radius of the main window's corners when it is not maximised or fullscreen (a 1-bit shape:
-/// CEF 156 cannot make a window see-through, so the outer edge is stepped, not anti-aliased).
-pub const WINDOW_RADIUS: i32 = 8;
-
-/// Round the shown tab window's corners; square when maximised or fullscreen.
-fn apply_window_corners() {
-    let st = with_ui(|ui| {
-        ui.window.clone().map(|w| {
-            let b = win_bounds(ui);
-            let square = w.is_maximized() == 1 || w.is_fullscreen() == 1 || ui.fullscreen;
-            (w, b.width, b.height, square)
-        })
-    });
-    if let Some((w, width, height, square)) = st {
-        let radius = if square || std::env::var_os("RIMBA_SQUARE").is_some() {
-            0
-        } else {
-            WINDOW_RADIUS
-        };
-        crate::platform::set_shape(&w, width, height, radius, crate::platform::ALL_CORNERS, 0);
-    }
 }
 
 // ---- sidebar slide, animated here because an overlay view cannot be transparent:
@@ -1432,6 +1368,18 @@ fn slide_step(mine: u32) {
 
 /// Slide the sidebar in or out. `pointer_ms` is the epoch time of the pointer event that
 /// asked for it (0 if unknown), used for the reveal timing log.
+/// The pointer entered the sidebar's page (`sidebar.expand`): it keeps a panel that is out, or on
+/// its way out or in, open. A hidden panel is revealed by the edge poll alone, which waits
+/// `reveal_ms` first: the page's own event must not open it sooner.
+pub fn sidebar_entered(pointer_ms: f64) {
+    let out = with_ui(|ui| ui.slide > 0.0 || ui.anim.is_some());
+    if out {
+        set_sidebar_expanded(true, pointer_ms);
+    } else if std::env::var_os("RIMBA_DEBUG").is_some() {
+        eprintln!("[sidebar] entered while hidden: left to the edge poll");
+    }
+}
+
 pub fn set_sidebar_expanded(on: bool, pointer_ms: f64) {
     let started = with_ui(|ui| {
         if (ui.pinned || ui.hold) && !on {
@@ -1555,12 +1503,15 @@ wrap_task! {
             let (state, bounds, sw) = with_ui(|ui| {
                 let idle = ui.anim.is_none() && !ui.pinned && !ui.fullscreen;
                 let state = if !idle { 0 } else if ui.expanded { 2 } else { 1 };
-                let b = ui.window.as_ref().map(|w| w.bounds_in_screen());
+                // The client area: the frame's border is outside it, the reveal is just inside.
+                let b = ui.window.is_some().then(|| win_bounds(ui));
                 let sw = b.as_ref().map(|b| sidebar_width(b.width)).unwrap_or(0);
                 (state, b, sw)
             });
             if state == 0 {
                 OUTSIDE_POLLS.with(|c| c.set(0));
+                // A rest at the edge that began before a slide or a pin does not count after it.
+                HOT_SINCE.with(|c| c.set(None));
                 POLLING.store(false, std::sync::atomic::Ordering::SeqCst);
                 return; // restarted when the slide ends or the pin is released
             }
@@ -1755,7 +1706,7 @@ pub fn emit_toast(name: &str, json: &str) {
 }
 
 pub fn with_page_browser(f: impl FnOnce(&mut Browser)) {
-    let browser = with_ui(|ui| ui.page.as_ref().and_then(|p| p.browser()));
+    let browser = with_ui(|ui| ui.page.clone());
     if let Some(mut b) = browser {
         f(&mut b);
     }
@@ -1773,30 +1724,49 @@ pub fn shown_tab() -> Option<u32> {
     with_ui(|ui| ui.page_tab)
 }
 
-/// `window` is now the shown tab window (or the empty window) with `page` in it.
-pub fn set_active(window: Option<&Window>, page: Option<&BrowserView>, id: Option<u32>) {
+/// The window exists: the panels stack with it and go in it, drags from other applications are
+/// passed on to the shown page.
+pub fn set_window(window: &Window) {
+    with_ui(|ui| ui.window = Some(window.clone()));
+    let xid = window.window_handle();
+    if crate::xsurface::open() {
+        crate::xsurface::start_relay(xid);
+    }
+    crate::platform::watch_window(window);
+    attach_overlays();
+}
+
+/// `page` (its X window `xid`) is now the page shown in the window, None for the new-tab state.
+pub fn set_active(page: Option<&Browser>, xid: u64, id: Option<u32>) {
     crate::hint::hide();
     // Another tab is shown: the Box leaves (the tab's own refocus gives the keyboard back).
     crate::boxview::dismiss();
     crate::settingsview::dismiss();
     with_ui(|ui| {
-        ui.window = window.cloned();
         ui.page = page.cloned();
+        ui.page_xid = xid;
         ui.page_tab = id;
-        // The first window, or one after the last went: the panels go straight in.
-        if ui.host.as_ref().is_none_or(|h| !tab_on_screen(h)) {
-            ui.host = ui.window.clone();
-        }
     });
-    // The overlays stack with the tab window that is shown now.
-    attach_overlays();
+    crate::xsurface::set_relay_page(xid);
     layout();
     start_edge_poll();
 }
 
-/// Make every overlay a transient of the shown tab window. The window manager unmaps a transient
-/// window when its parent goes away (the last tab closed, a tab window replaced) while CEF still
-/// counts it as visible: such a window is hidden for CEF too, and `layout` maps it again.
+/// Give the keyboard to the shown page (a page's window is a child of the window: the window
+/// manager gives the keyboard to the window, not to it).
+pub fn focus_page() {
+    let (page, xid) = with_ui(|ui| (ui.page.clone(), ui.page_xid));
+    if xid != 0 {
+        crate::xsurface::focus(xid);
+    }
+    if let Some(h) = page.and_then(|b| b.host()) {
+        h.set_focus(1);
+    }
+}
+
+/// Make every overlay a transient of the window. The window manager unmaps a transient window
+/// when its parent goes away while CEF still counts it as visible: such a window is hidden for
+/// CEF too, and `layout` maps it again.
 pub fn attach_overlays() {
     let (parent, overlays) = with_ui(|ui| {
         (
@@ -1822,12 +1792,6 @@ pub fn attach_overlays() {
             }
         }
     }
-}
-
-/// After a window went away: re-attach the overlays and lay them out again.
-pub fn remap_overlays() {
-    attach_overlays();
-    layout();
 }
 
 /// Another window got or lost the keyboard: when it is another application's, the revealed
@@ -1877,7 +1841,8 @@ pub fn focus_sidebar_for(event: &str) {
     emit_sidebar(event, "{}");
 }
 
-/// A page element went fullscreen or left it.
+/// A page element went fullscreen or left it: the window goes fullscreen (its frame goes with it)
+/// and the page fills it, the sidebar and the edge reveal are off; leaving puts the layout back.
 pub fn set_fullscreen(on: bool) {
     let changed = with_ui(|ui| {
         let changed = ui.fullscreen != on;
@@ -1896,16 +1861,6 @@ pub fn set_fullscreen(on: bool) {
     if !on {
         start_edge_poll();
     }
-}
-
-pub fn toggle_maximize() {
-    with_window(|w| {
-        if w.is_maximized() == 1 {
-            w.restore();
-        } else {
-            w.maximize();
-        }
-    });
 }
 
 pub fn navigate(url: &str) {
@@ -2144,13 +2099,13 @@ wrap_life_span_handler! {
     impl LifeSpanHandler {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             if let Some(b) = browser {
-                crate::tabs::on_browser_created(self.tab, b.identifier());
+                crate::tabs::on_browser_created(self.tab, b);
             }
         }
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             if let Some(b) = browser {
-                crate::tabs::on_browser_closed(b.identifier());
+                crate::tabs::on_browser_closed(self.tab, b.identifier());
             }
         }
 
@@ -2355,6 +2310,43 @@ wrap_client! {
         fn drag_handler(&self) -> Option<DragHandler> { Some(PageDragHandler::new()) }
         fn download_handler(&self) -> Option<DownloadHandler> { Some(crate::downloads::PageDownloadHandler::new()) }
         fn find_handler(&self) -> Option<FindHandler> { Some(crate::essentials::PageFindHandler::new(self.tab)) }
+        fn command_handler(&self) -> Option<CommandHandler> { Some(PageCommandHandler::new()) }
+    }
+}
+
+// A page's browser is a Chrome browser without a window of Chrome's: Chrome's own commands that
+// open a window or a tab (Ctrl+N, Ctrl+Shift+N, Ctrl+H, Ctrl+J, the bookmark manager, settings)
+// would open a full Chrome window with a tab strip. They are refused; Rimba's own shortcuts
+// reach `ShortcutKeyboardHandler` first. Ids from cef_command_ids.h (CEF 156).
+wrap_command_handler! {
+    struct PageCommandHandler;
+
+    impl CommandHandler {
+        fn on_chrome_command(&self, _browser: Option<&mut Browser>, command_id: i32, _disposition: WindowOpenDisposition) -> i32 {
+            const IDC_NEW_WINDOW: i32 = 34000;
+            const IDC_NEW_INCOGNITO_WINDOW: i32 = 34001;
+            const IDC_NEW_TAB: i32 = 34014;
+            const IDC_NEW_TAB_TO_RIGHT: i32 = 35024;
+            const IDC_SHOW_HISTORY: i32 = 40010;
+            const IDC_SHOW_BOOKMARK_MANAGER: i32 = 40011;
+            const IDC_SHOW_DOWNLOADS: i32 = 40012;
+            const IDC_OPTIONS: i32 = 40015;
+            let refused = matches!(
+                command_id,
+                IDC_NEW_WINDOW
+                    | IDC_NEW_INCOGNITO_WINDOW
+                    | IDC_NEW_TAB
+                    | IDC_NEW_TAB_TO_RIGHT
+                    | IDC_SHOW_HISTORY
+                    | IDC_SHOW_BOOKMARK_MANAGER
+                    | IDC_SHOW_DOWNLOADS
+                    | IDC_OPTIONS
+            );
+            if refused && std::env::var_os("RIMBA_DEBUG").is_some() {
+                eprintln!("[page] refused Chrome command {command_id}");
+            }
+            refused as i32
+        }
     }
 }
 
@@ -2384,7 +2376,16 @@ wrap_life_span_handler! {
             before_popup(self.tab, true, url, target_disposition, user_gesture, popup_features, client)
         }
 
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            if let Some(b) = browser {
+                crate::tabs::on_popup_browser_created(b);
+            }
+        }
+
         fn on_before_close(&self, browser: Option<&mut Browser>) {
+            if let Some(b) = browser.as_deref() {
+                crate::tabs::on_popup_browser_closed(b.identifier());
+            }
             // The page called window.close(): its window goes with it.
             if let Some(view) = browser_view_get_for_browser(browser) {
                 if let Some(window) = view.window() {
@@ -2644,17 +2645,30 @@ fn resource_type_name(rt: ResourceType) -> &'static str {
         .unwrap_or("OTHER")
 }
 
-pub fn create_page_view(url: &str, tab: u32) -> Option<BrowserView> {
+/// Create a tab's page: a Chrome-style browser whose window is a child of Rimba's window (see
+/// `window.rs`). `show` puts it at the card; a background page is made outside the window, so CEF
+/// mapping it as it is made does not cover the shown page, and is hidden once it exists.
+pub fn create_page_browser(url: &str, tab: u32, show: bool) -> bool {
+    let (parent, mut r) = with_ui(|ui| (host_xid(ui), page_rect_in_window(ui)));
+    if parent == 0 {
+        return false;
+    }
+    if !show {
+        r.x = -r.width - 100;
+    }
+    let info = WindowInfo {
+        runtime_style: RuntimeStyle::CHROME,
+        ..WindowInfo::default().set_as_child(parent, &r)
+    };
     let mut client = PageClient::new(tab);
-    let mut delegate = ChromeBrowserViewDelegate::new(RuntimeStyle::CHROME);
-    browser_view_create(
+    browser_host_create_browser(
+        Some(&info),
         Some(&mut client),
         Some(&CefString::from(url)),
         Some(&BrowserSettings::default()),
         None,
         None,
-        Some(&mut delegate),
-    )
+    ) == 1
 }
 
 /// A Chrome-style view that does not report to the sidebar (the extension popup).
@@ -2800,11 +2814,6 @@ pub fn close_overlays() {
     for w in [a, b, c, d, e, f, g, h].into_iter().flatten() {
         w.close();
     }
-}
-
-/// The colour of the empty (new-tab) window: the Canopy desk.
-pub fn desk_color() -> u32 {
-    0xFF2A3A2E
 }
 
 thread_local! {

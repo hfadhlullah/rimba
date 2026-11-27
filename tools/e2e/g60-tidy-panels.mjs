@@ -18,7 +18,7 @@
 import { mkdtempSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
-import { sleep, sh, check, cdp, startRimba, stopRimba, until, serve, bridge, sidebarTabs, mainWin, geometry, hoverEdge, rootStack, named, move, dbRows, makePng, treeOf, TMP, ROOT, DISPLAY } from './lib.mjs';
+import { sleep, sh, check, cdp, startRimba, stopRimba, until, serve, bridge, sidebarTabs, mainWin, geometry, hoverEdge, rootStack, named, move, dbRows, makePng, treeOf, TMP, ROOT, DISPLAY, wmToggleMax } from './lib.mjs';
 
 const PORT = 8176;
 const assets = mkdtempSync(join(TMP, 'rimba-g60-assets-'));
@@ -107,9 +107,9 @@ try {
   await sidebarInside('after a move');
   sh(`xdotool windowsize ${win} 1000 640`); await sleep(1000);
   await sidebarInside('after a resize');
-  await bridge('window.max'); await sleep(1500);
+  wmToggleMax(); await sleep(1500);
   await sidebarInside('maximised');
-  await bridge('window.max'); await sleep(1500);
+  wmToggleMax(); await sleep(1500);
   await sidebarInside('restored from maximised');
   win = mainWin();
   sh(`xdotool windowminimize ${win}`); await sleep(1200);

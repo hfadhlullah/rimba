@@ -1,4 +1,5 @@
-// G-03: back, forward, reload, address edit, window controls. Usage: node g03-nav.mjs <outdir>
+// G-03: back, forward, reload, address edit, the window's own actions (the window manager's frame
+// since phase 10). Usage: node g03-nav.mjs <outdir>
 import { sh, sleep, cdp, pageUrl, windowId, geometry, click, move, hoverEdge, sidebarButton, shot, check } from './lib.mjs';
 
 const out = process.argv[2] || '.';
@@ -29,44 +30,52 @@ await cdp('example.com', 'window.__marker = 1');
 b = await sidebarButton('Reload', wid); await click(b.x, b.y); await sleep(3000);
 check('reload', (await cdp('example.com', 'window.__marker ?? null')) === null);
 
-// window controls
+// The window (phase 10): the window manager's frame minimises, maximises, moves and closes it
+// (user decision 2026-11-27, native frame). The sidebar's own window controls, its window drag
+// and its double-click maximise are gone; the same window actions are checked through the window
+// manager, and the sidebar and page must follow them.
+const wmState = (on, ...atoms) => sh(`python3 -I -c "
+from Xlib import X, display, protocol
+d = display.Display(); w = d.create_resource_object('window', ${wid})
+a = [d.intern_atom(n) for n in ${JSON.stringify(atoms).replace(/"/g, "'")}]
+ev = protocol.event.ClientMessage(window=w, client_type=d.intern_atom('_NET_WM_STATE'), data=(32, [${on ? 1 : 0}, a[0], a[1] if len(a) > 1 else 0, 1, 0]))
+d.screen().root.send_event(ev, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask); d.flush(); d.sync()"`);
+const controls = await cdp('#sidebar', `['Minimise', 'Maximise', 'Close window'].filter((l) => document.querySelector('[aria-label="' + l + '"]')).length`);
+check('no window controls in the sidebar (the frame has them)', controls === 0, `${controls} found`);
 g = geometry(wid);
 const normal = { ...g };
-b = await sidebarButton('Maximise', wid); await click(b.x, b.y); await sleep(1500);
+wmState(true, '_NET_WM_STATE_MAXIMIZED_VERT', '_NET_WM_STATE_MAXIMIZED_HORZ'); await sleep(1500);
 let gm = geometry(wid);
-check('maximise', gm.w > normal.w && gm.h >= normal.h, `${normal.w}x${normal.h} -> ${gm.w}x${gm.h}`);
+const pageW = await cdp('example.com', 'innerWidth').catch(() => null);
+check('maximise (window manager): the window grows and the page with it', gm.w > normal.w && gm.h >= normal.h && pageW > normal.w - 400, `${normal.w}x${normal.h} -> ${gm.w}x${gm.h} page width ${pageW}`);
 shot(`${out}/g03-maximised.png`);
-b = await sidebarButton('Maximise', wid); await click(b.x, b.y); await sleep(1500);
+wmState(false, '_NET_WM_STATE_MAXIMIZED_VERT', '_NET_WM_STATE_MAXIMIZED_HORZ'); await sleep(1500);
 let gr = geometry(wid);
 check('restore from maximised', gr.w === normal.w && gr.h === normal.h, `${gr.w}x${gr.h}`);
 
-// drag the window by an empty part of the sidebar (the strip between reload and the window
-// controls is only ~16 px wide, so use the empty area below the address row)
+// the empty sidebar area no longer moves or maximises the window (the title bar does)
 const fill = await cdp('#sidebar', "(() => { const r = document.querySelector('.side__fill').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()");
 const before = geometry(wid);
-const dragX = before.x + fill[0], dragY = before.y + fill[1];
-move(dragX, dragY); await sleep(200);
-sh('xdotool mousedown 1'); await sleep(200);
-move(dragX + 60, dragY + 40); await sleep(100); move(dragX + 160, dragY + 90); await sleep(100); sh('xdotool mouseup 1'); await sleep(700);
-const after = geometry(wid);
-check('window drag by the empty sidebar area', after.x !== before.x || after.y !== before.y, `${before.x},${before.y} -> ${after.x},${after.y}`);
-
-// double-click on the same empty area maximises
-const dx = dragX + (after.x - before.x), dy = dragY + (after.y - before.y);
-move(dx, dy); await sleep(200); sh('xdotool click --repeat 2 --delay 90 1'); await sleep(1500);
+const dragX = before.x + 8 + fill[0], dragY = before.y + 8 + fill[1];
+move(dragX, dragY); await sleep(200); sh('xdotool click --repeat 2 --delay 90 1'); await sleep(1500);
 const gd = geometry(wid);
-check('double-click the empty area maximises', gd.w > normal.w, `${gd.w}x${gd.h}`);
-b = await sidebarButton('Maximise', wid); await click(b.x, b.y); await sleep(1200); // back to normal
+check('double-click on the empty sidebar area does not maximise any more', gd.w === normal.w && gd.h === normal.h, `${gd.w}x${gd.h}`);
+// the window manager moves the window: the sidebar goes with it
+sh(`xdotool windowmove ${wid} ${before.x + 60} ${before.y + 40}`); await sleep(1200);
+const after = geometry(wid);
+const sb = sh('xwininfo -id $(xdotool search --name "Rimba sidebar" | head -1) | grep -E "Absolute upper-left (X|Y)" | grep -o "[-0-9]*$" | tr "\\n" " "').trim().split(' ').map(Number);
+check('the window manager moves the window and the sidebar goes with it', (after.x !== before.x || after.y !== before.y) && sb[0] === after.x + 8 && sb[1] === after.y + 8, `${before.x},${before.y} -> ${after.x},${after.y} sidebar at ${sb}`);
 
 // minimise
-b = await sidebarButton('Minimise', wid); await click(b.x, b.y); await sleep(1200);
+sh(`xdotool windowminimize ${wid}`); await sleep(1200);
 const state = sh(`xprop -id ${wid} _NET_WM_STATE`);
 check('minimise', state.includes('HIDDEN'), state);
 sh(`xdotool windowmap ${wid} windowactivate ${wid} || true`); await sleep(1000);
 
-// close
-b = await sidebarButton('Close window', wid).catch(() => null);
-if (b) { console.log('   close button at', JSON.stringify(b), 'window', JSON.stringify(geometry(wid)), 'sidebar window', sh('xwininfo -id $(xdotool search --onlyvisible --name "Rimba sidebar" | head -1) | grep -E "Absolute|Width|Height" | tr -s " " | tr "\\n" ";"'), 'sidebar mapped', sh('xdotool search --onlyvisible --name "Rimba sidebar" 2>/dev/null || true').trim() !== ''); await click(b.x, b.y); }
+// close: the window manager's close request (the title bar's close button) quits
+sh(`python3 -I wmclose.py ${wid}`);
 let alive = true;
-for (let i = 0; i < 30 && alive; i++) { await sleep(200); try { sh('pgrep -x rimba'); } catch { alive = false; } } // quit saves the session and closes every window
+// Only the Rimba these checks started (remote debugging on 9222), never another one on the machine.
+for (let i = 0; i < 30 && alive; i++) { await sleep(200); try { sh('pgrep -f "rimba --ozone-platform=x11 --remote-debugging-port=9222"'); } catch { alive = false; } } // quit saves the session and closes every page
 check('close window ends the app', !alive);
+

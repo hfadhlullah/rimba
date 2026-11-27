@@ -5,6 +5,12 @@
 # check that the drop was really saved into the Box: RIMBA_DATA is the profile) and the
 # Bitwarden fresh start three times with the slow-start page. Everything runs on :95 with Openbox.
 set -u
+# Everything (Xvfb, Openbox, every Rimba) in one memory-limited scope, as in run.sh; never uncapped.
+if [ -z "${RIMBA_E2E_SCOPE:-}" ]; then
+  command -v systemd-run >/dev/null || { echo "refusing to run: systemd-run is needed to cap the checks' memory (E2E_MEM, default 4G)" >&2; exit 2; }
+  export RIMBA_E2E_SCOPE=1
+  exec systemd-run --user --scope -q -p MemoryMax="${E2E_MEM:-4G}" -p MemorySwapMax=0 "$0" "$@"
+fi
 R="$(cd "$(dirname "$0")/../.." && pwd)"; T="${E2E_TMP:-$R/target/e2e-tmp}"; mkdir -p "$T"; OUT="${OUT:-$T/phase1-out}"; mkdir -p "$OUT"
 # Each start gets its own profile under $T (100-150 MB each); remove them when the script ends.
 trap '[ "${E2E_KEEP:-0}" = 1 ] || for p in "$T"/p1.*; do [ -d "$p" ] && find "$p" -mindepth 0 -delete 2>/dev/null; done' EXIT

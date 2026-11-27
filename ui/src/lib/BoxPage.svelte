@@ -763,7 +763,9 @@
   {#if viewer}
     {@const v = viewer}
     <div class="viewer" role="dialog" aria-modal="true" aria-label={itemTitle(v)}>
-      <button class="viewer__scrim" tabindex="-1" aria-label="Close" onclick={() => { viewer = null; focusCard(v.id); }}></button>
+      <!-- `v` is derived from `viewer`: read its id before clearing `viewer` (after, `v` is null and
+         the handler throws before it sends anything: "Open <host>" did nothing on 7584ad8). -->
+      <button class="viewer__scrim" tabindex="-1" aria-label="Close" onclick={() => { const id = v.id; viewer = null; focusCard(id); }}></button>
       <figure class="viewer__body" class:viewer__body--quote={v.kind === 'quote'}>
         {#if v.kind === 'image' && v.image}
           <img src="rimba://ui/_box/{v.image}" alt={v.title} />
@@ -773,14 +775,14 @@
         <figcaption>
           <span class="viewer__t">{v.kind === 'quote' ? (v.host || 'Quote') : (v.title || v.host)}</span>
           {#if v.url}
-            <button class="viewer__open" onclick={() => { viewer = null; send('box.tab', { id: String(v.id) }); }}>
+            <button class="viewer__open" onclick={() => { const id = v.id; viewer = null; send('box.tab', { id: String(id) }); }}>
               <span>Open {v.host || 'the page'}</span>
               <ExternalLink size={16} strokeWidth={1.7} />
             </button>
           {/if}
         </figcaption>
       </figure>
-      <button class="viewer__x ib" aria-label="Close" title="Close (Esc)" onclick={() => { viewer = null; focusCard(v.id); }}>
+      <button class="viewer__x ib" aria-label="Close" title="Close (Esc)" onclick={() => { const id = v.id; viewer = null; focusCard(id); }}>
         <X size={20} strokeWidth={1.6} />
       </button>
     </div>

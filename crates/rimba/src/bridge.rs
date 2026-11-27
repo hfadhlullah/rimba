@@ -110,28 +110,10 @@ fn dispatch(cmd: &str, query: &str) {
                 views::navigate(&normalize_url(&url));
             }
         }
-        "window.min" => views::with_window(|w| w.minimize()),
-        "window.max" => views::toggle_maximize(),
-        "window.drag" | "window.dragmove" | "window.dragend" => {
-            let n = |k: &str| {
-                param(query, k)
-                    .and_then(|v| v.parse::<f64>().ok())
-                    .unwrap_or(0.0) as i32
-            };
-            let (x, y) = (n("x"), n("y"));
-            match cmd {
-                "window.drag" => {
-                    views::with_window(|w| crate::platform::begin_window_drag(w, x, y))
-                }
-                "window.dragmove" => {
-                    views::with_window(|w| crate::platform::drag_window_to(w, x, y))
-                }
-                _ => crate::platform::end_window_drag(),
-            }
-        }
-        "window.close" => crate::tabs::quit(),
-        "sidebar.expand" => views::set_sidebar_expanded(
-            true,
+        // The pointer entered the sidebar's page. Over a panel that is (partly) out it keeps it
+        // open; over a hidden one it is an edge reveal, which only the edge poll makes, after the
+        // pointer rested there "Sidebar reveal" long (Settings).
+        "sidebar.expand" => views::sidebar_entered(
             param(query, "ts")
                 .and_then(|t| t.parse().ok())
                 .unwrap_or(0.0),

@@ -9,7 +9,7 @@
 import { mkdtempSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { join } from 'node:path';
-import { sleep, check, startRimba, stopRimba, until, serve, webPages, sidebarTabs, bridge, dbRows, logText, TMP } from './lib.mjs';
+import { sleep, check, startRimba, stopRimba, until, serve, webPages, sidebarTabs, bridge, dbRows, logText, TMP, wmQuit } from './lib.mjs';
 
 const DELAY = +(process.env.RIMBA_SLEEP_SECS || 8);
 const srv = serve(8133, { '/slow.html': () => {} }); // never answers: a load that stays in progress
@@ -90,7 +90,7 @@ try {
   // ---- G-03: quit with A and B asleep, start again
   await sleep(1500);
   const list = (await sidebarTabs()).map((t) => t.title);
-  await bridge('window.close');
+  wmQuit();
   const t1 = Date.now();
   while (Date.now() - t1 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200);
   check('G-03 quit with sleeping tabs finishes cleanly (exit 0)', h.proc.exitCode === 0, `exit ${h.proc.exitCode}`);

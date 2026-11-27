@@ -12,11 +12,16 @@ import json, os, subprocess, sys, threading, time, http.server, socketserver
 import dbus
 from PIL import Image
 
+# One memory limit for the whole run (this script, the private KWin, its bus and portal, Rimba),
+# a KWin of the run's own, teardown on every way out: harness.py.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness
+harness.enter_slice()
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '../../..'))
-DIR = os.path.join(ROOT, 'target/e2e-tmp/kwin')
 BUNDLE = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, 'target/bundle')
-SHOTS = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else os.path.join(DIR, 'shots')
+SHOTS = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else os.path.join(harness.KWIN_ROOT, 'shots')
 os.makedirs(SHOTS, exist_ok=True)
 CDP = '9341'
 PORT = 8177
@@ -30,25 +35,17 @@ def check(name, ok, detail=''):
     print(f"{'PASS' if ok else 'FAIL'} {name}{' — ' + detail if detail else ''}", flush=True)
 
 
-# ---- the nested KWin
-if not os.path.exists(os.path.join(DIR, 'env')) or not os.path.exists(os.path.join(DIR, 'kwin.pid')):
-    subprocess.run([os.path.join(HERE, 'kwin.sh'), 'start'], check=True)
-DISPLAY = open(os.path.join(DIR, 'env')).read().strip().split('=', 1)[1]
-os.environ['DBUS_SESSION_BUS_ADDRESS'] = f"unix:path={DIR}/bus"
+# ---- the nested KWin, this run's own
+RUN = harness.Run()
+DIR = RUN.dir
+DISPLAY = RUN.display
 bus = dbus.SessionBus()
 shot_if = dbus.Interface(bus.get_object('org.kde.KWin', '/org/kde/KWin/ScreenShot2'), 'org.kde.KWin.ScreenShot2')
 
 
 def shot(name=None):
-    r, w = os.pipe()
-    out = []
-    t = threading.Thread(target=lambda: out.append(os.fdopen(r, 'rb').read()))
-    t.start()
-    res = shot_if.CaptureWorkspace({'native-resolution': True}, dbus.types.UnixFd(w))
-    os.close(w)
-    t.join()
-    W, H, st, fmt = int(res['width']), int(res['height']), int(res['stride']), int(res['format'])
-    im = Image.frombuffer('RGBA', (W, H), out[0], 'raw', 'RGBA' if fmt in (16, 17, 18) else 'BGRA', st, 1).convert('RGB')
+    W, H, st, fmt, data = harness.capture(shot_if)
+    im = Image.frombuffer('RGBA', (W, H), data, 'raw', 'RGBA' if fmt in (16, 17, 18) else 'BGRA', st, 1).convert('RGB')
     if name:
         im.save(os.path.join(SHOTS, name + '.png'))
     return im
@@ -72,6 +69,9 @@ def drawn(im, f):
 
 TB = ['toolbox', 'run', '-c', 'rimba-dev', 'env', '-u', 'WAYLAND_DISPLAY', f'DISPLAY={DISPLAY}', 'XAUTHORITY=',
       f'CDP_PORT={CDP}', f"DBUS_SESSION_BUS_ADDRESS=unix:path={DIR}/bus"]
+# Rimba runs in the toolbox, outside this script's scope (podman puts it in the container's
+# cgroup): a scope of its own there, in the run's slice, under the run's one limit.
+SCOPE = harness.scope_cmd()
 
 
 def tb(*cmd, text=True):
@@ -91,11 +91,14 @@ def bridge(cmd, **params):
     tb('node', os.path.join(HERE, 'cdp.mjs'), 'bridge', cmd, json.dumps(params))
 
 
-WIN = "var w = null; var s = workspace.stackingOrder; for (var i = 0; i < s.length; i++) if (s[i].caption.indexOf('Page ') == 0 && !s[i].minimized && !s[i].hidden) w = s[i];"
+# Rimba's window. Since phase 10 its title is "Settings" while Settings is open (it was always the
+# page's), and it has the window manager's frame: the checks measure inside it (the client area).
+RIMBA_TITLE = "(s[i].caption.indexOf('Page ') == 0 || s[i].caption.indexOf('Settings') == 0 || s[i].caption.indexOf('Box ') == 0)"
+WIN = "var w = null; var s = workspace.stackingOrder; for (var i = 0; i < s.length; i++) if (" + RIMBA_TITLE + " && !s[i].minimized && !s[i].hidden) w = s[i];"
 
 
 def frame():
-    out = kscript(WIN + " result = w ? [w.frameGeometry.x, w.frameGeometry.y, w.frameGeometry.width, w.frameGeometry.height].map(Math.round).join(' ') : '';")
+    out = kscript(WIN + " result = w ? [w.clientGeometry.x, w.clientGeometry.y, w.clientGeometry.width, w.clientGeometry.height].map(Math.round).join(' ') : '';")
     return tuple(map(int, out.split())) if out and out != 'NO RESULT' else None
 
 
@@ -134,12 +137,11 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 # ---- Rimba
 data = os.path.join(DIR, f'rdata-{int(time.time())}')
 os.makedirs(data)
-log = open(os.path.join(DIR, 'rimba.log'), 'w')
-PIDFILE = os.path.join(DIR, 'rimba.pid')
-if os.path.exists(PIDFILE):
-    os.unlink(PIDFILE)
+# The log outlives the run's folder (removed at the end unless E2E_KEEP=1).
+log = open(os.path.join(SHOTS, 'rimba.log'), 'w')
+PIDFILE = RUN.rimba_pidfile
 # Its own session inside the toolbox (the PID space is the host's): stopped by its group id.
-rimba = subprocess.Popen(TB + [f'XDG_DATA_HOME={data}', 'RIMBA_DEBUG=1', 'setsid', '-w', 'bash', '-c',
+rimba = subprocess.Popen(TB + [f'XDG_DATA_HOME={data}', 'RIMBA_DEBUG=1', *SCOPE, 'setsid', '-w', 'bash', '-c',
                                f'echo $$ > {PIDFILE}; cd {BUNDLE} && exec ./rimba --ozone-platform=x11 --remote-debugging-port={CDP} http://localhost:{PORT}/a.html'],
                          stdout=log, stderr=log)
 try:
@@ -212,7 +214,7 @@ try:
     time.sleep(1.2)
     im = shot('k6-minimised')
     check('K6 minimised: no sidebar on screen', near(im.getpixel(spot), (0, 0, 0)), str(im.getpixel(spot)))
-    kscript("var s = workspace.stackingOrder; for (var i = 0; i < s.length; i++) if (s[i].caption.indexOf('Page ') == 0 && s[i].minimized) { s[i].minimized = false; workspace.activeWindow = s[i]; } result = 'restored';")
+    kscript("var s = workspace.stackingOrder; for (var i = 0; i < s.length; i++) if (" + RIMBA_TITLE + " && s[i].minimized) { s[i].minimized = false; workspace.activeWindow = s[i]; } result = 'restored';")
     time.sleep(1.5)
     check('K6 restored: the sidebar is back', near(shot().getpixel(spot), side_px))
     for what, js_set in (('moved', '{x: 120, y: 60, width: 1280, height: 800}'), ('resized', '{x: 120, y: 60, width: 1050, height: 680}')):
@@ -250,7 +252,9 @@ try:
     tops = kscript()
     im = shot('k4-settings-pinned')
     card = (f[0] + 8 + sw(f[2]) + 8, f[1] + 8)
-    check('K4 Settings is not a window of its own (KWin manages only the tab window)', 'Settings' not in tops, tops.replace('\n', ' | '))
+    # Phase 10: the one window's title is "Settings" while Settings is open; Settings' own panel
+    # window is "Rimba Settings", and that must not be a window KWin manages.
+    check('K4 Settings is not a window of its own (KWin manages only the tab window)', 'Rimba Settings' not in tops and len([l for l in tops.splitlines() if ' M ' in l and 'Page ' not in l and 'Settings' not in l]) == 0, tops.replace('\n', ' | '))
     check('K4 pinned: Settings is drawn exactly in the page card (its top left is Settings, the margin beside it the surface colour)', not near(im.getpixel((card[0] + 30, card[1] + 30)), PAGE) and near(im.getpixel((card[0] - 4, card[1] + 300)), LIGHT), f'{im.getpixel((card[0] + 30, card[1] + 30))}')
     bridge('sidebar.pin', on='0')
     time.sleep(1.5)
@@ -302,7 +306,9 @@ try:
     frames, bad, heights, why = 0, 0, set(), []
     xs = range(bx + 24, bx + bw - 24, 37)
     magenta = lambda p: p[0] > 230 and p[1] < 40 and p[2] > 230
-    while typer.poll() is None:
+    t_type = time.time()
+    # Bounded: a typer that hangs must not keep the loop (and its screenshots) going.
+    while typer.poll() is None and time.time() - t_type < 30 and frames < 600:
         im = shot()
         frames += 1
         end = next((y for y in range(by + 4, by + 600) if all(magenta(im.getpixel((x, y))) for x in xs)), None)
@@ -341,16 +347,7 @@ try:
     im = shot('k2-after-click')
     check('K2 a click on the page closes the bar', near(im.getpixel((bx + bw - 120, by + 26)), (0, 255, 0), 8), str(im.getpixel((bx + bw - 120, by + 26))))
 finally:
-    try:
-        pg = int(open(PIDFILE).read().strip())
-        os.killpg(pg, 15)
-        for _ in range(50):
-            os.killpg(pg, 0)
-            time.sleep(0.1)
-    except Exception:
-        pass
-    if os.path.exists(PIDFILE):
-        os.unlink(PIDFILE)
     srv.shutdown()
+    RUN.teardown()
 print(f'{"ALL PASS" if failed == 0 else str(failed) + " FAILED"}', flush=True)
 sys.exit(1 if failed else 0)

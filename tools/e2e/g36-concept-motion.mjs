@@ -4,7 +4,7 @@
 // Usage: node g36-concept-motion.mjs   (see run.sh; needs `just build`; E2E_SIZE=1440x900)
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep, sh, cdp, bridge, check, startRimba, stopRimba, until, serve, webPages, sidebarTabs, mainWin, geometry, move, hoverEdge, named, dbRows, attach, logText, click, TMP } from './lib.mjs';
+import { sleep, sh, cdp, bridge, check, startRimba, stopRimba, until, serve, webPages, sidebarTabs, mainWin, geometry, move, hoverEdge, named, dbRows, attach, logText, click, TMP, wmQuit } from './lib.mjs';
 import { panelRect } from './panel-lib.mjs';
 const cardW = (w) => w - (Math.min(320, Math.max(240, Math.floor(w / 5))) + 16) - 8; // pinned: the page is a card, 8 px from the edges and the sidebar
 
@@ -232,7 +232,7 @@ try {
   ss.close();
   key('Escape'); await sleep(600);
   // every setting survives a restart, and start pinned applies
-  await bridge('window.close');
+  wmQuit();
   for (let i = 0; i < 60 && h.proc.exitCode === null && h.proc.signalCode === null; i++) await sleep(300);
   h = startRimba({ data, args: [`http://localhost:${PORT}/demo.html`] });
   await until(async () => (await webPages()).length >= 1 && (await sidebarTabs()).length >= 1, 'restart');

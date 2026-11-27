@@ -11,7 +11,7 @@
 import { spawn } from 'node:child_process';
 import { mkdtempSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep, sh, windowId, geometry, move, startRimba, stopRimba, logText, until, serve, webPages, sidebarTabs, bridge, check, targets, cdp, TMP, PORT } from './lib.mjs';
+import { sleep, sh, windowId, geometry, move, startRimba, stopRimba, logText, until, serve, webPages, sidebarTabs, bridge, check, targets, cdp, TMP, PORT, wmQuit } from './lib.mjs';
 
 const srv = serve(8130, {
   '/download.txt': (req, res) => { res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="hello.txt"' }); res.end('hello from rimba'); },
@@ -78,7 +78,7 @@ try {
     // the sidebar's close button
     h = await startWith(page('KEEP1'));
     await bridge('tab.open', { url: page('KEEP2') }); await sleep(1800);
-    await bridge('window.close'); const quit2 = await exited(h, 15000);
+    wmQuit(); const quit2 = await exited(h, 15000);
     check('F12 the sidebar close button quits with two tabs open (exit 0)', quit2 && h.proc.exitCode === 0, `exit ${h.proc.exitCode}`);
     await stopRimba(h); await sleep(1500);
     // the only tab closing itself is the last tab going

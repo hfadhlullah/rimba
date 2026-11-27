@@ -67,6 +67,9 @@ fn main() {
         log_severity: LogSeverity::WARNING,
         // Off-screen panels (panel.rs) are windowless browsers.
         windowless_rendering_enabled: 1,
+        // A page's popup (`window.open` with features) and DevTools get a plain window of CEF's;
+        // without this a page hosted in Rimba's window gets a full Chrome window with a tab strip.
+        use_views_default_popup: 1,
         ..Default::default()
     };
     assert_eq!(

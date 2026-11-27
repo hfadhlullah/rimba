@@ -10,7 +10,9 @@ signal.signal(signal.SIGINT, lambda *a: stop.append(1))
 page = lambda p: p[0] > 230 and p[1] < 40 and p[2] > 230
 frames, bad, heights, why = 0, 0, set(), []
 xs = list(range(24, w - 24, 37))
-while not stop:
+import time
+t_end = time.time() + 120  # never past two minutes, whatever the caller does
+while not stop and time.time() < t_end:
     img = root.get_image(x, y, w, h, X.ZPixmap, 0xffffffff).data
     px = lambda cx, cy: (img[(cy * w + cx) * 4 + 2], img[(cy * w + cx) * 4 + 1], img[(cy * w + cx) * 4])
     frames += 1

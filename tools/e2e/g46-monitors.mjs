@@ -1,7 +1,7 @@
 // Two monitors (Xvfb 3840x1080 split into A 0..1919 and B 1920..3839 with xrandr --setmonitor):
-// Rimba on B, ten tab switches; every tab window's root x stays >= 1920 and does not change.
-// openbox places windows by its own rules, not KWin's: this checks Rimba's side (the incoming
-// window takes the outgoing window's exact bounds and position hints), not KWin's placement.
+// Rimba on B, ten tab switches; the window's root x stays >= 1920 and does not change. Since
+// phase 10 there is one window for every tab (a switch changes a child window): it must also be the
+// same window, with the same rectangle, through every switch.
 //   E2E_SIZE=3840x1080 tools/e2e/run.sh g46-monitors.mjs     (needs `just build`)
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,16 +24,18 @@ try {
     .filter((id) => !/^Rimba (command bar|sidebar|drop zone|toast|hint|Box|Settings|flyer)$/.test(sh(`xdotool getwindowname ${id} 2>/dev/null || true`)))
     .map((id) => ({ id, ...geometry(id) })).filter((g) => g.w > 400 && g.h > 300);
   let bad = 0, samples = 0;
+  const ws = new Set();
   for (let i = 0; i < 10; i++) {
     await bridge('tab.activate', { id: ids[i % ids.length] });
     for (let k = 0; k < 8; k++) {
-      for (const g of visible()) { samples++; xs.add(g.x); if (g.x < 1920) bad++; }
+      for (const g of visible()) { samples++; xs.add(g.x); ws.add(`${g.id} ${g.x},${g.y} ${g.w}x${g.h}`); if (g.x < 1920) bad++; }
       await sleep(60);
     }
     await sleep(300);
   }
   check('every sample of a tab window had root x >= 1920 across 10 switches', bad === 0 && samples > 20, `${samples} samples, ${bad} on monitor A, x values ${[...xs].join(',')}`);
   check('the x never changed', xs.size === 1, [...xs].join(','));
+  check('one window, the same rectangle, through every switch (phase 10)', ws.size === 1, [...ws].join(' | '));
 } catch (e) {
   check('g46 ran to the end', false, e.message);
 } finally {

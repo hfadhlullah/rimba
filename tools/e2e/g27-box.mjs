@@ -11,7 +11,7 @@
 // Usage: node g27-box.mjs     (see run.sh; needs `just build`)
 import { mkdtempSync, readFileSync, existsSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, rustTabs, mainWin, named, boxWin, dbRows, dbExec, seedRows, storeCopy, fakeXdgOpen, screenOfEl, dragBetween, attach, makePng, logText, TMP, results } from './lib.mjs';
+import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, rustTabs, mainWin, named, boxWin, dbRows, dbExec, seedRows, storeCopy, fakeXdgOpen, screenOfEl, dragBetween, attach, makePng, logText, TMP, results, wmQuit } from './lib.mjs';
 
 const PORT = 8163;
 const data = mkdtempSync(join(TMP, 'rimba-g27-'));
@@ -34,7 +34,7 @@ const du = (i) => `data:image/png;base64,${readFileSync(join(assets, `seed${i}.p
 const boxDir = join(data, 'rimba/box');
 const xdgCalls = () => (existsSync(xlog) ? readFileSync(xlog, 'utf8').split('\n').filter(Boolean) : []);
 let bx, sb, tb;
-const quit = async (h) => { await bridge('window.close'); const t0 = Date.now(); while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200); };
+const quit = async (h) => { wmQuit(); const t0 = Date.now(); while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200); };
 const key = async (k, wait = 250) => { sh(`xdotool key ${k}`); await sleep(wait); };
 const typeText = async (t) => { sh(`xdotool type --delay 60 -- ${JSON.stringify(t)}`); await sleep(300); };
 const bwin = () => boxWin();

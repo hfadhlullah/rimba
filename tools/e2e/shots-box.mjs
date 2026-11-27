@@ -9,7 +9,7 @@
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, mainWin, named, boxWin, dbRows, seedRows, storeCopy, attach, makePng, shot, screenOfEl, TMP, results } from './lib.mjs';
+import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, mainWin, named, boxWin, dbRows, seedRows, storeCopy, attach, makePng, shot, screenOfEl, TMP, results, wmQuit, wmToggleMax } from './lib.mjs';
 
 const out = process.env.OUT || '.';
 const PORT = 8162;
@@ -44,7 +44,7 @@ const hoverAt = async (s, sel) => { const p = await at(s, sel); move(p.x - 8, p.
 const awayTop = async () => { const g = win(); move(g.x + g.w / 2 + 100, g.y + 4); await sleep(60); move(g.x + g.w / 2 + 120, g.y + 8); };
 const away = async () => { const g = win(); move(g.x + g.w - 200, g.y + g.h - 150); await sleep(60); move(g.x + g.w - 180, g.y + g.h - 140); };
 const state = () => sb.eval(`(() => { const s = document.querySelector('.shelf'); return { collapsed: s.classList.contains('is-collapsed'), peek: s.classList.contains('is-peek') }; })()`);
-const quit = async () => { await bridge('window.close'); const t0 = Date.now(); while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200); };
+const quit = async () => { wmQuit(); const t0 = Date.now(); while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200); };
 async function start(args) {
   data = mkdtempSync(join(TMP, 'rimba-shots-box-'));
   h = startRimba({ data, args });
@@ -62,7 +62,7 @@ async function detachAll() {
 async function openBox() { if (!boxWin()) { await bridge('box.show'); await until(() => boxWin(), 'the Box', 5000); } await sleep(1100); }
 async function leaveBox() { if (boxWin()) { await bridge('box.close', { back: '1' }); await until(() => !boxWin(), 'the Box to close', 5000); } await sleep(500); }
 async function maximise() {
-  await bridge('window.max');
+  wmToggleMax();
   await sleep(2500);
   await bridge('toast.hide');
 }

@@ -1,61 +1,8 @@
-//! Window moves for the frameless window.
-//!
-//! Workaround (see 03-impl.md): the sidebar is an overlay view, and `-webkit-app-region`
-//! drag regions are not honoured for overlays. The interface reports pointer-down and
-//! pointer-move over its empty areas and Rust moves the window itself. This works on X11
-//! and XWayland; native Wayland will need `xdg_toplevel.move` instead.
+//! X11 helpers for Rimba's windows: the pointer, the X server's view of a window (bounds, shape,
+//! stacking, taskbar state), whether another application is active, and real user input.
+//! X11 and XWayland only.
 
 use cef::*;
-use std::cell::Cell;
-
-thread_local! {
-    /// Pointer and window position at the start of a drag.
-    static DRAG: Cell<Option<((i32, i32), (i32, i32))>> = const { Cell::new(None) };
-}
-
-pub fn begin_window_drag(window: &Window, pointer_x: i32, pointer_y: i32) {
-    let b = window.bounds_in_screen();
-    DRAG.set(Some(((pointer_x, pointer_y), (b.x, b.y))));
-}
-
-pub fn drag_window_to(window: &Window, pointer_x: i32, pointer_y: i32) {
-    if let Some(((px, py), (wx, wy))) = DRAG.get() {
-        window.set_position(Some(&Point {
-            x: wx + pointer_x - px,
-            y: wy + pointer_y - py,
-        }));
-    }
-}
-
-pub fn end_window_drag() {
-    DRAG.set(None);
-}
-
-/// Pointer position and button state on screen (X11 / XWayland).
-#[cfg(target_os = "linux")]
-pub fn pointer_state() -> Option<(i32, i32, u32)> {
-    use x11_dl::xlib::*;
-    let display = get_xdisplay();
-    if display.is_null() {
-        return None;
-    }
-    let xlib = Xlib::open().ok()?;
-    let display = display as *mut Display;
-    unsafe {
-        let root = (xlib.XDefaultRootWindow)(display);
-        let (mut r, mut c) = (0, 0);
-        let (mut rx, mut ry, mut wx, mut wy, mut mask) = (0, 0, 0, 0, 0);
-        (xlib.XQueryPointer)(
-            display, root, &mut r, &mut c, &mut rx, &mut ry, &mut wx, &mut wy, &mut mask,
-        );
-        Some((rx, ry, mask))
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn pointer_state() -> Option<(i32, i32, u32)> {
-    None
-}
 
 /// Pointer position on screen (X11 / XWayland), for the hidden sidebar's hover strip: an
 /// overlay view cannot be transparent, so the strip is detected by polling, not by a view.
@@ -84,109 +31,33 @@ pub fn pointer_position() -> Option<(i32, i32)> {
     None
 }
 
-// ---------------------------------------------------------------- resize by the window's edges
+// ---------------------------------------------------------------- the window's X state
 //
-// Workaround (see 03-impl.md): the frameless window has no frame to grab, a browser view takes
-// every pointer event inside its rectangle, and `-webkit-app-region` does not apply to resize.
-// So eight thin input-only X windows (a 6 px band along each edge, 12 px squares at the corners)
-// sit on top of the window, each with its own resize cursor. Their button presses are read on a
-// separate X connection in a thread; the resize itself is done here on the UI thread, which
-// follows the pointer while button 1 is down, the way the window move is done. X11 / XWayland
-// only; native Wayland would need `xdg_toplevel.resize`.
+// One X connection of its own, read in a thread: the window's moves, resizes, maps and state
+// changes (the overlays follow it), and Chromium clearing the shape of a shaped overlay. The
+// window manager's frame resizes and moves the window (it had resize strips of Rimba's own while
+// it was frameless, until phase 10).
 
 #[cfg(target_os = "linux")]
 mod edges {
-    use super::pointer_state;
-    use cef::rc::*;
-    use cef::{
-        ImplTask, ImplView, ImplWindow, Rect, Task, ThreadId, Window, WrapTask, post_delayed_task,
-        wrap_task,
-    };
+    use cef::{ImplWindow, Rect, Window};
     use std::io::Read;
     use std::os::fd::AsRawFd;
     use std::os::unix::net::UnixStream;
     use std::sync::{Mutex, OnceLock};
     use x11_dl::xlib::{
-        ButtonPress, ButtonPressMask, ButtonReleaseMask, CWCursor, CWEventMask, ConfigureNotify,
-        Display as XDisplay, InputOnly, MapNotify, PropertyChangeMask, PropertyNotify,
-        StructureNotifyMask, UnmapNotify, XEvent, XSetWindowAttributes, Xlib,
+        ConfigureNotify, Display as XDisplay, MapNotify, PropertyChangeMask, PropertyNotify,
+        StructureNotifyMask, UnmapNotify, XEvent, Xlib,
     };
 
-    pub const BAND: i32 = 6;
-    pub const CORNER: i32 = 12;
-    pub const MIN_W: i32 = 640;
-    pub const MIN_H: i32 = 480;
-
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    pub enum Edge {
-        N,
-        S,
-        E,
-        W,
-        NE,
-        NW,
-        SE,
-        SW,
-    }
-
-    pub const ALL: [Edge; 8] = [
-        Edge::N,
-        Edge::S,
-        Edge::E,
-        Edge::W,
-        Edge::NE,
-        Edge::NW,
-        Edge::SE,
-        Edge::SW,
-    ];
-
-    /// X11 cursor font shapes.
-    fn shape(e: Edge) -> u32 {
-        match e {
-            Edge::N => 138,
-            Edge::S => 16,
-            Edge::W => 70,
-            Edge::E => 96,
-            Edge::NW => 134,
-            Edge::NE => 136,
-            Edge::SW => 12,
-            Edge::SE => 14,
-        }
-    }
-
     /// The one X connection (locked: the event thread and the UI thread both use it), and the
-    /// strips of each window by the window's X id.
+    /// windows whose moves and state are watched.
     pub struct Conn {
         pub display: usize,
-        pub strips: Vec<(u64, Vec<(Edge, u64)>)>,
+        pub watched: Vec<u64>,
     }
 
     pub static CONN: Mutex<Option<Conn>> = Mutex::new(None);
-
-    pub struct Drag {
-        pub edge: Edge,
-        pub pointer: (i32, i32),
-        pub start: Rect,
-    }
-
-    thread_local! {
-        pub static DRAG: std::cell::RefCell<Option<Drag>> = const { std::cell::RefCell::new(None) };
-    }
-
-    fn rect_of(e: Edge, w: i32, h: i32) -> (i32, i32, u32, u32) {
-        let (b, c) = (BAND, CORNER);
-        let r = match e {
-            Edge::N => (c, 0, w - 2 * c, b),
-            Edge::S => (c, h - b, w - 2 * c, b),
-            Edge::W => (0, c, b, h - 2 * c),
-            Edge::E => (w - b, c, b, h - 2 * c),
-            Edge::NW => (0, 0, c, c),
-            Edge::NE => (w - c, 0, c, c),
-            Edge::SW => (0, h - c, c, c),
-            Edge::SE => (w - c, h - c, c, c),
-        };
-        (r.0, r.1, r.2.max(1) as u32, r.3.max(1) as u32)
-    }
 
     /// Wakes the event thread (see `open_conn`).
     static KICK: OnceLock<UnixStream> = OnceLock::new();
@@ -246,20 +117,6 @@ mod edges {
                     let mut ev: XEvent = std::mem::zeroed();
                     (xlib.XNextEvent)(display, &mut ev);
                     match ev.get_type() {
-                        ButtonPress => {
-                            let b = ev.button;
-                            if b.button == 1 {
-                                let hit = conn
-                                    .strips
-                                    .iter()
-                                    .flat_map(|(_, ids)| ids.iter())
-                                    .find(|(_, id)| *id == b.window)
-                                    .map(|(e, _)| *e);
-                                if let Some(edge) = hit {
-                                    crate::bridge::post_ui(move || begin(edge));
-                                }
-                            }
-                        }
                         // A window moved, was resized, mapped, unmapped, minimised or maximised:
                         // the overlays follow the shown tab window.
                         ConfigureNotify | MapNotify | UnmapNotify => {
@@ -270,8 +127,8 @@ mod edges {
                             if shaped && ev.get_type() != UnmapNotify && !reshape.contains(&w) {
                                 reshape.push(w);
                             }
-                            // A tab window moved: the overlays follow it.
-                            if !shaped || conn.strips.iter().any(|(p, _)| *p == w) {
+                            // The window moved: the overlays follow it.
+                            if !shaped || conn.watched.contains(&w) {
                                 follow = true;
                             }
                         }
@@ -300,15 +157,15 @@ mod edges {
         }
         let display = unsafe { (xlib.XOpenDisplay)(std::ptr::null()) };
         if display.is_null() {
-            eprintln!("[resize] cannot open the X connection; no resize from the edges");
+            eprintln!("[x11] cannot open the X connection");
             return None;
         }
         *guard = Some(Conn {
             display: display as usize,
-            strips: Vec::new(),
+            watched: Vec::new(),
         });
         drop(guard);
-        // Reads the strips' button presses and the windows' moves and state changes. It sleeps
+        // Reads the windows' moves and state changes. It sleeps
         // in poll(2) on the connection until the X server sends something, or the UI thread says
         // (`kick`) that its own use of the connection may have queued events: no timer, no
         // wakeups while idle.
@@ -321,83 +178,27 @@ mod edges {
             .name("rimba-xevents".into())
             .spawn(move || event_loop(fd, wake_rx));
         if spawned.is_err() {
-            eprintln!("[resize] cannot start the X event thread; no resize from the edges");
+            eprintln!("[x11] cannot start the X event thread");
         }
         Some(())
     }
 
-    /// Eight strips on a tab window; the window's strips are looked up by its X id later.
-    pub fn install(window: &Window, edges: &[Edge]) {
-        let parent = window.window_handle();
+    /// Watch the window's moves, resizes, maps and state changes (the overlays follow it).
+    pub fn watch(window: &Window) {
+        let xid = window.window_handle();
         let Ok(xlib) = Xlib::open() else { return };
-        if parent == 0 || open_conn(&xlib).is_none() {
+        if xid == 0 || open_conn(&xlib).is_none() {
             return;
         }
-        let size = window.size();
         let _kick = Kick;
         let Ok(mut guard) = CONN.lock() else { return };
         let Some(conn) = guard.as_mut() else { return };
         let display = conn.display as *mut XDisplay;
-        let mut ids: Vec<(Edge, u64)> = Vec::new();
         unsafe {
-            // Moves, resizes, maps and state changes of the window itself (the overlays follow it).
-            (xlib.XSelectInput)(display, parent, StructureNotifyMask | PropertyChangeMask);
-            for e in edges.iter() {
-                let (x, y, w, h) = rect_of(*e, size.width, size.height);
-                let cursor = (xlib.XCreateFontCursor)(display, shape(*e));
-                let mut attrs: XSetWindowAttributes = std::mem::zeroed();
-                attrs.event_mask = ButtonPressMask | ButtonReleaseMask;
-                attrs.cursor = cursor;
-                let id = (xlib.XCreateWindow)(
-                    display,
-                    parent,
-                    x,
-                    y,
-                    w,
-                    h,
-                    0,
-                    0,
-                    InputOnly as u32,
-                    std::ptr::null_mut(),
-                    CWEventMask | CWCursor,
-                    &mut attrs,
-                );
-                (xlib.XMapRaised)(display, id);
-                ids.push((*e, id));
-            }
+            (xlib.XSelectInput)(display, xid, StructureNotifyMask | PropertyChangeMask);
             (xlib.XFlush)(display);
         }
-        conn.strips.push((parent, ids));
-    }
-
-    /// Follow the window's size and state: unmapped while maximised or fullscreen.
-    pub fn update(window: &Window, force_hide: bool, size_override: Option<(i32, i32)>) {
-        let parent = window.window_handle();
-        let size = match size_override {
-            Some((width, height)) => cef::Size { width, height },
-            None => window.size(),
-        };
-        let hide = force_hide || window.is_maximized() == 1 || window.is_fullscreen() == 1;
-        let Ok(xlib) = Xlib::open() else { return };
-        let _kick = Kick;
-        let Ok(guard) = CONN.lock() else { return };
-        let Some(conn) = guard.as_ref() else { return };
-        let Some((_, ids)) = conn.strips.iter().find(|(p, _)| *p == parent) else {
-            return;
-        };
-        let display = conn.display as *mut XDisplay;
-        unsafe {
-            for (e, id) in ids {
-                if hide {
-                    (xlib.XUnmapWindow)(display, *id);
-                } else {
-                    let (x, y, w, h) = rect_of(*e, size.width, size.height);
-                    (xlib.XMoveResizeWindow)(display, *id, x, y, w, h);
-                    (xlib.XMapRaised)(display, *id);
-                }
-            }
-            (xlib.XFlush)(display);
-        }
+        conn.watched.push(xid);
     }
 
     /// Where the window really is, asked of the X server (the position CEF reports can be stale
@@ -464,35 +265,6 @@ mod edges {
                 r.width.max(1) as u32,
                 r.height.max(1) as u32,
             );
-            (xlib.XFlush)(display);
-        }
-    }
-
-    /// Tell the window manager where the window must be (WM_NORMAL_HINTS with USPosition and
-    /// USSize), before the window is mapped: a window manager that places new windows by its own
-    /// policy (KWin: the primary or pointer monitor) keeps the position a user or program asked for.
-    pub fn pin_position(window: &Window, r: &Rect) {
-        let xid = window.window_handle();
-        let Ok(xlib) = Xlib::open() else { return };
-        if xid == 0 || open_conn(&xlib).is_none() {
-            return;
-        }
-        let _kick = Kick;
-        let Ok(guard) = CONN.lock() else { return };
-        let Some(conn) = guard.as_ref() else { return };
-        let display = conn.display as *mut XDisplay;
-        unsafe {
-            let hints = (xlib.XAllocSizeHints)();
-            if hints.is_null() {
-                return;
-            }
-            (*hints).flags = x11_dl::xlib::USPosition | x11_dl::xlib::USSize;
-            (*hints).x = r.x;
-            (*hints).y = r.y;
-            (*hints).width = r.width;
-            (*hints).height = r.height;
-            (xlib.XSetWMNormalHints)(display, xid, hints);
-            (xlib.XFree)(hints as *mut _);
             (xlib.XFlush)(display);
         }
     }
@@ -682,8 +454,8 @@ mod edges {
             }
             // Ask for the window's own moves, resizes and maps (the event thread re-applies
             // the shape the moment Chromium clears it, see `reapply_now`).
-            // (A tab window also reports its state changes, see `install`.)
-            let mask = if conn.strips.iter().any(|(p, _)| *p == xid) {
+            // (The window also reports its state changes, see `watch`.)
+            let mask = if conn.watched.contains(&xid) {
                 StructureNotifyMask | PropertyChangeMask
             } else {
                 StructureNotifyMask
@@ -801,12 +573,12 @@ mod edges {
         }
     }
 
-    /// Forget a destroyed window's strips.
+    /// Forget a destroyed window.
     pub fn forget(parent: u64) {
         let _kick = Kick;
         if let Ok(mut g) = CONN.lock() {
             if let Some(c) = g.as_mut() {
-                c.strips.retain(|(p, _)| *p != parent);
+                c.watched.retain(|p| *p != parent);
             }
         }
         if let Ok(mut c) = SHAPES.lock() {
@@ -820,25 +592,6 @@ mod edges {
     /// always-on-top, are left alone.
     pub fn set_skip(window: &Window, skip: bool) {
         set_state(window, &["SKIP_TASKBAR", "SKIP_PAGER"], skip);
-    }
-
-    /// Give the window no X background: when the server exposes it (it was raised from under
-    /// another window) it leaves the pixels that are on screen instead of filling the window with
-    /// a colour, so no frame between two pages shows a colour that belongs to neither.
-    pub fn no_background(window: &Window) {
-        let xid = window.window_handle();
-        let Ok(xlib) = Xlib::open() else { return };
-        if xid == 0 || open_conn(&xlib).is_none() {
-            return;
-        }
-        let _kick = Kick;
-        let Ok(guard) = CONN.lock() else { return };
-        let Some(conn) = guard.as_ref() else { return };
-        let display = conn.display as *mut XDisplay;
-        unsafe {
-            (xlib.XSetWindowBackgroundPixmap)(display, xid, 0);
-            (xlib.XFlush)(display);
-        }
     }
 
     /// Raise `window` to the top of the stack (XRaiseWindow). A transient-for window stays above
@@ -953,169 +706,6 @@ mod edges {
             (xlib.XFlush)(display);
         }
     }
-
-    /// Give a window that is not mapped the window type `_NET_WM_WINDOW_TYPE_SPLASH` (`splash`)
-    /// or `_NET_WM_WINDOW_TYPE_NORMAL`. Chromium writes `_NET_WM_STATE` itself just before it maps
-    /// a window, so the skip-taskbar flags written earlier are lost; the window type it does not
-    /// touch. A splash window is left out of taskbars and pagers by every window manager that
-    /// follows EWMH, from the moment it is first managed. Does nothing for a mapped window.
-    pub fn set_type(window: &Window, splash: bool) {
-        let xid = window.window_handle();
-        let Ok(xlib) = Xlib::open() else { return };
-        if xid == 0 || open_conn(&xlib).is_none() {
-            return;
-        }
-        let _kick = Kick;
-        let Ok(guard) = CONN.lock() else { return };
-        let Some(conn) = guard.as_ref() else { return };
-        let display = conn.display as *mut XDisplay;
-        unsafe {
-            let mut attrs: x11_dl::xlib::XWindowAttributes = std::mem::zeroed();
-            if (xlib.XGetWindowAttributes)(display, xid, &mut attrs) == 0
-                || attrs.map_state != x11_dl::xlib::IsUnmapped
-            {
-                return;
-            }
-            let atom = |n: &str| {
-                let c = std::ffi::CString::new(n).unwrap();
-                (xlib.XInternAtom)(display, c.as_ptr(), 0)
-            };
-            let kind = atom("_NET_WM_WINDOW_TYPE");
-            let value: [u64; 1] = [atom(if splash {
-                "_NET_WM_WINDOW_TYPE_SPLASH"
-            } else {
-                "_NET_WM_WINDOW_TYPE_NORMAL"
-            })];
-            (xlib.XChangeProperty)(
-                display,
-                xid,
-                kind,
-                x11_dl::xlib::XA_ATOM,
-                32,
-                x11_dl::xlib::PropModeReplace,
-                value.as_ptr() as *const u8,
-                1,
-            );
-            (xlib.XFlush)(display);
-        }
-    }
-
-    fn begin(edge: Edge) {
-        let Some((px, py, _)) = pointer_state() else {
-            return;
-        };
-        let Some(win) = crate::views::with_ui(|ui| ui.window.clone()) else {
-            return;
-        };
-        if win.is_maximized() == 1 || win.is_fullscreen() == 1 {
-            return;
-        }
-        let start = win.bounds_in_screen();
-        DRAG.with(|d| {
-            *d.borrow_mut() = Some(Drag {
-                edge,
-                pointer: (px, py),
-                start,
-            })
-        });
-        eprintln!("[resize] begin {edge:?}");
-        schedule();
-    }
-
-    /// New bounds for a drag at pointer (x, y): the edge moves, the opposite one stays, and the
-    /// window never gets smaller than 640 x 480.
-    pub fn resized(d: &Drag, x: i32, y: i32) -> Rect {
-        let (dx, dy) = (x - d.pointer.0, y - d.pointer.1);
-        let s = &d.start;
-        let (mut left, mut top, mut right, mut bottom) = (s.x, s.y, s.x + s.width, s.y + s.height);
-        match d.edge {
-            Edge::W | Edge::NW | Edge::SW => left = (s.x + dx).min(right - MIN_W),
-            Edge::E | Edge::NE | Edge::SE => right = (right + dx).max(left + MIN_W),
-            _ => {}
-        }
-        match d.edge {
-            Edge::N | Edge::NW | Edge::NE => top = (s.y + dy).min(bottom - MIN_H),
-            Edge::S | Edge::SW | Edge::SE => bottom = (bottom + dy).max(top + MIN_H),
-            _ => {}
-        }
-        Rect {
-            x: left,
-            y: top,
-            width: right - left,
-            height: bottom - top,
-        }
-    }
-
-    wrap_task! {
-        struct ResizeTick;
-
-        impl Task {
-            fn execute(&self) {
-                let Some((x, y, mask)) = pointer_state() else {
-                    DRAG.with(|d| *d.borrow_mut() = None);
-                    return;
-                };
-                // Button1Mask = 0x100.
-                if mask & 0x100 == 0 {
-                    DRAG.with(|d| *d.borrow_mut() = None);
-                    eprintln!("[resize] end");
-                    return;
-                }
-                let rect = DRAG.with(|d| d.borrow().as_ref().map(|d| resized(d, x, y)));
-                if let Some(rect) = rect {
-                    crate::views::with_window(|w| w.set_bounds(Some(&rect)));
-                    schedule();
-                }
-            }
-        }
-    }
-
-    fn schedule() {
-        let mut task = ResizeTick::new();
-        post_delayed_task(ThreadId::UI, Some(&mut task), 8);
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        fn drag(edge: Edge) -> Drag {
-            Drag {
-                edge,
-                pointer: (500, 400),
-                start: Rect {
-                    x: 100,
-                    y: 100,
-                    width: 1000,
-                    height: 700,
-                },
-            }
-        }
-
-        #[test]
-        fn east_and_south_grow_the_far_side() {
-            let r = resized(&drag(Edge::SE), 560, 450);
-            assert_eq!((r.x, r.y, r.width, r.height), (100, 100, 1060, 750));
-        }
-
-        #[test]
-        fn west_and_north_move_the_near_side() {
-            let r = resized(&drag(Edge::NW), 450, 380);
-            assert_eq!((r.x, r.y, r.width, r.height), (50, 80, 1050, 720));
-        }
-
-        #[test]
-        fn the_window_stops_at_640_by_480() {
-            let r = resized(&drag(Edge::E), -5000, 400);
-            assert_eq!(r.width, MIN_W);
-            let r = resized(&drag(Edge::W), 9000, 400);
-            assert_eq!((r.x + r.width, r.width), (1100, MIN_W));
-            let r = resized(&drag(Edge::N), 500, 9000);
-            assert_eq!((r.y + r.height, r.height), (800, MIN_H));
-            let r = resized(&drag(Edge::S), 500, -9000);
-            assert_eq!(r.height, MIN_H);
-        }
-    }
 }
 
 // ---------------------------------------------------------------- real user input
@@ -1224,16 +814,6 @@ pub fn start_input_watch() {
 #[cfg(not(target_os = "linux"))]
 pub fn start_input_watch() {}
 
-#[cfg(target_os = "linux")]
-pub fn install_resize_edges(window: &Window) {
-    edges::install(window, &edges::ALL);
-}
-
-#[cfg(target_os = "linux")]
-pub fn update_resize_edges(window: &Window) {
-    edges::update(window, false, None);
-}
-
 /// Move and size a window through the X server, if it is not at `r` already.
 #[cfg(target_os = "linux")]
 pub fn place_window(window: &Window, r: &Rect) {
@@ -1242,15 +822,6 @@ pub fn place_window(window: &Window, r: &Rect) {
 
 #[cfg(not(target_os = "linux"))]
 pub fn place_window(_window: &Window, _r: &Rect) {}
-
-/// Ask the window manager to keep a window that is about to be mapped at `r`.
-#[cfg(target_os = "linux")]
-pub fn pin_position(window: &Window, r: &Rect) {
-    edges::pin_position(window, r);
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn pin_position(_window: &Window, _r: &Rect) {}
 
 /// Clip an overlay window to a rounded rectangle (and to `x >= clip_left`); see `edges::set_shape`.
 #[cfg(target_os = "linux")]
@@ -1301,16 +872,6 @@ pub fn set_skip_taskbar(window: &Window, skip: bool) {
     edges::set_skip(window, skip);
 }
 
-/// A window that is about to be mapped as a background tab is a splash window until it is
-/// shown for real (see `edges::set_type`).
-#[cfg(target_os = "linux")]
-pub fn set_background_type(window: &Window, background: bool) {
-    edges::set_type(window, background);
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn set_background_type(_window: &Window, _background: bool) {}
-
 /// Stack an overlay window with its tab window (WM_TRANSIENT_FOR), not above every window on the
 /// desktop.
 #[cfg(target_os = "linux")]
@@ -1360,16 +921,11 @@ pub fn forget_window(_xid: u64) {}
 #[cfg(not(target_os = "linux"))]
 pub fn set_skip_taskbar(_window: &Window, _skip: bool) {}
 
+/// Follow the window's moves, resizes, maps and state changes (`views::follow_event`).
 #[cfg(target_os = "linux")]
-pub fn no_background(window: &Window) {
-    edges::no_background(window);
+pub fn watch_window(window: &Window) {
+    edges::watch(window)
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn no_background(_window: &Window) {}
-
-#[cfg(not(target_os = "linux"))]
-pub fn install_resize_edges(_window: &Window) {}
-
-#[cfg(not(target_os = "linux"))]
-pub fn update_resize_edges(_window: &Window) {}
+pub fn watch_window(_window: &Window) {}

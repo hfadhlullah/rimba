@@ -12,7 +12,7 @@
 import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync, existsSync, mkdirSync, truncateSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
-import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, mainWin, named, dbRows, attach, makePng, TMP, ROOT } from './lib.mjs';
+import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, mainWin, named, dbRows, attach, makePng, TMP, ROOT, wmQuit } from './lib.mjs';
 import { panelRect } from './panel-lib.mjs';
 
 const PORT = 8160;
@@ -325,7 +325,7 @@ try {
   writeFileSync(join(boxDir, 'deadbeefdeadbeefdeadbeef.png'), 'stray'); // a file no row points to
   writeFileSync(join(boxDir, '.tmp-halfwritten'), 'x');
   srv.close();
-  await bridge('window.close');
+  wmQuit();
   const t0 = Date.now(); while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200);
   h = startRimba({ data, log: join(data, 'run2.log') });
   await until(async () => (await sidebarTabs()).length >= 1, 'restored tabs', 20000);

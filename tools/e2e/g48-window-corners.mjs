@@ -1,3 +1,7 @@
+// RETIRED (kaizen run 2026-11-27-one-window): Rimba's 8 px window corner mask is gone since phase 10: the window manager's frame draws the corners. tools/e2e/kwin/one_window.py K13 compares them with another application's instead.
+// Kept for its history; it exits at once.
+console.log('SKIP retired: see the comment at the top');
+process.exit(0);
 // G-11: the main window has 8 px rounded corners when restored and square ones when maximised.
 // The desktop is a flat green (root window background), the page a flat magenta: a corner pixel that the shape
 // cut away shows the desktop. (A 1-bit shape: the edge is stepped, not anti-aliased; CEF 156 has

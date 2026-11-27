@@ -1,10 +1,17 @@
-//! The windows: one frameless Chrome-style window per tab, the overlay windows (sidebar,
-//! drop zone, command bar) that follow the active tab window, and popup windows.
+//! The windows: Rimba's one window, with the window manager's frame, that holds every tab's page
+//! and the panels (sidebar, command bar, Settings, Box) as child windows; the overlay windows of
+//! the old `RIMBA_PANELS=views` fallback; and popup windows.
 //!
-//! Why a window per tab: a Chrome-style `BrowserView` is welded to its own Chrome browser
-//! window, and moving one between windows (or leaving it detached) crashes Chromium (spike
-//! rounds 1 and 2 in 03-impl.md). So a tab's page is created in its own window and never
-//! moved; a switch shows that window at the active window's geometry and withdraws the old one.
+//! Why the pages are native child windows: a CEF Views window holds at most one Chrome-style
+//! `BrowserView` ("Cannot add multiple Chrome style BrowserViews"), and moving one between
+//! windows crashed Chromium (phase 2, spike rounds 1 and 2), so phase 2 gave every tab its own
+//! window and a switch showed one and hid the other, which a window manager animates (KWin's
+//! open/close effect on every switch). A Chrome-style browser can also be made with a window of
+//! the application's as its parent (`WindowInfo::set_as_child`): each tab's page is such a child
+//! of this window, a switch maps one child and unmaps the other, and the window manager sees
+//! nothing. The spike of kaizen run 2026-11-27-one-window checked switching, closing (one page's
+//! close never closes the window), typing, popups, fullscreen, drops and throttling of hidden
+//! pages (an unmapped page reports `hidden` and is throttled).
 
 use cef::*;
 use std::cell::RefCell;
@@ -12,10 +19,8 @@ use std::cell::RefCell;
 use crate::views;
 
 wrap_window_delegate! {
-    struct TabWindowDelegate {
-        view: RefCell<Option<BrowserView>>,
-        tab: u32,
-        show: bool,
+    struct MainWindowDelegate {
+        _unused: (),
     }
 
     impl ViewDelegate {
@@ -25,9 +30,8 @@ wrap_window_delegate! {
         fn minimum_size(&self, _view: Option<&mut View>) -> Size {
             Size { width: 640, height: 480 }
         }
-        // CEF puts the theme's own background back on every theme change (the page's browser
-        // joining the window applies the Chrome theme; a dark desktop gives #1f1f1f): the margins
-        // around the page card are the surface colour again right after.
+        // CEF puts the theme's own background back on every theme change (a dark desktop gives
+        // #1f1f1f): the margins around the page card are the surface colour again right after.
         fn on_theme_changed(&self, view: Option<&mut View>) {
             if let Some(v) = view {
                 v.set_background_color(views::surface_color());
@@ -46,126 +50,44 @@ wrap_window_delegate! {
 
         fn on_window_created(&self, window: Option<&mut Window>) {
             let Some(window) = window else { return };
-            let settings = BoxLayoutSettings {
-                horizontal: 1,
-                cross_axis_alignment: AxisAlignment::STRETCH,
-                ..Default::default()
-            };
-            let layout = window.set_to_box_layout(Some(&settings));
-            if let Some(page) = self.view.borrow().as_ref() {
-                let mut view = View::from(page);
-                window.add_child_view(Some(&mut view));
-                if let Some(layout) = &layout {
-                    layout.set_flex_for_view(Some(&mut view), 1);
-                }
-            }
+            window.set_to_fill_layout();
             // The window colour: the margins around the page card (pinned) are this colour.
             window.set_background_color(views::surface_color());
             window.set_title(Some(&CefString::from("Rimba")));
-            // Left out of the taskbar and pager until it is the active window.
-            crate::platform::set_skip_taskbar(window, true);
-            crate::platform::install_resize_edges(window);
-            crate::platform::no_background(window);
-            let page = self.view.borrow().clone();
-            crate::tabs::on_window_created(self.tab, window.clone(), page, self.show);
+            window.center_window(Some(&Size { width: 1280, height: 800 }));
+            window.show();
+            crate::tabs::on_main_window_created(window.clone());
         }
 
-        fn on_window_bounds_changed(&self, window: Option<&mut Window>, _bounds: Option<&Rect>) {
-            if let Some(w) = window {
-                if crate::tabs::is_active_window(w) {
-                    views::layout();
-                    crate::platform::update_resize_edges(w);
-                }
-            }
+        fn on_window_bounds_changed(&self, _window: Option<&mut Window>, _bounds: Option<&Rect>) {
+            views::layout();
         }
 
-        fn on_window_activation_changed(&self, _window: Option<&mut Window>, _active: i32) {
+        fn on_window_activation_changed(&self, _window: Option<&mut Window>, active: i32) {
             views::activation_changed();
+            // The window manager gives the keyboard to the window; the page is a child of it.
+            if active == 1 {
+                crate::tabs::refocus();
+            }
         }
 
         fn on_window_destroyed(&self, window: Option<&mut Window>) {
             if let Some(w) = window {
                 crate::platform::forget_window(w.window_handle());
             }
-            *self.view.borrow_mut() = None;
-            crate::tabs::on_window_destroyed(self.tab);
+            crate::tabs::on_main_window_destroyed();
         }
 
+        // Only the window manager (the title bar's close button, Alt+F4, the taskbar) and Rimba's
+        // own quit close the window: both quit. The pages close first (their unload handlers
+        // run); the window closes once they have.
         fn can_close(&self, _window: Option<&mut Window>) -> i32 {
-            // A tab closed from Rimba closes plainly. Otherwise CEF tells who asked: a page's own
-            // window.close() is a mandatory close, the window manager's request is cancelable
-            // and quits (save the session, close every other window).
-            let host = self.view.borrow().as_ref().and_then(|p| p.browser()).and_then(|b| b.host());
-            let page_initiated = host.as_ref().is_some_and(|h| h.is_ready_to_be_closed() == 1);
-            crate::tabs::on_close_request(self.tab, page_initiated);
-            host.map(|h| h.try_close_browser()).unwrap_or(1)
+            crate::tabs::on_window_close_request() as i32
         }
 
-        fn is_frameless(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_resize(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_maximize(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_minimize(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn window_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::CHROME }
-    }
-}
-
-/// Create a tab's window with its page in it. `show` makes it the active, visible window.
-pub fn create_tab_window(tab: u32, url: &str, show: bool) {
-    let view = views::create_page_view(url, tab);
-    let mut delegate = TabWindowDelegate::new(RefCell::new(view), tab, show);
-    window_create_top_level(Some(&mut delegate));
-}
-
-wrap_window_delegate! {
-    struct EmptyWindowDelegate {
-        _unused: (),
-    }
-
-    impl ViewDelegate {
-        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
-            Size { width: 1280, height: 800 }
-        }
-        fn minimum_size(&self, _view: Option<&mut View>) -> Size {
-            Size { width: 640, height: 480 }
-        }
-        // The theme's background replaces ours at a theme change: put the desk colour back.
-        fn on_theme_changed(&self, view: Option<&mut View>) {
-            if let Some(v) = view {
-                v.set_background_color(views::desk_color());
-            }
-        }
-    }
-
-    impl PanelDelegate {}
-
-    impl WindowDelegate {
-        fn on_window_created(&self, window: Option<&mut Window>) {
-            let Some(window) = window else { return };
-            window.set_to_fill_layout();
-            window.set_background_color(views::desk_color());
-            crate::platform::set_skip_taskbar(window, true);
-            crate::platform::install_resize_edges(window);
-            crate::tabs::on_empty_window_created(window.clone());
-        }
-
-        fn on_window_bounds_changed(&self, window: Option<&mut Window>, _bounds: Option<&Rect>) {
-            if let Some(w) = window {
-                if crate::tabs::is_active_window(w) {
-                    views::layout();
-                    crate::platform::update_resize_edges(w);
-                }
-            }
-        }
-
-        fn on_window_destroyed(&self, window: Option<&mut Window>) {
-            if let Some(w) = window {
-                crate::platform::forget_window(w.window_handle());
-            }
-            crate::tabs::on_empty_window_destroyed();
-        }
-
-        // No page here to catch shortcuts: the window takes the few that make sense with no
-        // tab (Ctrl+T and Ctrl+L open the command bar, Ctrl+Shift+T reopens, Ctrl+S, Ctrl+Q).
+        // With no page shown nothing else catches shortcuts: the window takes the few that make
+        // sense with no tab (Ctrl+T and Ctrl+L open the command bar, Ctrl+Shift+T reopens,
+        // Ctrl+S, Ctrl+Q).
         fn on_key_event(&self, _window: Option<&mut Window>, event: Option<&KeyEvent>) -> i32 {
             let Some(event) = event else { return 0 };
             if event.type_ != KeyEventType::RAWKEYDOWN {
@@ -181,12 +103,7 @@ wrap_window_delegate! {
             }
         }
 
-        fn can_close(&self, _window: Option<&mut Window>) -> i32 {
-            crate::tabs::on_close_request(0, false);
-            1
-        }
-
-        fn is_frameless(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn is_frameless(&self, _window: Option<&mut Window>) -> i32 { 0 }
         fn can_resize(&self, _window: Option<&mut Window>) -> i32 { 1 }
         fn can_maximize(&self, _window: Option<&mut Window>) -> i32 { 1 }
         fn can_minimize(&self, _window: Option<&mut Window>) -> i32 { 1 }
@@ -194,9 +111,9 @@ wrap_window_delegate! {
     }
 }
 
-/// The window of the new-tab state: no page, just the desk colour.
-pub fn create_empty_window() {
-    let mut delegate = EmptyWindowDelegate::new(());
+/// Create Rimba's window (once); the first page is made in it when it exists.
+fn create_main_window() {
+    let mut delegate = MainWindowDelegate::new(());
     window_create_top_level(Some(&mut delegate));
 }
 
@@ -320,7 +237,7 @@ wrap_task! {
 }
 
 /// Benchmark support: `--bench-sites=<file>` (one URL per line) opens every site after the
-/// first (the start page) as a background tab window, so the benchmark has ten real tabs.
+/// first (the start page) as a background tab, so the benchmark has ten real tabs.
 fn open_bench_tabs() {
     let Some(cl) = command_line_get_global() else {
         return;
@@ -342,7 +259,8 @@ fn open_bench_tabs() {
     }
 }
 
-/// Restore the session, then open the overlay windows and the active tab's window.
+/// Restore the session, then open the overlay windows and Rimba's window (the active tab's page
+/// is made in it, `tabs::on_main_window_created`).
 pub fn open_main_window() {
     crate::platform::start_input_watch();
     let startup = crate::tabs::init(
@@ -358,16 +276,17 @@ pub fn open_main_window() {
     let _ = startup.pinned;
     views::with_ui(|ui| ui.pinned = crate::settingsview::start_pinned());
     create_overlay_windows();
-    match &startup.active {
-        Some((id, url)) => {
-            create_tab_window(*id, url, true);
-            // The workaround is for the extension case only; without one the first navigation is fine.
-            if crate::extensions::load_extension_arg().is_some() {
-                let mut task = EnsureLoaded::new(*id, url.clone());
-                post_delayed_task(ThreadId::UI, Some(&mut task), 2500);
-            }
+    create_main_window();
+}
+
+/// The window exists: the first page (the active tab), then the benchmark's tabs.
+pub fn first_page(active: Option<(u32, String)>) {
+    if let Some((id, url)) = &active {
+        // The workaround is for the extension case only; without one the first navigation is fine.
+        if crate::extensions::load_extension_arg().is_some() {
+            let mut task = EnsureLoaded::new(*id, url.clone());
+            post_delayed_task(ThreadId::UI, Some(&mut task), 2500);
         }
-        None => create_empty_window(),
     }
     open_bench_tabs();
 }

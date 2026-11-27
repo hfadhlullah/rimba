@@ -177,7 +177,8 @@ try {
   const text = 'garden recipe docs';
   const typing = new Promise((res) => { const p = spawn('xdotool', ['type', '--delay', '45', '--', text], { env: { ...process.env, DISPLAY } }); p.on('close', res); });
   let done = false; typing.then(() => (done = true));
-  while (!done) {
+  const tEnd = Date.now() + 30000; // bounded, whatever xdotool does
+  while (!done && Date.now() < tEnd && samples.length < 5000) {
     samples.push(await bar(`(() => { const v = document.querySelector('.cmd__in').value.toLowerCase().split(/\\s+/).filter(Boolean); return { v: document.querySelector('.cmd__in').value, rows: Array.from(document.querySelectorAll('.cmd__row[data-kind="history"]')).map(r => r.querySelector('.cmd__t').textContent.toLowerCase()) , ok: Array.from(document.querySelectorAll('.cmd__row[data-kind="history"]')).every(r => { const t = r.querySelector('.cmd__t').textContent.toLowerCase(); return v.every(w => t.includes(w)); }) }; })()`));
     await sleep(8);
   }

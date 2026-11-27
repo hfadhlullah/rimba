@@ -161,21 +161,18 @@ impl Kind {
     }
 }
 
-/// Whether `kind` is drawn off-screen (see the module comment).
+/// Whether `kind` is drawn off-screen (see the module comment). Always, since Rimba is one
+/// window (phase 10): the panels are children of it. `RIMBA_PANELS=views` (separate CEF windows
+/// for the panels) is no longer supported; its code goes in the next run.
 pub fn enabled(kind: Kind) -> bool {
     thread_local! {
         static ON: Vec<bool> = {
             let v = std::env::var("RIMBA_PANELS").unwrap_or_default();
             let v = v.trim();
-            ALL.iter()
-                .map(|k| match v {
-                    "" | "osr" => true,
-                    "views" => false,
-                    _ => v
-                        .strip_prefix("osr:")
-                        .is_some_and(|l| l.split(',').any(|n| n.trim() == k.name())),
-                })
-                .collect()
+            if v == "views" || v.starts_with("osr:") {
+                eprintln!("[panel] RIMBA_PANELS={v} is no longer supported; ignored");
+            }
+            ALL.iter().map(|_| true).collect()
         };
     }
     ON.with(|on| on[kind.index()])
@@ -803,13 +800,16 @@ pub fn raise(kind: Kind) {
     }
 }
 
-/// The embedded panels in one tab window, bottom to top: the Box and Settings (where the page
-/// card is), the sidebar over them, the command bar over all.
-fn restack_embedded() {
+/// The window's own children above the pages, bottom to top: the Box and Settings (where the
+/// page card is), the card's corners, the sidebar over them, the command bar over all.
+pub fn restack_embedded() {
     let all: Vec<Rc<Inner>> = PANELS.with(|p| p.borrow().clone());
     for kind in [Kind::Box, Kind::Settings, Kind::Sidebar, Kind::Cmd] {
         if let Some(i) = all.iter().find(|i| i.kind == kind && i.xid.get() != 0) {
             xsurface::raise(i.xid.get());
+        }
+        if kind == Kind::Settings {
+            raise_corners_now();
         }
     }
 }
@@ -1052,19 +1052,19 @@ pub fn x_event(ev: Ev) {
         return;
     }
     if matches!(ev, Ev::HostRestack) {
-        restack_embedded();
+        crate::views::on_host_restack();
         return;
     }
     if let Ev::HostClick { host } = ev {
-        // A click on the page (or the card's margin): the keyboard goes back to the tab window,
-        // so the panel that had it sees it go (the command bar closes, the find box lets go).
+        // A click on the page (or the card's margin): the keyboard goes back to the page, so the
+        // panel that had it sees it go (the command bar closes, the find box lets go).
         let holder = PANELS.with(|p| {
             p.borrow()
                 .iter()
                 .any(|i| i.kind.embedded() && i.focused.get() && i.host.get() == host)
         });
         if holder {
-            xsurface::focus(host);
+            crate::views::focus_page();
         }
         return;
     }
@@ -1601,14 +1601,22 @@ wrap_display_handler! {
 
 /// The four corners of the page card (Zen layout): each is a small window of Rimba's own that
 /// draws the part of the corner square outside the card's rounded arc in the window colour, so
-/// the page looks rounded. Composited: anti-aliased (32-bit, alpha at the arc's edge). Not
-/// composited: cut to the arc with a 1-bit shape, stepped. They never take the pointer.
+/// the page looks rounded. They never take the pointer.
+///
+/// Composited (always on KDE): anti-aliased, so they are 32-bit ARGB top-level windows,
+/// transient for Rimba's window (the window manager keeps them with it, under any application
+/// in front of it). An X child window is drawn into its parent without alpha. They are mapped on
+/// pin and unpin, never on a tab switch.
+///
+/// Not composited: children of the window, cut to the arc with a 1-bit shape (stepped).
 struct Corners {
     xids: [u64; 4],
     composited: bool,
     mapped: bool,
     rect: (i32, i32, i32, i32),
     color: u32,
+    /// The window they are children of.
+    parent: u64,
 }
 
 thread_local! {
@@ -1618,6 +1626,7 @@ thread_local! {
         mapped: false,
         rect: (0, 0, 0, 0),
         color: 0,
+        parent: 0,
     }) };
 }
 
@@ -1698,17 +1707,23 @@ fn corner_shape(r: i32, corner: usize) -> Vec<x11_dl::xlib::XRectangle> {
     rects
 }
 
-/// Show the corners of the page card `rect` (screen pixels) over the tab window `parent`, in
-/// the window colour `color`; `hide_corners` removes them.
-pub fn show_corners(rect: (i32, i32, i32, i32), parent: u64, color: u32) {
-    if !xsurface::open() {
+/// Show the corners of the page card `screen` (screen pixels) of the window `parent`, whose
+/// client area starts at `origin`, in the window colour `color`; `hide_corners` removes them.
+pub fn show_corners(screen: (i32, i32, i32, i32), origin: (i32, i32), parent: u64, color: u32) {
+    if !xsurface::open() || parent == 0 {
         return;
     }
     let composited = xsurface::composited();
+    // Top-level windows are placed on the screen, children in the window.
+    let rect = if composited {
+        screen
+    } else {
+        (screen.0 - origin.0, screen.1 - origin.1, screen.2, screen.3)
+    };
     let r = crate::views::CARD_RADIUS;
     CORNERS.with(|c| {
         let mut c = c.borrow_mut();
-        if c.xids[0] != 0 && c.composited != composited {
+        if c.xids[0] != 0 && (c.composited != composited || c.parent != parent) {
             for x in c.xids.iter_mut() {
                 xsurface::destroy(*x);
                 *x = 0;
@@ -1737,7 +1752,7 @@ pub fn show_corners(rect: (i32, i32, i32, i32), parent: u64, color: u32) {
                     override_redirect: false,
                     keys: false,
                     dnd: false,
-                    embed: false,
+                    embed: !composited,
                 };
                 if let Some(x) = xsurface::create(&spec) {
                     c.xids[k] = x;
@@ -1748,13 +1763,14 @@ pub fn show_corners(rect: (i32, i32, i32, i32), parent: u64, color: u32) {
                     xsurface::set_shape(x, false, &mut []);
                 }
             } else if moved {
-                xsurface::place(c.xids[k], at[k].0, at[k].1, r, r, !c.mapped);
+                xsurface::place(c.xids[k], at[k].0, at[k].1, r, r, composited && !c.mapped);
             }
-            if c.xids[k] != 0 && !fresh {
+            if composited && c.xids[k] != 0 && !fresh {
                 xsurface::set_transient(c.xids[k], parent);
             }
         }
         c.composited = composited;
+        c.parent = parent;
         c.rect = rect;
         c.color = color;
         if fresh || moved {
@@ -1786,15 +1802,32 @@ pub fn hide_corners() {
     });
 }
 
-/// Above every other window of Rimba (the Box covers the card, corners included).
+/// Above the Box (which covers the card, corners included). Children: above the pages, below
+/// the sidebar and the command bar. Top-level (composited): above Rimba's window, never while
+/// another application is active (a raise to the top would put them over it).
 pub fn raise_corners() {
-    // A raise to the top while another app is in front would put the corners over it.
+    if !CORNERS.with(|c| c.borrow().composited) {
+        restack_embedded();
+        return;
+    }
     if crate::platform::foreign_active() {
         return;
     }
     CORNERS.with(|c| {
         let c = c.borrow();
         if c.mapped {
+            for x in c.xids {
+                xsurface::raise(x);
+            }
+        }
+    });
+}
+
+/// The child corners in the window's stacking (`restack_embedded`); top-level ones are not.
+fn raise_corners_now() {
+    CORNERS.with(|c| {
+        let c = c.borrow();
+        if c.mapped && !c.composited {
             for x in c.xids {
                 xsurface::raise(x);
             }

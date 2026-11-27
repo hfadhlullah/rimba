@@ -1,10 +1,12 @@
 //! The tab list: open, close, switch, reorder, reopen, and the session saved in SQLite.
 //!
-//! Everything runs on the CEF UI thread. Each tab is its own frameless Chrome-style window
-//! (see `window.rs` for why); only the active one is shown, at the geometry of the one before.
-//! A restored tab has no window until it is first opened (lazy loading).
+//! Everything runs on the CEF UI thread. Each tab's page is a Chrome-style browser whose window
+//! is a child of Rimba's one window (see `window.rs` for why); a switch maps the new page's
+//! window and unmaps the old one, so the window manager sees no window come or go. An unmapped
+//! page is hidden for Chromium (`visibilityState` hidden, timers throttled). A restored tab has
+//! no browser until it is first opened (lazy loading).
 //!
-//! A favorite's page is a tab too (same window, park and present path), but it lives in
+//! A favorite's page is a tab too (same park and present path), but it lives in
 //! `favtabs`, not in `list`: it is never in the tab list, the saved session, Ctrl+Tab or
 //! Ctrl+1..9. It exists only while the favorite is loaded; Ctrl+W removes it (see `favorites.rs`).
 
@@ -21,11 +23,6 @@ const CLOSED_LIMIT: usize = 20;
 /// After a quit starts, windows that have not closed by now no longer hold the process.
 const QUIT_GRACE_MS: i64 = 4000;
 const SAVE_DEBOUNCE_MS: i64 = 500;
-/// The old window stays under the new one this long, so no frame between them shows the
-/// window manager's background.
-const HIDE_OLD_MS: i64 = 60;
-/// The new window is mapped below the old one and given this long to paint before it is raised.
-const RAISE_MS: i64 = 25;
 /// How often idle tabs are looked for when no test delay is set.
 const SLEEP_TICK_MS: i64 = 30_000;
 /// A page that does not answer the sleep probe by now is left awake.
@@ -64,8 +61,11 @@ const SLEEP_PROBE: &str = r#"(()=>{
 
 pub struct Tab {
     pub id: u32,
-    pub window: Option<Window>,
-    pub view: Option<BrowserView>,
+    /// The page's browser, once it exists, and its X window (a child of Rimba's window).
+    pub browser: Option<Browser>,
+    pub xid: u64,
+    /// Its browser is being made (asked for, `on_browser_created` not called yet).
+    pub creating: bool,
     pub browser_id: Option<i32>,
     pub url: String,
     pub title: String,
@@ -88,7 +88,7 @@ pub struct Tab {
     pub fav: Option<u32>,
     /// When the tab was last the shown one (or opened): sleeping counts from here.
     pub last_shown: Instant,
-    /// Its window was closed to free the page's memory; showing it creates the window again.
+    /// Its browser was closed to free the page's memory; showing it creates the browser again.
     pub sleeping: bool,
     /// Asked its page whether it may sleep; the answer is awaited.
     pub probing: bool,
@@ -118,20 +118,19 @@ struct Tabs {
     save_scheduled: bool,
     /// Only the first save failure of a run is logged.
     save_failed: bool,
-    /// Tabs being closed from the sidebar (their window closes plainly).
+    /// Tabs being closed by Rimba (Ctrl+W, the sidebar, sleeping): their browser closes plainly.
     closing: HashSet<u32>,
     quitting: bool,
-    /// Windows alive: tab windows, the empty window and popup windows.
+    /// Browsers and windows alive: the pages, popup browsers and popup windows. A quit ends when
+    /// none is left.
     alive: usize,
-    /// Popup windows (sign-in popups, the extension popup, DevTools): closed at quit.
+    /// Popup windows Rimba made (the extension popup, pages Chrome opened by itself): closed at quit.
     popups: Vec<Window>,
-    empty_window: Option<Window>,
-    want_empty: bool,
-    /// Open the command bar once the empty window is in front (showing a window takes the
-    /// keyboard, which would close the bar).
-    prompt_after: bool,
-    /// Windows to withdraw once the new active window had time to paint.
-    to_hide: Vec<Window>,
+    /// Popup browsers (a page's `window.open` with features, DevTools): closed at quit.
+    popup_browsers: Vec<Browser>,
+    /// Rimba's window and the first page to make in it once it exists (`init`).
+    window: Option<Window>,
+    first: Option<(u32, String)>,
 }
 
 thread_local! {
@@ -173,8 +172,9 @@ impl Tabs {
         let id = self.next_id;
         Tab {
             id,
-            window: None,
-            view: None,
+            browser: None,
+            xid: 0,
+            creating: false,
             browser_id: None,
             url: url.to_string(),
             title: String::new(),
@@ -257,7 +257,6 @@ pub fn page_open_allowed(tab: u32) -> bool {
 
 /// What `open_main_window` needs: the tab to show first.
 pub struct Startup {
-    pub active: Option<(u32, String)>,
     pub pinned: bool,
 }
 
@@ -326,12 +325,13 @@ pub fn init(db_path: &std::path::Path, start_arg: Option<String>, default_url: &
         t.active = active_id;
         t.last_normal = active_id.filter(|id| !t.is_fav_tab(*id));
     });
-    // The first page gets its view now, before the window exists (the window adds it).
-    let active = with_tabs(|t| {
-        t.active
-            .and_then(|id| t.tab(id).map(|x| (id, x.url.clone())))
+    // The first page is made once the window exists (`on_main_window_created`).
+    with_tabs(|t| {
+        t.first = t
+            .active
+            .and_then(|id| t.tab(id).map(|x| (id, x.url.clone())));
     });
-    Startup { active, pinned }
+    Startup { pinned }
 }
 
 fn rows(t: &Tabs) -> Vec<TabRow> {
@@ -483,16 +483,13 @@ pub fn fav_states() -> Vec<(u32, bool, bool)> {
     with_tabs(|t| {
         t.favtabs
             .iter()
-            .filter_map(|x| Some((x.fav?, x.window.is_some(), t.active == Some(x.id))))
+            .filter_map(|x| Some((x.fav?, x.browser.is_some(), t.active == Some(x.id))))
             .collect()
     })
 }
 
 pub fn with_tab_browser(id: u32, f: impl FnOnce(&mut Browser)) {
-    let browser = with_tabs(|t| {
-        t.tab(id)
-            .and_then(|x| x.view.as_ref().and_then(|v| v.browser()))
-    });
+    let browser = with_tabs(|t| t.tab(id).and_then(|x| x.browser.clone()));
     if let Some(mut b) = browser {
         f(&mut b);
     }
@@ -510,7 +507,7 @@ pub fn emit_list() {
                 url: x.url.clone(),
                 favicon: x.favicon.clone(),
                 loading: x.loading,
-                loaded: x.view.is_some(),
+                loaded: x.browser.is_some(),
             })
             .collect(),
     });
@@ -587,9 +584,30 @@ fn emit_active() {
     set_window_title(&title);
 }
 
-fn set_window_title(title: &str) {
-    let t = if title.is_empty() { "Rimba" } else { title };
+/// The window's title (the title bar, the taskbar): the shown page's title, "Settings" or "Box"
+/// while one of those is open, "Rimba" with no page.
+pub fn set_window_title(title: &str) {
+    let open = views::with_ui(|ui| {
+        if ui.settings_open {
+            Some("Settings")
+        } else if ui.box_open {
+            Some("Box")
+        } else {
+            None
+        }
+    });
+    let t = match open {
+        Some(t) => t,
+        None if title.is_empty() || views::shown_tab().is_none() => "Rimba",
+        None => title,
+    };
     views::with_window(|w| w.set_title(Some(&CefString::from(t))));
+}
+
+/// The window's title again for the state it is in now (Settings or the Box opened or closed).
+pub fn refresh_window_title() {
+    let title = with_tabs(|t| t.active.and_then(|id| t.tab(id)).map(|x| x.title.clone()));
+    set_window_title(&title.unwrap_or_default());
 }
 
 // ------------------------------------------------------------------ events from pages
@@ -609,30 +627,23 @@ pub fn on_url(tab: u32, url: String) {
 }
 
 pub fn on_title(tab: u32, title: String) {
-    let (active, window, visited) = with_tabs(|t| {
+    let (active, visited) = with_tabs(|t| {
         let mut visited = None;
-        let w = t.tab(tab).map(|x| {
+        if let Some(x) = t.tab(tab) {
             x.title = title.clone();
             // The page was recorded as a visit already: its row gets the title that arrived.
             if x.visited.as_deref() == Some(without_fragment(&x.url)) {
                 visited = x.visited.clone();
             }
-            x.window.clone()
-        });
-        (t.active == Some(tab), w.flatten(), visited)
+        }
+        (t.active == Some(tab), visited)
     });
     if let Some(url) = visited {
         crate::cmdbar::set_title(&url, &title);
     }
-    // The window title is what the window list shows.
-    if let Some(w) = window {
-        w.set_title(Some(&CefString::from(if title.is_empty() {
-            "Rimba"
-        } else {
-            &title
-        })));
-    }
     if active {
+        // The title bar shows the shown page's title.
+        set_window_title(&title);
         views::emit_sidebar(
             "page.title",
             &messages::to_json(&messages::PageTitle { title }),
@@ -751,88 +762,150 @@ pub fn on_favicon(tab: u32, data_url: String) {
     mark_dirty();
 }
 
-/// The browser of a tab exists now.
-pub fn on_browser_created(tab: u32, browser_id: i32) {
-    with_tabs(|t| {
-        t.by_browser.insert(browser_id, tab);
-        if let Some(x) = t.tab(tab) {
-            x.browser_id = Some(browser_id);
-        }
-    });
-}
-
-pub fn on_browser_closed(browser_id: i32) {
-    with_tabs(|t| {
-        t.by_browser.remove(&browser_id);
-    });
-}
-
-// ------------------------------------------------------------------ windows
-
-fn same_window(a: &Window, b: &Window) -> bool {
-    a.window_handle() == b.window_handle()
-}
-
-pub fn is_active_window(w: &Window) -> bool {
-    views::with_ui(|ui| ui.window.clone()).is_some_and(|a| same_window(&a, w))
-}
-
-/// Every tab window that exists (normal tabs and loaded favorites), for what applies to all of
-/// them, such as the window colour.
-pub fn tab_windows() -> Vec<Window> {
-    with_tabs(|t| {
-        t.list
-            .iter()
-            .chain(t.favtabs.iter())
-            .filter_map(|x| x.window.clone())
-            .collect()
-    })
-}
-
-/// A tab's window exists (called from its delegate). `show` makes it the active window.
-pub fn on_window_created(tab: u32, window: Window, view: Option<BrowserView>, show: bool) {
+/// A tab's page browser exists now (`on_after_created`): its window is a child of Rimba's
+/// window. The active tab's is shown; any other one is hidden.
+pub fn on_browser_created(tab: u32, browser: &Browser) {
+    let xid = browser.host().map_or(0, |h| h.window_handle());
+    let id = browser.identifier();
     let known = with_tabs(|t| {
         t.alive += 1;
+        t.by_browser.insert(id, tab);
+        let active = t.active == Some(tab);
         match t.tab(tab) {
             Some(x) => {
-                x.window = Some(window.clone());
-                x.view = view.clone();
+                x.browser = Some(browser.clone());
+                x.xid = xid;
+                x.creating = false;
+                x.browser_id = Some(id);
                 x.sleeping = false;
-                true
+                Some(active)
             }
-            None => false,
+            None => None,
         }
     });
-    if !known {
-        // Closed while its window was being created.
-        with_tabs(|t| t.closing.insert(tab));
-        window.close();
-        return;
-    }
-    if show {
-        present(&window, view.as_ref(), Some(tab));
-    } else {
-        park(&window);
+    match known {
+        // Closed while its browser was being made.
+        None => {
+            with_tabs(|t| t.closing.insert(tab));
+            if let Some(h) = browser.host() {
+                h.close_browser(1);
+            }
+        }
+        Some(true) => present(Some(tab)),
+        Some(false) => park(tab),
     }
     emit_list();
 }
 
-/// A window that is not the active one from the start (a background tab): Chromium counts a
-/// window that was never mapped as visible and runs its page at full speed (and `was_hidden`
-/// does nothing for Chrome-style views). So it is mapped once, out of the taskbar and pager,
-/// and withdrawn in the same turn, the way a tab hidden after being shown is; the page is
-/// then told it is hidden and throttled. The window manager gets no time to paint or raise it.
-fn park(window: &Window) {
-    // Before the first map, as properties: the window is managed (and listed) without a
-    // taskbar or pager entry from the start. Chromium rewrites `_NET_WM_STATE` as it maps the
-    // window, so the window type carries it (a splash window); the message afterwards sets the
-    // state flags too.
-    crate::platform::set_skip_taskbar(window, true);
-    crate::platform::set_background_type(window, true);
-    window.show();
-    crate::platform::set_skip_taskbar(window, true);
-    window.hide();
+/// A tab's page browser is gone (`on_before_close`). Rimba closed it (a tab closed, a tab put
+/// to sleep, a quit), or the page closed itself (`window.close()`), which closes that tab only.
+pub fn on_browser_closed(tab: u32, browser_id: i32) {
+    let (kind, slept, closed_tab) = with_tabs(|t| {
+        t.by_browser.remove(&browser_id);
+        let count = t.list.len() + t.favtabs.len();
+        let closing = t.closing.remove(&tab);
+        let mut slept = false;
+        let mut ours = false;
+        if let Some(x) = t.tab(tab) {
+            if x.browser_id == Some(browser_id) {
+                ours = true;
+                x.browser = None;
+                x.xid = 0;
+                x.browser_id = None;
+                x.probing = false;
+                slept = x.sleeping;
+            }
+        }
+        // A tab that is not in the list any more was closed by Rimba.
+        let page_close = ours && !slept;
+        (
+            classify_close(t.quitting, closing || !page_close, count, page_close),
+            slept,
+            // Rimba closed it (`close_tab`): its page is gone, the tab goes now.
+            closing && ours && !slept && !t.quitting,
+        )
+    });
+    if views::shown_tab() == Some(tab) && !matches!(kind, CloseRequest::CloseTab) && !closed_tab {
+        // Its page was the one shown (a quit): nothing is shown now.
+        views::set_active(None, 0, None);
+    }
+    match kind {
+        CloseRequest::Plain if closed_tab => close_tab(tab, false),
+        CloseRequest::Plain => {}
+        CloseRequest::CloseTab => {
+            eprintln!("[tabs] tab {tab}: its page closed it, closing that tab only");
+            close_tab(tab, false);
+        }
+        CloseRequest::Quit => {
+            eprintln!("[tabs] tab {tab}: its page closed the last tab, quitting");
+            quit();
+        }
+    }
+    if slept {
+        emit_list();
+    }
+    after_browser_gone();
+}
+
+/// The X windows of every page that exists (children of Rimba's window).
+pub fn page_xids() -> Vec<u64> {
+    with_tabs(|t| {
+        t.list
+            .iter()
+            .chain(t.favtabs.iter())
+            .map(|x| x.xid)
+            .filter(|x| *x != 0)
+            .collect()
+    })
+}
+
+/// A page that is not the shown one: its window is unmapped, so Chromium counts it hidden and
+/// throttles it. CEF maps a new page's window after `on_after_created`, so the hide is repeated
+/// once that has happened (the window was made outside the visible area, it never covers the
+/// shown page).
+fn park(tab: u32) {
+    hide_page(tab);
+    for ms in [0, 100, 400] {
+        crate::bridge::post_ui_delayed(ms, move || {
+            if views::shown_tab() != Some(tab) {
+                hide_page(tab);
+            }
+        });
+    }
     refocus();
+}
+
+fn hide_page(tab: u32) {
+    let xid = with_tabs(|t| t.tab(tab).map_or(0, |x| x.xid));
+    if xid != 0 {
+        crate::xsurface::unmap(xid);
+    }
+}
+
+/// Rimba's window exists: the panels go in it, then the first page (or the new-tab state).
+pub fn on_main_window_created(window: Window) {
+    with_tabs(|t| t.window = Some(window.clone()));
+    views::set_window(&window);
+    let first = with_tabs(|t| t.first.take());
+    match &first {
+        Some((id, url)) => {
+            with_tabs(|t| {
+                if let Some(x) = t.tab(*id) {
+                    x.creating = true;
+                }
+            });
+            create_page(url, *id, true);
+        }
+        None => show_empty(),
+    }
+    crate::window::first_page(first);
+}
+
+pub fn on_main_window_destroyed() {
+    eprintln!("[tabs] window closed: quitting");
+    with_tabs(|t| t.window = None);
+    views::close_overlays();
+    quit_message_loop();
 }
 
 /// A popup window exists (called from its delegate).
@@ -849,240 +922,173 @@ pub fn on_popup_created(window: Window) {
 }
 
 pub fn on_popup_destroyed(window: &Window) {
-    with_tabs(|t| t.popups.retain(|p| !same_window(p, window)));
-    after_window_gone();
-}
-
-pub fn on_empty_window_created(window: Window) {
-    let want = with_tabs(|t| {
-        t.alive += 1;
-        t.empty_window = Some(window.clone());
-        std::mem::take(&mut t.want_empty)
-    });
-    if want || views::with_ui(|ui| ui.window.is_none()) {
-        present(&window, None, None);
-    }
-}
-
-pub fn on_empty_window_destroyed() {
-    with_tabs(|t| t.empty_window = None);
-    crate::bridge::post_ui_delayed(80, views::remap_overlays);
-    after_window_gone();
-}
-
-pub fn on_window_destroyed(tab: u32) {
-    crate::bridge::post_ui_delayed(80, views::remap_overlays);
-    let mut slept = false;
     with_tabs(|t| {
-        t.closing.remove(&tab);
-        if let Some(x) = t.tab(tab) {
-            x.window = None;
-            x.view = None;
-            if x.sleeping {
-                x.probing = false;
-                slept = true;
-            }
-        }
+        t.popups
+            .retain(|p| p.window_handle() != window.window_handle())
     });
-    if slept {
-        emit_list();
-    }
-    after_window_gone();
+    after_browser_gone();
 }
 
-fn after_window_gone() {
+/// A popup browser exists (a page's `window.open` with features, in a window CEF made).
+pub fn on_popup_browser_created(browser: &Browser) {
+    let quitting = with_tabs(|t| {
+        t.alive += 1;
+        t.popup_browsers.push(browser.clone());
+        t.quitting
+    });
+    if quitting {
+        if let Some(h) = browser.host() {
+            h.close_browser(1);
+        }
+    }
+}
+
+pub fn on_popup_browser_closed(browser_id: i32) {
+    with_tabs(|t| t.popup_browsers.retain(|b| b.identifier() != browser_id));
+    after_browser_gone();
+}
+
+fn after_browser_gone() {
     let finished = with_tabs(|t| {
         t.alive = t.alive.saturating_sub(1);
         t.quitting && t.alive == 0
     });
     if finished {
-        eprintln!("[tabs] last window closed: quitting");
-        views::close_overlays();
-        quit_message_loop();
+        finish_quit();
     }
 }
 
-/// What a close request on a window means. CEF says who asked: a page's own `window.close()` is
-/// a mandatory close (`is_ready_to_be_closed` is 1), the window manager's request (Alt+F4, the
-/// taskbar, the window menu) is cancelable (0). A page closes only its own tab; the window
-/// manager's request quits, since a Rimba window is the browser. Rimba's own tab closes (Ctrl+W,
-/// the sidebar's close button) are marked as closing and are never a quit.
+/// Everything closed during a quit: the window closes, and with it the message loop.
+fn finish_quit() {
+    eprintln!("[tabs] last page closed: quitting");
+    views::close_overlays();
+    match with_tabs(|t| t.window.clone()) {
+        Some(w) => w.close(),
+        None => quit_message_loop(),
+    }
+}
+
+/// What a close means. A page's own `window.close()` closes only its tab, unless it is the last
+/// tab (then Rimba quits, as closing the last window always has); the window's own close (the
+/// window manager: the title bar, Alt+F4, the taskbar) quits. Rimba's own closes (Ctrl+W, the
+/// sidebar's close button, sleeping, a quit in progress) are plain.
 #[derive(Debug, PartialEq, Eq)]
 enum CloseRequest {
-    /// A tab closed by Rimba itself, or a window closing during a quit.
+    /// A tab closed by Rimba itself, or a page closing during a quit.
     Plain,
     /// A page closed its own tab; the others stay.
     CloseTab,
-    /// The window manager closed a window (or the last tab went): quit.
+    /// The window manager closed the window, or a page closed the last tab: quit.
     Quit,
 }
 
 fn classify_close(
     quitting: bool,
     closing: bool,
-    tab: u32,
     tab_count: usize,
     page_initiated: bool,
 ) -> CloseRequest {
     if quitting || closing {
         CloseRequest::Plain
-    } else if page_initiated && tab != 0 && tab_count > 1 {
+    } else if page_initiated && tab_count > 1 {
         CloseRequest::CloseTab
     } else {
         CloseRequest::Quit
     }
 }
 
-/// A window got a close request (see `CloseRequest`; `page_initiated` is CEF's mandatory-close
-/// flag). Quitting saves the session first, then closes every other window, popups included.
-pub fn on_close_request(tab: u32, page_initiated: bool) {
-    let kind = with_tabs(|t| {
-        classify_close(
-            t.quitting,
-            t.closing.contains(&tab),
-            tab,
-            t.list.len() + t.favtabs.len(),
-            page_initiated,
-        )
-    });
-    match kind {
-        CloseRequest::Plain => {}
-        CloseRequest::CloseTab => {
-            eprintln!("[tabs] tab {tab}: its page closed it, closing that tab only");
-            // Its window is already closing: take the tab out of the list and show a neighbour
-            // now, while the closing window still has its geometry for the next one to take.
-            close_tab(tab, false);
-        }
-        CloseRequest::Quit => {
-            eprintln!("[tabs] tab {tab}: window manager close request, quitting");
-            start_quit(tab);
-        }
+/// The window got a close request (`can_close`): the window manager's, or Rimba's own once every
+/// page has closed. True when the window may close now.
+pub fn on_window_close_request() -> bool {
+    let (quitting, alive) = with_tabs(|t| (t.quitting, t.alive));
+    if quitting && alive == 0 {
+        return true;
     }
+    match classify_close(quitting, false, 0, false) {
+        CloseRequest::Quit => {
+            eprintln!("[tabs] window manager close request, quitting");
+            start_quit();
+        }
+        CloseRequest::Plain | CloseRequest::CloseTab => {}
+    }
+    with_tabs(|t| t.quitting && t.alive == 0)
 }
 
-/// Rimba's own quit (Ctrl+Q, the sidebar's close button): every window closes, whatever the
-/// number of tabs.
+/// Rimba's own quit (Ctrl+Q, the sidebar's close button).
 pub fn quit() {
     if with_tabs(|t| t.quitting) {
         return;
     }
-    start_quit(u32::MAX);
+    start_quit();
 }
 
-/// Save the session, then close every window except `requester` (which is already closing).
-fn start_quit(requester: u32) {
-    let others = with_tabs(|t| {
+/// Save the session, then close every page and popup; the window closes when they have.
+fn start_quit() {
+    let (pages, popups, popup_browsers) = with_tabs(|t| {
         t.quitting = true;
-        let mut others: Vec<Window> = t
+        let pages: Vec<Browser> = t
             .list
             .iter()
             .chain(t.favtabs.iter())
-            .filter(|x| x.id != requester)
-            .filter_map(|x| x.window.clone())
+            .filter_map(|x| x.browser.clone())
             .collect();
-        if requester != 0 {
-            others.extend(t.empty_window.clone());
-        }
-        others.extend(t.popups.iter().cloned());
-        others
+        (pages, t.popups.clone(), t.popup_browsers.clone())
     });
     save_now();
     eprintln!(
-        "[tabs] quit: session saved, closing {} other window(s)",
-        others.len()
+        "[tabs] quit: session saved, closing {} page(s) and {} popup(s)",
+        pages.len(),
+        popups.len() + popup_browsers.len()
     );
-    for w in others {
+    for b in pages.iter().chain(popup_browsers.iter()) {
+        if let Some(h) = b.host() {
+            h.close_browser(0);
+        }
+    }
+    for w in popups {
         w.close();
     }
-    // The browser may have nothing left to wait for (an empty list and no window).
+    // Nothing left to wait for (no page and no popup).
     if with_tabs(|t| t.alive == 0) {
-        views::close_overlays();
-        quit_message_loop();
+        crate::bridge::post_ui(finish_quit);
         return;
     }
-    // A window that does not close (a page held by an unload dialog) must not keep Rimba alive.
+    // A page that does not close (one held by an unload dialog) must not keep Rimba alive.
     crate::bridge::post_ui_delayed(QUIT_GRACE_MS, || {
         if with_tabs(|t| t.quitting && t.alive > 0) {
-            eprintln!("[tabs] quit: windows still open after {QUIT_GRACE_MS} ms, quitting anyway");
+            eprintln!("[tabs] quit: pages still open after {QUIT_GRACE_MS} ms, quitting anyway");
             views::close_overlays();
             quit_message_loop();
         }
     });
 }
 
-/// Show `target` as the active window: at the previous window's geometry. It is mapped below
-/// the old window and given `RAISE_MS` to paint, then raised and focused; the old one is
-/// withdrawn after that. So no frame between the pages shows an unpainted window or the desktop.
-fn present(target: &Window, view: Option<&BrowserView>, id: Option<u32>) {
-    let prev = views::with_ui(|ui| ui.window.clone());
-    if prev.as_ref().is_some_and(|p| same_window(p, target)) {
-        return;
+/// Show tab `id`'s page in the window (None: the new-tab state, no page). Its window is put at
+/// the card, mapped on top of the other pages (the panels stay above it), and the page shown
+/// before is unmapped. No top-level window is mapped, moved or hidden.
+fn present(id: Option<u32>) {
+    let old = views::shown_tab();
+    let (xid, browser) = id
+        .and_then(|i| with_tabs(|t| t.tab(i).map(|x| (x.xid, x.browser.clone()))))
+        .unwrap_or((0, None));
+    let old_xid = old
+        .filter(|o| Some(*o) != id)
+        .and_then(|o| with_tabs(|t| t.tab(o).map(|x| x.xid)))
+        .unwrap_or(0);
+    views::forget_page_place();
+    views::set_active(browser.as_ref(), xid, id.filter(|_| xid != 0));
+    if xid != 0 {
+        // `set_active` placed it (the layout); now on top of the other pages.
+        crate::xsurface::show_child(xid);
+        views::on_host_restack();
     }
-    // The page is a card in a pinned window: the incoming window is laid out like that before it
-    // is mapped, so its first frame is not a full-size page.
-    let mut card_width = 1280;
-    // Where the incoming window must be: the outgoing one's exact place, kept after the map.
-    let mut keep: Option<cef::Rect> = None;
-    match &prev {
-        Some(p) => {
-            // The old window's own bounds even when maximised: the window manager places the
-            // maximised window on the monitor those bounds are on.
-            let at = crate::platform::window_bounds(p).unwrap_or_else(|| p.bounds_in_screen());
-            card_width = at.width;
-            if p.is_maximized() == 1 {
-                target.set_bounds(Some(&at));
-                crate::platform::pin_position(target, &at);
-                target.maximize();
-            } else {
-                if target.is_maximized() == 1 {
-                    target.restore();
-                }
-                target.set_bounds(Some(&at));
-                crate::platform::pin_position(target, &at);
-                keep = Some(at);
-            }
-        }
-        None => target.center_window(Some(&Size {
-            width: 1280,
-            height: 800,
-        })),
+    if old_xid != 0 && old_xid != xid {
+        crate::xsurface::unmap(old_xid);
     }
-    views::apply_card_to(target, view.is_some(), card_width);
-    // A window that was parked as a splash window becomes a normal one before it is mapped.
-    crate::platform::set_background_type(target, false);
-    crate::platform::set_skip_taskbar(target, false);
-    target.show();
-    crate::platform::set_skip_taskbar(target, false);
-    if let Some(at) = keep {
-        // The window manager may have placed it on another monitor as it mapped it: put it back,
-        // right away and once more when the placement has settled.
-        crate::platform::place_window(target, &at);
-        for ms in [40, 150] {
-            let (t, at) = (target.clone(), at.clone());
-            crate::bridge::post_ui_delayed(ms, move || {
-                // Not when the user maximised or minimised it in the meantime.
-                if is_active_window(&t) && t.is_maximized() != 1 && t.is_minimized() != 1 {
-                    crate::platform::place_window(&t, &at);
-                }
-            });
-        }
-    }
-    match &prev {
-        // Keep the old page in front while the new window paints.
-        Some(p) => p.bring_to_top(),
-        // Nothing to hide: this is the first window.
-        None => {
-            target.activate();
-            if let Some(v) = view {
-                v.request_focus();
-            }
-        }
-    }
-    views::set_active(Some(target), view, id);
     with_tabs(|t| {
         let now = Instant::now();
-        let old = t.active;
-        for i in [old, id].into_iter().flatten() {
+        let prev = t.active;
+        for i in [prev, id].into_iter().flatten() {
             if let Some(x) = t.tab(i) {
                 x.last_shown = now;
             }
@@ -1093,18 +1099,8 @@ fn present(target: &Window, view: Option<&BrowserView>, id: Option<u32>) {
         }
     });
     emit_active();
-    if let Some(p) = prev {
-        with_tabs(|t| t.to_hide.push(p));
-        crate::bridge::post_ui_delayed(RAISE_MS, raise_active);
-        crate::bridge::post_ui_delayed(HIDE_OLD_MS, flush_hidden);
-    } else {
-        refocus();
-        log_switch();
-    }
-    if id.is_none() && with_tabs(|t| std::mem::take(&mut t.prompt_after)) {
-        // The new-tab state: the command bar, ready to type, once the window is in front.
-        crate::bridge::post_ui_delayed(RAISE_MS + HIDE_OLD_MS + 60, || run(Action::NewTab));
-    }
+    refocus();
+    log_switch();
 }
 
 /// Keyboard focus for the active page, or for the sidebar while it is being edited.
@@ -1171,15 +1167,8 @@ fn refocus_try(left: u32) {
         }
         return;
     }
-    let (win, view, hold, sb, sbv) = views::with_ui(|ui| {
-        (
-            ui.window.clone(),
-            ui.page.clone(),
-            ui.hold,
-            ui.sidebar_win.clone(),
-            ui.sidebar.clone(),
-        )
-    });
+    let (hold, sb, sbv) =
+        views::with_ui(|ui| (ui.hold, ui.sidebar_win.clone(), ui.sidebar.clone()));
     if hold && crate::panel::enabled(crate::panel::Kind::Sidebar) {
         crate::panel::focus(crate::panel::Kind::Sidebar);
         return;
@@ -1193,69 +1182,45 @@ fn refocus_try(left: u32) {
         }
         return;
     }
-    if let Some(w) = win {
-        w.activate();
-        if let Some(v) = view {
-            v.request_focus();
-        }
-    }
-}
-
-/// The new window has had time to paint: put it in front and give it the keyboard.
-fn raise_active() {
-    if let Some(w) = views::with_ui(|ui| ui.window.clone()) {
-        w.bring_to_top();
-    }
-    // In front now: the sidebar and the other embedded panels move into it.
-    views::adopt_host();
-    refocus();
-    log_switch();
+    views::focus_page();
 }
 
 fn log_switch() {
     if let Some(started) = with_tabs(|t| t.activate_started.take()) {
         eprintln!(
-            "[timing] tab switch {:.1} ms (command to new window in front and focused)",
+            "[timing] tab switch {:.1} ms (command to new page shown and focused)",
             started.elapsed().as_secs_f64() * 1000.0
         );
     }
 }
 
-/// Withdraw the windows that are not the active one; the window manager moves the keyboard
-/// focus when a window goes, so take it back, now and once more shortly after.
-fn flush_hidden() {
-    // Nothing of Rimba's own may stay in a window that is withdrawn.
-    views::adopt_host();
-    let hide = with_tabs(|t| std::mem::take(&mut t.to_hide));
-    let active_win = views::with_ui(|ui| ui.window.clone());
-    for w in hide {
-        if active_win.as_ref().is_some_and(|a| same_window(a, &w)) {
-            continue;
-        }
-        crate::platform::set_skip_taskbar(&w, true);
-        w.hide();
-    }
-    // The window manager may have taken the overlays down with the old window.
-    crate::bridge::post_ui_delayed(60, views::remap_overlays);
-    refocus();
-    crate::bridge::post_ui_delayed(80, refocus);
-}
-
 // ------------------------------------------------------------------ commands
 
-/// Activate a tab. Its window is created first if the tab was restored and never opened.
+/// Make tab `id`'s page browser. When it cannot be made the tab is not left `creating`, so a
+/// later `activate` tries again.
+fn create_page(url: &str, id: u32, show: bool) {
+    if !views::create_page_browser(url, id, show) {
+        eprintln!("[tabs] tab {id}: cannot create its page");
+        with_tabs(|t| {
+            if let Some(x) = t.tab(id) {
+                x.creating = false;
+            }
+        });
+    }
+}
+
+/// Activate a tab. Its browser is created first if the tab was restored and never opened, or
+/// is sleeping.
 pub fn activate(id: u32) {
     let target = with_tabs(|t| {
-        let exists = t.index_of(id).is_some();
         let tab = t.tab(id)?;
-        let _ = exists;
-        Some((tab.window.clone(), tab.view.clone(), tab.url.clone()))
+        Some((tab.browser.is_some(), tab.creating, tab.url.clone()))
     });
-    let Some((window, view, url)) = target else {
+    let Some((loaded, creating, url)) = target else {
         return;
     };
-    if window.is_some() && with_tabs(|t| t.tab(id).is_some_and(|x| x.sleeping)) {
-        // Its window is closing to sleep: show it once the window is gone and made again.
+    if loaded && with_tabs(|t| t.tab(id).is_some_and(|x| x.sleeping)) {
+        // Its browser is closing to sleep: show it once it is gone and made again.
         crate::bridge::post_ui_delayed(100, move || activate(id));
         return;
     }
@@ -1268,11 +1233,18 @@ pub fn activate(id: u32) {
     crate::boxview::dismiss();
     crate::settingsview::dismiss();
     with_tabs(|t| t.activate_started = Some(Instant::now()));
-    match window {
-        Some(w) => present(&w, view.as_ref(), Some(id)),
-        None => {
-            with_tabs(|t| t.active = Some(id));
-            crate::window::create_tab_window(id, &url, true);
+    if loaded {
+        present(Some(id));
+    } else {
+        // Shown when its browser exists (`on_browser_created`).
+        with_tabs(|t| {
+            t.active = Some(id);
+            if let Some(x) = t.tab(id) {
+                x.creating = true;
+            }
+        });
+        if !creating {
+            create_page(&url, id, true);
         }
     }
     emit_list();
@@ -1323,8 +1295,7 @@ fn check_sleepers() {
             .iter_mut()
             .filter(|x| {
                 Some(x.id) != active
-                    && x.window.is_some()
-                    && x.view.is_some()
+                    && x.browser.is_some()
                     && !x.sleeping
                     && !x.probing
                     && !x.loading
@@ -1371,9 +1342,9 @@ pub fn on_sleep_probe(tab: u32, busy: bool) {
             return None;
         }
         let ok = Some(tab) != active && !closing && !x.loading && !x.sleeping && x.fav.is_none();
-        ok.then(|| x.window.clone()).flatten()
+        ok.then(|| x.browser.clone()).flatten()
     });
-    let Some(window) = go else { return };
+    let Some(browser) = go else { return };
     eprintln!("[tabs] tab {tab}: sleeping");
     with_tabs(|t| {
         t.closing.insert(tab);
@@ -1383,7 +1354,10 @@ pub fn on_sleep_probe(tab: u32, busy: bool) {
             x.restored = true;
         }
     });
-    window.close();
+    // The probe said it may: no unload prompt.
+    if let Some(h) = browser.host() {
+        h.close_browser(1);
+    }
 }
 
 /// Open `url` in a new tab. `after` places it next to that tab, otherwise at the end.
@@ -1400,7 +1374,12 @@ pub fn open(url: &str, foreground: bool, after: Option<u32>) -> u32 {
     if foreground {
         activate(id);
     } else {
-        crate::window::create_tab_window(id, url, false);
+        with_tabs(|t| {
+            if let Some(x) = t.tab(id) {
+                x.creating = true;
+            }
+        });
+        create_page(url, id, false);
         emit_list();
         mark_dirty();
     }
@@ -1412,10 +1391,31 @@ pub fn close(id: u32) {
     close_tab(id, true);
 }
 
-/// `close_window` is false when the window is already closing (its page closed it). A
-/// favorite's tab is unloaded instead: it is dropped (its window closes), the favorite stays,
-/// and it is not in the reopen list.
-fn close_tab(id: u32, close_window: bool) {
+/// `close_browser` is false when the browser is already gone (its page closed it). A favorite's
+/// tab is unloaded instead: it is dropped (its browser closes), the favorite stays, and it is not
+/// in the reopen list.
+fn close_tab(id: u32, close_browser: bool) {
+    // A tab with a page closes its page first and stays in the list, shown if it was, until the
+    // page is gone (`on_browser_closed` then takes it out): its unload handlers run, and a
+    // "Leave site?" prompt shows in the page, where it can be answered. Staying keeps the tab.
+    // A page closing to sleep is going anyway: its tab goes now.
+    if close_browser {
+        let host = with_tabs(|t| {
+            let h = t
+                .tab(id)
+                .filter(|x| !x.sleeping)
+                .and_then(|x| x.browser.as_ref())
+                .and_then(|b| b.host());
+            if h.is_some() {
+                t.closing.insert(id);
+            }
+            h
+        });
+        if let Some(h) = host {
+            h.close_browser(0);
+            return;
+        }
+    }
     let taken = with_tabs(|t| {
         let (tab, index) = if let Some(i) = t.favtabs.iter().position(|x| x.id == id) {
             (t.favtabs.remove(i), None)
@@ -1454,7 +1454,7 @@ fn close_tab(id: u32, close_window: bool) {
         if was_active {
             t.active = None;
         }
-        t.closing.insert(id);
+        t.closing.remove(&id);
         Some((tab, was_active, next))
     });
     let Some((tab, was_active, next)) = taken else {
@@ -1465,35 +1465,21 @@ fn close_tab(id: u32, close_window: bool) {
             Some(n) => activate(n),
             None => show_empty(),
         }
-    }
-    match &tab.window {
-        Some(w) if close_window => {
-            views::release_host(w);
-            w.close();
-        }
-        _ => {
-            with_tabs(|t| t.closing.remove(&id));
+        // `present` no longer finds the closed tab: nothing of its page stays in the window, under
+        // the next page or the command bar.
+        if tab.xid != 0 {
+            crate::xsurface::unmap(tab.xid);
         }
     }
     emit_list();
     mark_dirty();
 }
 
-/// Show the window of the new-tab state (created the first time).
+/// The new-tab state: no page in the window, the command bar open and ready to type.
 fn show_empty() {
-    let w = with_tabs(|t| {
-        t.activate_started = Some(Instant::now());
-        t.prompt_after = true;
-        t.empty_window.clone().or_else(|| {
-            t.want_empty = true;
-            None
-        })
-    });
-    match w {
-        Some(w) => present(&w, None, None),
-        None => crate::window::create_empty_window(),
-    }
-    emit_active();
+    with_tabs(|t| t.activate_started = Some(Instant::now()));
+    present(None);
+    crate::bridge::post_ui_delayed(60, || run(Action::NewTab));
 }
 
 pub fn reopen_closed() {
@@ -1893,39 +1879,24 @@ mod tests {
 
     #[test]
     fn a_window_manager_close_quits_and_only_a_pages_own_close_closes_one_tab() {
-        // Not asked by the page (CEF: cancelable): the window manager's, whatever the count.
+        // The window's own close (the window manager; the only other caller of can_close is
+        // Rimba's quit, which is already quitting): quit, whatever the count. Phase 10: there is
+        // one window, so no tab id is involved any more.
+        assert_eq!(classify_close(false, false, 3, false), CloseRequest::Quit);
+        assert_eq!(classify_close(false, false, 1, false), CloseRequest::Quit);
+        assert_eq!(classify_close(false, false, 0, false), CloseRequest::Quit);
+        // A page's own window.close() (its browser closed without Rimba asking) closes that tab
+        // alone, unless it is the last.
         assert_eq!(
-            classify_close(false, false, 2, 3, false),
-            CloseRequest::Quit
-        );
-        assert_eq!(
-            classify_close(false, false, 2, 1, false),
-            CloseRequest::Quit
-        );
-        assert_eq!(
-            classify_close(false, false, 0, 0, false),
-            CloseRequest::Quit
-        );
-        // A favorite's window too.
-        assert_eq!(
-            classify_close(false, false, 5, 4, false),
-            CloseRequest::Quit
-        );
-        // The page's own window.close() (mandatory close) closes that tab alone, unless it is the last.
-        assert_eq!(
-            classify_close(false, false, 2, 3, true),
+            classify_close(false, false, 3, true),
             CloseRequest::CloseTab
         );
-        assert_eq!(classify_close(false, false, 2, 1, true), CloseRequest::Quit);
-        // Rimba's own closes (Ctrl+W, sidebar, quit in progress) change nothing.
-        assert_eq!(
-            classify_close(false, true, 2, 3, false),
-            CloseRequest::Plain
-        );
-        assert_eq!(
-            classify_close(true, false, 2, 1, false),
-            CloseRequest::Plain
-        );
+        assert_eq!(classify_close(false, false, 1, true), CloseRequest::Quit);
+        // Rimba's own closes (Ctrl+W, sidebar, sleeping, quit in progress) change nothing.
+        assert_eq!(classify_close(false, true, 3, false), CloseRequest::Plain);
+        assert_eq!(classify_close(false, true, 3, true), CloseRequest::Plain);
+        assert_eq!(classify_close(true, false, 1, false), CloseRequest::Plain);
+        assert_eq!(classify_close(true, false, 3, true), CloseRequest::Plain);
     }
 
     #[test]

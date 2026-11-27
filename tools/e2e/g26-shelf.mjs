@@ -8,7 +8,7 @@
 // Usage: node g26-shelf.mjs     (see run.sh; needs `just build`)
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, mainWin, boxWin, dbRows, attach, makePng, logText, TMP, results } from './lib.mjs';
+import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, mainWin, boxWin, dbRows, attach, makePng, logText, TMP, results, wmQuit } from './lib.mjs';
 
 const PORT = 8161;
 const data = mkdtempSync(join(TMP, 'rimba-g26-'));
@@ -19,7 +19,7 @@ const srv = serve(PORT, {});
 const tabUrl = (n) => `http://localhost:${PORT}/tab-page.html?name=${n}`;
 const rows = () => dbRows(data, 'SELECT id, kind, title FROM box_items ORDER BY id DESC');
 let sb;
-const quit = async (h) => { await bridge('window.close'); const t0 = Date.now(); while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200); };
+const quit = async (h) => { wmQuit(); const t0 = Date.now(); while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200); };
 const shelfCards = () => sb.eval(`Array.from(document.querySelectorAll('.shelf__grid li:not(.is-empty) .mini')).map(m => ({ id: +m.dataset.id, kind: m.dataset.kind, label: m.getAttribute('aria-label') }))`);
 const state = () => sb.eval(`(() => { const s = document.querySelector('.shelf'); const g = document.querySelector('.shelf__grid'); const h = document.querySelector('.shelf__handle'); return { collapsed: s.classList.contains('is-collapsed'), peek: s.classList.contains('is-peek'), vis: getComputedStyle(s).visibility, op: +getComputedStyle(s).opacity, handle: !!h, expanded: h?.getAttribute('aria-expanded'), count: document.querySelector('.shelf__count').textContent, empty: document.querySelectorAll('.shelf__grid li.is-empty').length, cols: getComputedStyle(g).gridTemplateColumns.split(' ').length }; })()`);
 async function at(selector, nth = 0) {

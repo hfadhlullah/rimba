@@ -6,7 +6,7 @@
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { sleep, sh, geometry, click, check, startRimba, stopRimba, until, bridge, sidebarTabs, mainWin, named, attach, shot, screenOfEl, TMP } from './lib.mjs';
+import { sleep, sh, geometry, click, check, startRimba, stopRimba, until, bridge, sidebarTabs, mainWin, named, attach, shot, screenOfEl, TMP, wmToggleMax } from './lib.mjs';
 
 const out = process.env.OUT || '.';
 const root = mkdtempSync(join(TMP, 'rimba-shots-settings-'));
@@ -52,7 +52,7 @@ try {
   await bridge('toast.hide');
   await hide();
   for (const [size, max] of [['1280x800', false], ['1440x900', true]]) {
-    if (max) { await bridge('window.max'); await sleep(2500); await bridge('toast.hide'); }
+    if (max) { wmToggleMax(); await sleep(2500); await bridge('toast.hide'); }
     for (const theme of ['light', 'dark']) {
       await bridge('settings.set', { key: 'theme', value: theme }); await sleep(500);
       await show();
@@ -64,7 +64,7 @@ try {
     }
   }
   // narrow: stacked
-  await bridge('window.max'); await sleep(2500);
+  wmToggleMax(); await sleep(2500);
   sh(`xdotool windowsize ${mainWin()} 880 700`); await sleep(2000);
   await bridge('settings.set', { key: 'theme', value: 'light' }); await sleep(400);
   await show();
@@ -72,7 +72,7 @@ try {
   crop('settings-light-880x700.png');
   check('G-11 narrow (880 wide): one column', cols === 1, `${cols} columns`);
   await hide();
-  await bridge('window.max'); await sleep(2500);
+  wmToggleMax(); await sleep(2500);
   await show();
   const cols2 = await stEval(`getComputedStyle(document.querySelector('.cols')).gridTemplateColumns.split(' ').length`);
   const fonts = await stEval(`JSON.stringify([getComputedStyle(document.querySelector('.head__t')).fontFamily.split(',')[0], getComputedStyle(document.querySelector('.lbl')).fontFamily.split(',')[0], Array.from(document.querySelectorAll('h2')).map(e => e.textContent.trim()), getComputedStyle(document.querySelector('.settings')).scrollbarWidth, document.body.innerText.includes('—')])`);

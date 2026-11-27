@@ -136,8 +136,8 @@ pub fn sleep_min() -> u32 {
 /// Milliseconds the pointer rests at the left edge before the sidebar opens.
 pub fn reveal_ms() -> u64 {
     match state().reveal.as_str() {
-        "short" => 120,
-        "relaxed" => 320,
+        "short" => 250,
+        "relaxed" => 600,
         _ => 0,
     }
 }

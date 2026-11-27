@@ -5,7 +5,7 @@
 // setting). Display 1440x900 (see run.sh). Usage: OUT=<dir> node shots-favorites.mjs
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, until, serve, webPages, sidebarTabs, bridge, shot, targets, TMP } from './lib.mjs';
+import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, until, serve, webPages, sidebarTabs, bridge, shot, targets, TMP, wmQuit, wmToggleMax } from './lib.mjs';
 
 const out = process.env.OUT || '.';
 const PORT = 8152;
@@ -36,7 +36,7 @@ async function at(selector) {
 const tile = (id) => `.favs [data-fav="${id}"] .fav__b`;
 const barOpen = () => named('Rimba command bar');
 const waitBar = () => until(() => barOpen(), 'the bar', 4000);
-const quit = async (h) => { const t0 = Date.now(); await bridge('window.close'); while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200); };
+const quit = async (h) => { const t0 = Date.now(); wmQuit(); while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200); };
 
 // DevTools sessions kept open, one per overlay view, to emulate the colour scheme.
 const sessions = [];
@@ -101,7 +101,7 @@ try {
   };
   const mw = mainWin();
   await snapAll('1280x800');
-  await bridge('window.max'); await sleep(1800);
+  wmToggleMax(); await sleep(1800);
   await snapAll('1440x900');
 
   // ---- the +N state: nine favorites, two rows of four hold seven and "+2"
@@ -111,7 +111,7 @@ try {
   ids = await tileIds();
   await bridge('tab.activate', { id: String((await sidebarTabs())[0].id) }); await sleep(900);
   for (const size of ['1440x900', '1280x800']) {
-    if (size === '1280x800') { await bridge('window.max'); await sleep(1800); }
+    if (size === '1280x800') { wmToggleMax(); await sleep(1800); }
     for (const sc of ['light', 'dark']) {
       await scheme(sc);
       move(geometry(mainWin()).x + 700, geometry(mainWin()).y + 500); await sleep(300);

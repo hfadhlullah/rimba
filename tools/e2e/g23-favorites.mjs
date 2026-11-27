@@ -14,7 +14,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, logText, until, serve, webPages, sidebarTabs, bridge, targets, ROOT, TMP } from './lib.mjs';
+import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, logText, until, serve, webPages, sidebarTabs, bridge, targets, ROOT, TMP, wmQuit } from './lib.mjs';
 
 const PORT = 8150;
 const iconPng = readFileSync(join(ROOT, 'tools/e2e/icon.png'));
@@ -111,7 +111,7 @@ const toastText = () => cdp('#toast', `document.querySelector('.toast__t')?.text
 const up = async () => { try { await fetch('http://127.0.0.1:9222/json/version', { signal: AbortSignal.timeout(3000) }); return true; } catch { return false; } };
 
 async function quit(h) {
-  const t0 = Date.now(); await bridge('window.close');
+  const t0 = Date.now(); wmQuit();
   while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200);
   return h.proc.exitCode;
 }
@@ -223,7 +223,11 @@ try {
   const wl = xwins(h).filter((w) => w.w > 400);
   check('G-09 with all four favorites and two normal tabs loaded: one window in the window list', listed(h).length === 1, `${listed(h).join(' | ')}; big windows ${wl.length}, viewable ${wl.filter((w) => w.viewable).length}`);
   const inList = new Set(sh('xprop -root _NET_CLIENT_LIST').replace(/^[^#]*# */, '').split(/,\s*/).filter(Boolean).map((x) => String(parseInt(x, 16))));
-  check('G-09 the other tab windows are withdrawn: one is viewable and none of the rest is in the WM client list', wl.filter((w) => w.viewable).length === 1 && wl.filter((w) => !w.viewable).every((w) => !inList.has(w.id)), JSON.stringify(wl.map((w) => [w.viewable, inList.has(w.id)])));
+  // Phase 10: one window holds every page as a child window; the pages are not top-level windows
+  // (only the window is in the client list). Same rule: one Rimba window viewable at the top level,
+  // none of the others (hidden pages) in the window manager's list.
+  const top = wl.filter((w) => inList.has(w.id));
+  check('G-09 the other tab windows are withdrawn: one is viewable and none of the rest is in the WM client list', top.length === 1 && top[0].viewable && wl.filter((w) => !w.viewable).every((w) => !inList.has(w.id)), JSON.stringify(wl.map((w) => [w.viewable, inList.has(w.id)])));
   await bridge('tab.activate', { id: String(await rowId('A')) }); await sleep(900);
   const seen = [];
   for (let i = 0; i < 4; i++) { sh('xdotool key ctrl+Tab'); await sleep(900); seen.push(await activeRow()); }

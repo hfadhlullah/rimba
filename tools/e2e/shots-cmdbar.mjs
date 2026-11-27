@@ -2,7 +2,7 @@
 // and here mode, at 1280x800 and 1440x900, light and dark. The colour scheme is emulated on the
 // bar's view through DevTools (Xvfb has no desktop setting). Display 1440x900 (see run.sh).
 // Usage: OUT=<dir> node shots-cmdbar.mjs
-import { sleep, cdp, sh, geometry, click, startRimba, stopRimba, until, serve, webPages, sidebarTabs, bridge, shot, targets } from './lib.mjs';
+import { sleep, cdp, sh, geometry, click, startRimba, stopRimba, until, serve, webPages, sidebarTabs, bridge, shot, targets, wmToggleMax } from './lib.mjs';
 const out = process.env.OUT || '.';
 const srv = serve(8143);
 const d = (t, c) => `http://localhost:8143/demo.html?t=${encodeURIComponent(t)}&c=${c}`;
@@ -39,7 +39,7 @@ try {
   const g0 = geometry(mainWin());
   await click(g0.x + 900, g0.y + 500); await sleep(300);
   for (const [w, size] of [[1280, '1280x800'], [1440, '1440x900']]) {
-    if (w === 1440) { await bridge('window.max'); await sleep(1800); await click(geometry(mainWin()).x + 900, geometry(mainWin()).y + 500); await sleep(300); }
+    if (w === 1440) { wmToggleMax(); await sleep(1800); await click(geometry(mainWin()).x + 900, geometry(mainWin()).y + 500); await sleep(300); }
     for (const sc of ['light', 'dark']) {
       await scheme(sc); await sleep(400);
       const name = (s) => `${out}/cmdbar-${s}-${size}-${sc}.png`;

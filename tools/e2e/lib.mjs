@@ -115,8 +115,31 @@ import { fileURLToPath } from 'node:url';
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 export const TMP = process.env.E2E_TMP || tmpdir();
 
-/** Start Rimba from target/bundle on the private display, in its own process group. */
+/** Whether this process's cgroup, or one above it, has a memory limit of at most 8 GiB (run.sh's
+ * systemd-run scope, E2E_MEM, default 4G). */
+export function memoryCapped() {
+  let path;
+  try {
+    path = readFileSync('/proc/self/cgroup', 'utf8').split('\n').find((l) => l.startsWith('0::'))?.slice(3);
+  } catch {
+    return false;
+  }
+  for (; path !== undefined; path = path === '/' || path === '' ? undefined : dirname(path)) {
+    try {
+      const v = readFileSync(`/sys/fs/cgroup${path}/memory.max`, 'utf8').trim();
+      if (v !== 'max' && +v <= 8 * 2 ** 30) return true;
+    } catch {}
+  }
+  return false;
+}
+
+/** Start Rimba from target/bundle on the private display, in its own process group. Refuses outside
+ * a memory limit: run the check through run.sh (an uncapped test once took the desktop's apps down
+ * with it). */
 export function startRimba({ data, args = [], env = {}, extension = false, log } = {}) {
+  if (!memoryCapped()) {
+    throw new Error('refusing to start Rimba without a memory limit: run the check through tools/e2e/run.sh (systemd-run scope, E2E_MEM)');
+  }
   data ||= mkdtempSync(join(TMP, 'rimba-e2e-'));
   log ||= join(data, 'rimba.log');
   if (extension) {
@@ -338,4 +361,23 @@ export function rootStack() {
     const [id, x, y, w, h, ...n] = l.split(' ');
     return { id: +id, x: +x, y: +y, w: +w, h: +h, name: n.join(' ') };
   });
+}
+
+// ---- the window's own actions (phase 10: the window manager's frame does them) ----
+
+/** Quit Rimba the way the title bar's close button does: the window manager's close request. */
+export function wmQuit() {
+  sh(`python3 -I ${join(ROOT, 'tools/e2e/wmclose.py')} ${mainWin()}`);
+}
+
+/** Maximise the window, or restore it when it is maximised, through the window manager. */
+export function wmToggleMax() {
+  const id = mainWin();
+  const on = /MAXIMIZED_HORZ/.test(sh(`xprop -id ${id} _NET_WM_STATE`)) ? 0 : 1;
+  sh(`python3 -I -c "
+from Xlib import X, display, protocol
+d = display.Display(); w = d.create_resource_object('window', ${id})
+a = [d.intern_atom('_NET_WM_STATE_MAXIMIZED_VERT'), d.intern_atom('_NET_WM_STATE_MAXIMIZED_HORZ')]
+ev = protocol.event.ClientMessage(window=w, client_type=d.intern_atom('_NET_WM_STATE'), data=(32, [${on}, a[0], a[1], 1, 0]))
+d.screen().root.send_event(ev, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask); d.flush(); d.sync()"`);
 }

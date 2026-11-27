@@ -3,7 +3,7 @@
 //  F2  a page that calls window.close() closes only its own tab
 //  F3  quitting with a popup window open ends the process
 //  F4  a background tab that was never shown reports visibilityState hidden
-import { sleep, cdp, sh, windowId, geometry, move, startRimba, stopRimba, logText, until, serve, webPages, sidebarTabs, bridge, check, targets, visibility } from './lib.mjs';
+import { sleep, cdp, sh, windowId, geometry, move, startRimba, stopRimba, logText, until, serve, webPages, sidebarTabs, bridge, check, targets, visibility, wmQuit } from './lib.mjs';
 const srv = serve(8130);
 const up = async () => { try { await fetch(`http://127.0.0.1:${process.env.CDP_PORT || 9222}/json/version`, { signal: AbortSignal.timeout(3000) }); return true; } catch { return false; } };
 const names = async () => { try { return (await sidebarTabs()).map((t) => t.title); } catch { return []; } };
@@ -48,7 +48,7 @@ try {
   const popups = (await targets()).filter((t) => t.type === 'page' && t.url.includes('popup-test.html'));
   check('F3 setup: the sign-in popup is open', popups.length === 1, String(popups.length));
   // two tabs are open here, so Rimba's own quit (the sidebar close button) is what quits (fix round 2: a window-manager close closes one tab)
-  const q0 = Date.now(); await bridge('window.close');
+  const q0 = Date.now(); wmQuit();
   const done = await exited(h, 15000);
   check('F3 quit with a popup open: the process exits within 15 s', done, done ? `exit ${h.proc.exitCode} after ${Date.now() - q0} ms` : 'still running after 15 s');
   await stopRimba(h); await sleep(2000);
@@ -70,7 +70,7 @@ try {
   const nb = await names();
   check('F2 a tab that closes itself while another tab is shown: only it goes, Rimba runs on', (await up()) && nb.length === 2, JSON.stringify(nb));
   // Rimba's own quit still quits (fix round 2: a window-manager close of one of several tabs now closes that tab, see gfix2.mjs)
-  await bridge('window.close');
+  wmQuit();
   check('F2 the sidebar close button quits (exit 0)', (await exited(h, 15000)) && h.proc.exitCode === 0, `exit ${h.proc.exitCode}`);
 
   // ---------------- F2: the last tab closes itself: that is the last tab going (fix round 2), Rimba quits

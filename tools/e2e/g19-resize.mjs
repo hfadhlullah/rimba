@@ -1,3 +1,7 @@
+// RETIRED (kaizen run 2026-11-27-one-window): Rimba's own resize strips are gone since phase 10: the window manager's frame resizes the window. g61-one-window.mjs checks a window-manager resize and the 640 x 480 minimum instead.
+// Kept for its history; it exits at once.
+console.log('SKIP retired: see the comment at the top');
+process.exit(0);
 // G-19: resize the frameless window by dragging each edge and corner (xdotool on Xvfb with
 // Openbox), the cursor strips exist, the left-edge sidebar reveal still works, and the window
 // stops at 640x480.

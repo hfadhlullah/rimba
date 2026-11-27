@@ -8,7 +8,7 @@
 import { mkdtempSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { join } from 'node:path';
-import { sleep, sh, geometry, click, check, startRimba, stopRimba, until, bridge, sidebarTabs, mainWin, named, boxWin, dbRows, screenOfEl, attach, TMP } from './lib.mjs';
+import { sleep, sh, geometry, click, check, startRimba, stopRimba, until, bridge, sidebarTabs, mainWin, named, boxWin, dbRows, screenOfEl, attach, TMP, wmQuit } from './lib.mjs';
 
 const root = mkdtempSync(join(TMP, 'rimba-g30-'));
 const data = join(root, 'data');
@@ -58,7 +58,7 @@ const homeZero = mk('homeZero');
 mkdirSync(join(homeZero, '.config/google-chrome/Default'), { recursive: true });
 writeFileSync(join(homeZero, '.config/google-chrome/Default/Bookmarks'), JSON.stringify({ roots: { bookmark_bar: { type: 'folder', children: [] } } }));
 
-const quit = async (h) => { await bridge('window.close'); const t0 = Date.now(); while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200); };
+const quit = async (h) => { wmQuit(); const t0 = Date.now(); while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200); };
 const setWin = () => named('Rimba Settings');
 const key = async (k, wait = 250) => { sh(`xdotool key ${k}`); await sleep(wait); };
 const rowsOf = (coll) => dbRows(data, `SELECT url, title, kind, source_host FROM box_items WHERE collection_id = (SELECT id FROM collections WHERE name = '${coll}') ORDER BY url`);

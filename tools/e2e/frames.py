@@ -21,7 +21,8 @@ bad, frames, t0 = [], 0, time.time()
 last = t0
 gaps = []
 MAG = (0xff, 0x00, 0xff)
-while not os.path.exists(stop):
+t_end = t0 + 120  # never past two minutes, whatever the caller does
+while not os.path.exists(stop) and time.time() < t_end:
     for name, x, y, w, h, corners in regions:
         raw = root.get_image(x, y, w, h, X.ZPixmap, 0xffffffff).data
         def px(cx, cy):
