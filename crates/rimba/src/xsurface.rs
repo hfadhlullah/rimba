@@ -6,6 +6,12 @@
 //! Without a compositor it is an ordinary 24-bit window cut to the rounded shape with one bit
 //! per pixel (what the overlays have always been).
 //!
+//! An embedded window (`Spec::embed`) is a child of a tab window instead: the X server keeps it
+//! inside that window, so it moves, hides, minimises and changes desktop with it whatever the
+//! window manager does (KWin on Wayland stacks unmanaged top-level windows above every
+//! application and keeps them on every desktop). A child is drawn into its parent without alpha:
+//! it is always the 24-bit kind, cut to its shape.
+//!
 //! It has its own X connection, like the resize strips in `platform.rs`. The UI thread draws and
 //! places windows through it (locked); a thread that sleeps in poll(2) on the connection reads
 //! the pointer events and posts them to the UI thread, so nothing wakes while idle.
@@ -62,6 +68,12 @@ struct Conn {
     im: usize,
     im_tried: bool,
     ics: HashMap<u64, usize>,
+    /// The windows made as children of a tab window (`Spec::embed`), with the depth and visual
+    /// they took from it.
+    embedded: HashMap<u64, (c_uint, usize)>,
+    /// Tab windows an embedded window was put in: their own children are watched (Chromium
+    /// raises its drawing window over ours when the window is resized).
+    hosts: std::collections::HashSet<u64>,
 }
 
 static CONN: Mutex<Option<Conn>> = Mutex::new(None);
@@ -138,6 +150,18 @@ pub enum Ev {
     /// Some top-level window was restacked, moved or resized: a window that is not managed
     /// (the sidebar) may now be under its tab window.
     Restack,
+    /// Another child of a tab window an embedded panel is in was mapped, moved or restacked
+    /// (Chromium's drawing window): the panels go back on top.
+    HostRestack,
+    /// A button went down in a tab window outside its embedded panels (on the page, the card's
+    /// margin): a panel that has the keyboard gives it back to that window.
+    HostClick {
+        host: u64,
+    },
+    /// A window of ours went away (an embedded one goes with the tab window it is in).
+    Destroyed {
+        xid: u64,
+    },
     /// A window of ours was moved or resized (by anyone: its owner checks it is where it
     /// should be).
     Configured {
@@ -209,8 +233,15 @@ pub fn open() -> bool {
         im: 0,
         im_tried: false,
         ics: HashMap::new(),
+        embedded: HashMap::new(),
+        hosts: std::collections::HashSet::new(),
     });
     unsafe {
+        // An embedded window can be destroyed by the X server with its tab window between two of
+        // our requests: such an error must not end the process (Xlib's default handler exits).
+        OUR_DISPLAY.store(display as usize, std::sync::atomic::Ordering::Relaxed);
+        let prev = (xlib.XSetErrorHandler)(Some(on_x_error));
+        let _ = PREV_HANDLER.set(prev.map_or(0, |f| f as usize));
         // Restacking of top-level windows (an unmanaged panel must stay above its tab window).
         (xlib.XSelectInput)(display, root, SubstructureNotifyMask);
     }
@@ -230,6 +261,33 @@ pub fn open() -> bool {
         .name("rimba-panels".into())
         .spawn(move || event_loop(fd, wake_rx))
         .is_ok()
+}
+
+static PREV_HANDLER: OnceLock<usize> = OnceLock::new();
+static OUR_DISPLAY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Errors on our own connection are logged and dropped (a window that went away with its parent);
+/// any other connection's go to the handler that was there before.
+unsafe extern "C" fn on_x_error(display: *mut xlib::Display, ev: *mut xlib::XErrorEvent) -> c_int {
+    let ours = OUR_DISPLAY.load(std::sync::atomic::Ordering::Relaxed) == display as usize;
+    if ours {
+        if std::env::var_os("RIMBA_DEBUG").is_some() && !ev.is_null() {
+            let e = unsafe { &*ev };
+            eprintln!(
+                "[panel] X error {} (request {}) on {:#x}",
+                e.error_code, e.request_code, e.resourceid
+            );
+        }
+        return 0;
+    }
+    match PREV_HANDLER.get().copied().filter(|p| *p != 0) {
+        Some(p) => {
+            let f: unsafe extern "C" fn(*mut xlib::Display, *mut xlib::XErrorEvent) -> c_int =
+                unsafe { std::mem::transmute(p) };
+            unsafe { f(display, ev) }
+        }
+        None => 0,
+    }
 }
 
 /// The input method of the user's session (XMODIFIERS), or 0 when there is none.
@@ -549,6 +607,16 @@ fn event_loop(fd: i32, mut wake: UnixStream) {
                     continue;
                 }
                 match ev.get_type() {
+                    ButtonPress if conn.hosts.contains(&ev.button.window) => {
+                        // Our passive grab on a tab window (`watch_host`): pass the press on at
+                        // once, and say whether it was outside the panels in that window.
+                        let b = ev.button;
+                        (xlib.XAllowEvents)(display, xlib::ReplayPointer, b.time);
+                        (xlib.XFlush)(display);
+                        if !conn.embedded.contains_key(&b.subwindow) {
+                            events.push(Ev::HostClick { host: b.window });
+                        }
+                    }
                     ButtonPress | ButtonRelease => {
                         let b = ev.button;
                         events.push(Ev::Button {
@@ -581,9 +649,28 @@ fn event_loop(fd: i32, mut wake: UnixStream) {
                         });
                     }
                     ReparentNotify => {
-                        events.push(Ev::Reparent {
-                            xid: ev.reparent.window,
-                        });
+                        // Our own move of an embedded window into another tab window is not news.
+                        if !conn.embedded.contains_key(&ev.reparent.window) {
+                            events.push(Ev::Reparent {
+                                xid: ev.reparent.window,
+                            });
+                        }
+                    }
+                    xlib::MapNotify => {
+                        let m = ev.map;
+                        if m.event != m.window
+                            && conn.hosts.contains(&m.event)
+                            && !conn.gcs.contains_key(&m.window)
+                            && !events.iter().any(|e| matches!(e, Ev::HostRestack))
+                        {
+                            events.push(Ev::HostRestack);
+                        }
+                    }
+                    xlib::DestroyNotify => {
+                        let d = ev.destroy_window;
+                        if d.event == d.window && conn.gcs.contains_key(&d.window) {
+                            events.push(Ev::Destroyed { xid: d.window });
+                        }
                     }
                     xlib::ConfigureNotify => {
                         let c = ev.configure;
@@ -595,6 +682,14 @@ fn event_loop(fd: i32, mut wake: UnixStream) {
                                 w: c.width,
                                 h: c.height,
                             });
+                        }
+                        if c.event != root
+                            && c.event != c.window
+                            && conn.hosts.contains(&c.event)
+                            && !conn.gcs.contains_key(&c.window)
+                            && !events.iter().any(|e| matches!(e, Ev::HostRestack))
+                        {
+                            events.push(Ev::HostRestack);
                         }
                         // A top-level window of anyone but a panel of ours changed place.
                         if c.event == root
@@ -939,12 +1034,16 @@ pub struct Spec<'a> {
     pub keys: bool,
     /// A target for drags from other windows and applications (XDND).
     pub dnd: bool,
+    /// A child of `parent` (a tab window) at `x`, `y` in its coordinates, not a top-level window:
+    /// the window manager never sees it. Always 24-bit (`composited` is ignored).
+    pub embed: bool,
 }
 
 /// Create a window, not mapped. A composited one is 32-bit ARGB, transparent until drawn.
 pub fn create(spec: &Spec) -> Option<u64> {
     with(|xlib, conn, display| unsafe {
-        let composited = spec.composited && conn.vis32 != 0;
+        let embed = spec.embed && spec.parent != 0;
+        let composited = spec.composited && conn.vis32 != 0 && !embed;
         let mut attrs: XSetWindowAttributes = std::mem::zeroed();
         attrs.event_mask = ExposureMask
             | ButtonPressMask
@@ -956,7 +1055,7 @@ pub fn create(spec: &Spec) -> Option<u64> {
         if spec.keys {
             attrs.event_mask |= KeyPressMask | KeyReleaseMask | FocusChangeMask;
         }
-        attrs.override_redirect = spec.override_redirect as c_int;
+        attrs.override_redirect = (spec.override_redirect && !embed) as c_int;
         let (depth, visual, mask) = if composited {
             attrs.colormap = conn.cmap32;
             attrs.border_pixel = 0;
@@ -977,7 +1076,7 @@ pub fn create(spec: &Spec) -> Option<u64> {
         };
         let xid = (xlib.XCreateWindow)(
             display,
-            conn.root,
+            if embed { spec.parent } else { conn.root },
             spec.x,
             spec.y,
             spec.w.max(1) as u32,
@@ -1011,6 +1110,22 @@ pub fn create(spec: &Spec) -> Option<u64> {
             res_class: c"rimba".as_ptr() as *mut _,
         };
         (xlib.XSetClassHint)(display, xid, &mut class);
+        if embed {
+            watch_host(xlib, conn, display, spec.parent);
+            let mut at: xlib::XWindowAttributes = std::mem::zeroed();
+            (xlib.XGetWindowAttributes)(display, xid, &mut at);
+            conn.embedded
+                .insert(xid, (at.depth as c_uint, at.visual as usize));
+            if spec.keys && conn.im != 0 {
+                let ic = create_ic(xlib, conn.im, xid, spec.w, spec.h);
+                if ic != 0 {
+                    conn.ics.insert(xid, ic);
+                }
+            }
+            let gc = (xlib.XCreateGC)(display, xid, 0, std::ptr::null_mut());
+            conn.gcs.insert(xid, gc as usize);
+            return Some(xid);
+        }
         let cardinal = |xlib: &Xlib, name: &str, values: &[c_long]| {
             (xlib.XChangeProperty)(
                 display,
@@ -1139,6 +1254,7 @@ unsafe fn size_hints(
 
 pub fn destroy(xid: u64) {
     with(|xlib, conn, display| unsafe {
+        conn.embedded.remove(&xid);
         if let Some(gc) = conn.gcs.remove(&xid) {
             (xlib.XFreeGC)(display, gc as xlib::GC);
         }
@@ -1158,6 +1274,55 @@ pub fn place(xid: u64, x: i32, y: i32, w: i32, h: i32, hints: bool) {
             size_hints(xlib, display, xid, x, y, w, h);
         }
         (xlib.XMoveResizeWindow)(display, xid, x, y, w.max(1) as u32, h.max(1) as u32);
+        (xlib.XFlush)(display);
+    });
+}
+
+/// Hear about the tab window's own children (see `Conn::hosts`), and about a press of a button in
+/// it: a window manager does not move the keyboard within a window it already gave it to, so a
+/// click on the page would leave the keyboard in a panel. A synchronous passive grab hands the
+/// press to us first and it is replayed to where it was going straight away (as a window manager's
+/// click-to-focus grab does).
+unsafe fn watch_host(xlib: &Xlib, conn: &mut Conn, display: *mut xlib::Display, host: u64) {
+    if conn.hosts.insert(host) {
+        unsafe {
+            (xlib.XSelectInput)(display, host, SubstructureNotifyMask);
+            (xlib.XGrabButton)(
+                display,
+                xlib::AnyButton as c_uint,
+                xlib::AnyModifier,
+                host,
+                0,
+                ButtonPressMask as c_uint,
+                xlib::GrabModeSync,
+                xlib::GrabModeAsync,
+                0,
+                0,
+            );
+        }
+    }
+}
+
+/// The X server destroyed the window (an embedded one, with its tab window): drop what we kept
+/// for it.
+pub fn forget(xid: u64) {
+    with(|xlib, conn, display| unsafe {
+        conn.embedded.remove(&xid);
+        if let Some(gc) = conn.gcs.remove(&xid) {
+            (xlib.XFreeGC)(display, gc as xlib::GC);
+        }
+        if let Some(ic) = conn.ics.remove(&xid) {
+            (xlib.XDestroyIC)(ic as xlib::XIC);
+        }
+    });
+}
+
+/// Move an embedded window into another tab window, at `x`, `y` in that window.
+pub fn reparent(xid: u64, parent: u64, x: i32, y: i32) {
+    with(|xlib, conn, display| unsafe {
+        watch_host(xlib, conn, display, parent);
+        (xlib.XReparentWindow)(display, xid, parent, x, y);
+        (xlib.XRaiseWindow)(display, xid);
         (xlib.XFlush)(display);
     });
 }
@@ -1272,12 +1437,12 @@ pub fn set_shape(xid: u64, bounding: bool, rects: &mut [XRectangle]) {
     let Some(xf) = libs().and_then(|l| l.xfixes.as_ref()) else {
         return;
     };
-    with(|xlib, _, display| unsafe {
+    with(|xlib, conn, display| unsafe {
         let region = (xf.XFixesCreateRegion)(display, rects.as_mut_ptr(), rects.len() as c_int);
         // ShapeBounding 0, ShapeInput 2.
         (xf.XFixesSetWindowShapeRegion)(display, xid, if bounding { 0 } else { 2 }, 0, 0, region);
         (xf.XFixesDestroyRegion)(display, region);
-        if !bounding {
+        if !bounding && !conn.embedded.contains_key(&xid) {
             // A window manager that frames the window (openbox) does not pass the window's input
             // shape on, and the frame would take the pointer in the margin: give it the same one.
             // (KWin passes it on itself.)
@@ -1344,12 +1509,29 @@ pub fn put(
     fh: i32,
     rects: &[(i32, i32, i32, i32)],
 ) {
+    put_at(xid, composited, backdrop, frame, fw, fh, rects, (0, 0));
+}
+
+/// `put`, with the frame's top left at `at` in the window (a `<select>` list over its page).
+#[allow(clippy::too_many_arguments)]
+pub fn put_at(
+    xid: u64,
+    composited: bool,
+    backdrop: u32,
+    frame: &[u8],
+    fw: i32,
+    fh: i32,
+    rects: &[(i32, i32, i32, i32)],
+    at: (i32, i32),
+) {
     with(|xlib, conn, display| unsafe {
         let Some(&gc) = conn.gcs.get(&xid) else {
             return;
         };
         let gc = gc as xlib::GC;
-        let (depth, visual) = if composited && conn.vis32 != 0 {
+        let (depth, visual) = if let Some(&(d, v)) = conn.embedded.get(&xid) {
+            (d, v as *mut xlib::Visual)
+        } else if composited && conn.vis32 != 0 {
             (32, conn.vis32 as *mut xlib::Visual)
         } else {
             let screen = conn.screen;
@@ -1370,15 +1552,24 @@ pub fn put(
             } else {
                 blended = Vec::with_capacity((w * h * 4) as usize);
                 let (br, bg, bb) = (backdrop >> 16 & 0xff, backdrop >> 8 & 0xff, backdrop & 0xff);
+                let back = [bb as u8, bg as u8, br as u8, 255];
                 for row in y..y + h {
                     let line = &frame[((row * fw + x) * 4) as usize..][..(w * 4) as usize];
-                    for i in 0..w as usize {
-                        let px = &line[i * 4..i * 4 + 4];
-                        let inv = 255 - px[3] as u32;
-                        blended.push((px[0] as u32 + (bb * inv + 127) / 255).min(255) as u8);
-                        blended.push((px[1] as u32 + (bg * inv + 127) / 255).min(255) as u8);
-                        blended.push((px[2] as u32 + (br * inv + 127) / 255).min(255) as u8);
-                        blended.push(255);
+                    for px in line.as_chunks::<4>().0 {
+                        // Most of a panel is opaque or empty: those pixels need no arithmetic.
+                        match px[3] {
+                            255 => blended.extend_from_slice(&[px[0], px[1], px[2], 255]),
+                            0 => blended.extend_from_slice(&back),
+                            a => {
+                                let inv = 255 - a as u32;
+                                blended.extend_from_slice(&[
+                                    (px[0] as u32 + (bb * inv + 127) / 255).min(255) as u8,
+                                    (px[1] as u32 + (bg * inv + 127) / 255).min(255) as u8,
+                                    (px[2] as u32 + (br * inv + 127) / 255).min(255) as u8,
+                                    255,
+                                ]);
+                            }
+                        }
                     }
                 }
                 (blended.as_ptr(), w, 0, 0, w, h)
@@ -1405,8 +1596,8 @@ pub fn put(
                 image,
                 sx,
                 sy,
-                x,
-                y,
+                x + at.0,
+                y + at.1,
                 w as c_uint,
                 h as c_uint,
             );

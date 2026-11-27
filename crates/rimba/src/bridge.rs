@@ -173,6 +173,22 @@ fn dispatch(cmd: &str, query: &str) {
                 views::set_toast_width(w);
             }
         }
+        "drag.chip" => {
+            let n = |k: &str| {
+                param(query, k)
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .unwrap_or(0.0) as i32
+            };
+            if param(query, "end").as_deref() == Some("1") {
+                crate::flyer::chip_end();
+            } else {
+                crate::flyer::chip(
+                    param(query, "id").and_then(|v| v.parse().ok()).unwrap_or(0),
+                    n("x"),
+                    n("y"),
+                );
+            }
+        }
         "drag.out" | "drag.in" | "drag.end" => {
             let n = |k: &str| {
                 param(query, k)

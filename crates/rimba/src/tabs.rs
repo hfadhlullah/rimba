@@ -1133,6 +1133,9 @@ fn refocus_try(left: u32) {
             .then(|| (ui.settings_win.clone(), ui.settings_view.clone()))
     });
     if let Some((sw, sv)) = settings {
+        if crate::panel::enabled(crate::panel::Kind::Settings) {
+            crate::panel::focus(crate::panel::Kind::Settings);
+        }
         if let Some(sw) = sw {
             sw.activate();
         }
@@ -1151,6 +1154,9 @@ fn refocus_try(left: u32) {
             .then(|| (ui.box_win.clone(), ui.box_view.clone()))
     });
     if let Some((bw, bv)) = boxed {
+        if crate::panel::enabled(crate::panel::Kind::Box) {
+            crate::panel::focus(crate::panel::Kind::Box);
+        }
         if let Some(bw) = bw {
             bw.activate();
         }
@@ -1200,6 +1206,8 @@ fn raise_active() {
     if let Some(w) = views::with_ui(|ui| ui.window.clone()) {
         w.bring_to_top();
     }
+    // In front now: the sidebar and the other embedded panels move into it.
+    views::adopt_host();
     refocus();
     log_switch();
 }
@@ -1216,6 +1224,8 @@ fn log_switch() {
 /// Withdraw the windows that are not the active one; the window manager moves the keyboard
 /// focus when a window goes, so take it back, now and once more shortly after.
 fn flush_hidden() {
+    // Nothing of Rimba's own may stay in a window that is withdrawn.
+    views::adopt_host();
     let hide = with_tabs(|t| std::mem::take(&mut t.to_hide));
     let active_win = views::with_ui(|ui| ui.window.clone());
     for w in hide {
@@ -1457,7 +1467,10 @@ fn close_tab(id: u32, close_window: bool) {
         }
     }
     match &tab.window {
-        Some(w) if close_window => w.close(),
+        Some(w) if close_window => {
+            views::release_host(w);
+            w.close();
+        }
         _ => {
             with_tabs(|t| t.closing.remove(&id));
         }

@@ -34,6 +34,9 @@ pub const HINT_H: i32 = 96;
 pub struct Ui {
     /// The tab window shown now (or the empty window of the new-tab state).
     pub window: Option<Window>,
+    /// The tab window the embedded panels (sidebar, command bar, Settings) are in. During a
+    /// switch it is the old window, still in front, until the new one is raised (`adopt_host`).
+    pub host: Option<Window>,
     /// The shown tab's page (None in the new-tab state).
     pub page: Option<BrowserView>,
     pub page_tab: Option<u32>,
@@ -213,6 +216,44 @@ fn overlays_allowed(ui: &Ui) -> bool {
 fn tab_on_screen(w: &Window) -> bool {
     let h = w.window_handle();
     h == 0 || crate::xsurface::viewable(h)
+}
+
+/// The X window the embedded panels go in: the window in front during a switch, else the shown one.
+fn host_xid(ui: &Ui) -> u64 {
+    ui.host
+        .as_ref()
+        .filter(|h| tab_on_screen(h))
+        .or(ui.window.as_ref())
+        .map_or(0, |w| w.window_handle())
+}
+
+/// The shown tab window is in front now: the embedded panels move into it.
+pub fn adopt_host() {
+    let changed = with_ui(|ui| {
+        let same = match (&ui.host, &ui.window) {
+            (Some(h), Some(w)) => h.window_handle() == w.window_handle(),
+            (None, None) => true,
+            _ => false,
+        };
+        ui.host = ui.window.clone();
+        !same
+    });
+    if changed {
+        layout();
+    }
+}
+
+/// `w` is about to close: panels still in it move to the shown window first (an X window takes
+/// its children with it).
+pub fn release_host(w: &Window) {
+    let held = with_ui(|ui| {
+        ui.host
+            .as_ref()
+            .is_some_and(|h| h.window_handle() == w.window_handle())
+    });
+    if held {
+        adopt_host();
+    }
 }
 
 /// A held item's flyer is above everything else Rimba draws: raised again after any other
@@ -531,7 +572,7 @@ fn place_sidebar_panel(ui: &Ui) {
         sw,
         (b.height - 2 * SIDE_INSET).max(1),
     );
-    let parent = ui.window.as_ref().map_or(0, |w| w.window_handle());
+    let parent = host_xid(ui);
     panel::present(Kind::Sidebar, rect, parent, (b.x, b.y, b.width, b.height));
     if newly {
         panel::raise(Kind::Sidebar);
@@ -544,9 +585,15 @@ fn place_sidebar_panel(ui: &Ui) {
 pub fn cmd_rect(ui: &Ui) -> Rect {
     let b = card_rect(ui);
     let width = CMD_W.min(b.width - 2 * CMD_MARGIN).max(320);
-    let height = ui
-        .cmd_h
-        .clamp(CMD_MIN_H, (b.height * 60 / 100).max(CMD_MIN_H));
+    let most = (b.height * 60 / 100).max(CMD_MIN_H);
+    // Drawn off-screen, the window keeps its greatest height while it is open and its shape
+    // follows the content (`panel`): typing never resizes it, so no frame shows the page or an
+    // old frame in a part that was just added.
+    let height = if osr(crate::panel::Kind::Cmd) {
+        most
+    } else {
+        ui.cmd_h.clamp(CMD_MIN_H, most)
+    };
     Rect {
         x: b.x + (b.width - width) / 2,
         y: b.y + b.height * 14 / 100,
@@ -567,11 +614,14 @@ fn place_cmd(ui: &Ui) {
             return;
         }
         let (r, b) = (cmd_rect(ui), win_bounds(ui));
-        crate::panel::place(
-            crate::panel::Kind::Cmd,
-            (r.x, r.y, r.width, r.height),
-            (b.x, b.y, b.width, b.height),
-        );
+        if crate::panel::rect(crate::panel::Kind::Cmd).is_some() {
+            crate::panel::present(
+                crate::panel::Kind::Cmd,
+                (r.x, r.y, r.width, r.height),
+                host_xid(ui),
+                (b.x, b.y, b.width, b.height),
+            );
+        }
         return;
     }
     let Some(cw) = &ui.cmd_win else { return };
@@ -602,13 +652,7 @@ pub fn place_cmd_now() {
 pub fn show_cmd() -> bool {
     if osr(crate::panel::Kind::Cmd) {
         let shown = with_ui(|ui| {
-            overlays_allowed(ui).then(|| {
-                (
-                    cmd_rect(ui),
-                    ui.window.as_ref().map_or(0, |w| w.window_handle()),
-                    win_bounds(ui),
-                )
-            })
+            overlays_allowed(ui).then(|| (cmd_rect(ui), host_xid(ui), win_bounds(ui)))
         });
         let Some((r, parent, b)) = shown else {
             return false;
@@ -978,6 +1022,20 @@ fn place_settings(ui: &Ui) {
     if !ui.settings_open {
         return;
     }
+    if osr(crate::panel::Kind::Settings) {
+        if !overlays_allowed(ui) {
+            crate::bridge::post_ui(|| crate::settingsview::close(false));
+            return;
+        }
+        let (r, b) = (box_rect(ui), win_bounds(ui));
+        crate::panel::present(
+            crate::panel::Kind::Settings,
+            (r.x, r.y, r.width, r.height),
+            host_xid(ui),
+            (b.x, b.y, b.width, b.height),
+        );
+        return;
+    }
     let Some(sw) = &ui.settings_win else { return };
     if !overlays_allowed(ui) {
         crate::bridge::post_ui(|| crate::settingsview::close(false));
@@ -990,6 +1048,34 @@ fn place_settings(ui: &Ui) {
 
 /// Map Settings over the tab window and give it the keyboard. False when it cannot be shown.
 pub fn show_settings() -> bool {
+    if osr(crate::panel::Kind::Settings) {
+        use crate::panel::{self, Kind};
+        // In the tab window itself, where the page card is (the whole window unpinned), under
+        // the sidebar: the same window, size and sidebar as a tab.
+        let shown = with_ui(|ui| {
+            overlays_allowed(ui).then(|| {
+                ui.settings_open = true;
+                (box_rect(ui), host_xid(ui), win_bounds(ui))
+            })
+        });
+        let Some((r, parent, b)) = shown else {
+            return false;
+        };
+        panel::wake(Kind::Settings);
+        if !panel::show(
+            Kind::Settings,
+            (r.x, r.y, r.width, r.height),
+            parent,
+            (b.x, b.y, b.width, b.height),
+        ) {
+            with_ui(|ui| ui.settings_open = false);
+            return false;
+        }
+        panel::raise(Kind::Settings);
+        panel::when_mapped(Kind::Settings, || panel::focus(Kind::Settings));
+        layout();
+        return true;
+    }
     let shown = with_ui(|ui| {
         if !overlays_allowed(ui) {
             return None;
@@ -1024,6 +1110,10 @@ pub fn hide_settings_window() {
         ui.settings_open = false;
         ui.settings_win.clone()
     });
+    if osr(crate::panel::Kind::Settings) {
+        crate::panel::hide(crate::panel::Kind::Settings);
+        return;
+    }
     if let Some(w) = sw {
         w.hide();
     }
@@ -1032,6 +1122,20 @@ pub fn hide_settings_window() {
 /// Keep an open Box on the tab window; one whose tab window went fullscreen or minimised closes.
 fn place_box(ui: &Ui) {
     if !ui.box_open {
+        return;
+    }
+    if osr(crate::panel::Kind::Box) {
+        if !overlays_allowed(ui) {
+            crate::bridge::post_ui(|| crate::boxview::close(false));
+            return;
+        }
+        let (r, b) = (box_rect(ui), win_bounds(ui));
+        crate::panel::present(
+            crate::panel::Kind::Box,
+            (r.x, r.y, r.width, r.height),
+            host_xid(ui),
+            (b.x, b.y, b.width, b.height),
+        );
         return;
     }
     let Some(bw) = &ui.box_win else { return };
@@ -1047,6 +1151,33 @@ fn place_box(ui: &Ui) {
 /// Map the Box over the tab window and give it the keyboard. False when it cannot be shown (no
 /// window yet, or the tab window is fullscreen or minimised).
 pub fn show_box() -> bool {
+    if osr(crate::panel::Kind::Box) {
+        use crate::panel::{self, Kind};
+        // In the tab window itself where the page card is, under the sidebar (as Settings).
+        let shown = with_ui(|ui| {
+            overlays_allowed(ui).then(|| {
+                ui.box_open = true;
+                (box_rect(ui), host_xid(ui), win_bounds(ui))
+            })
+        });
+        let Some((r, parent, b)) = shown else {
+            return false;
+        };
+        panel::wake(Kind::Box);
+        if !panel::show(
+            Kind::Box,
+            (r.x, r.y, r.width, r.height),
+            parent,
+            (b.x, b.y, b.width, b.height),
+        ) {
+            with_ui(|ui| ui.box_open = false);
+            return false;
+        }
+        panel::raise(Kind::Box);
+        panel::when_mapped(Kind::Box, || panel::focus(Kind::Box));
+        layout();
+        return true;
+    }
     let shown = with_ui(|ui| {
         if !overlays_allowed(ui) {
             return None;
@@ -1103,6 +1234,10 @@ pub fn hide_box_window() {
         ui.box_open = false;
         ui.box_win.clone()
     });
+    if osr(crate::panel::Kind::Box) {
+        crate::panel::hide(crate::panel::Kind::Box);
+        return;
+    }
     if let Some(w) = bw {
         w.hide();
     }
@@ -1539,12 +1674,24 @@ pub fn emit_cmd(name: &str, json: &str) {
 }
 
 pub fn emit_box(name: &str, json: &str) {
+    if osr(crate::panel::Kind::Box) {
+        if name == "box.open" {
+            crate::panel::wake(crate::panel::Kind::Box);
+        }
+        crate::panel::emit(crate::panel::Kind::Box, name, json);
+        return;
+    }
     if let Some(view) = with_ui(|ui| ui.box_view.clone()) {
         emit(&view, name, json);
     }
 }
 
 pub fn emit_settings(name: &str, json: &str) {
+    if osr(crate::panel::Kind::Settings) {
+        crate::panel::wake(crate::panel::Kind::Settings);
+        crate::panel::emit(crate::panel::Kind::Settings, name, json);
+        return;
+    }
     if let Some(view) = with_ui(|ui| ui.settings_view.clone()) {
         emit(&view, name, json);
     }
@@ -1574,6 +1721,8 @@ pub fn emit_overlays(name: &str, json: &str) {
         crate::panel::Kind::Zone,
         crate::panel::Kind::Cmd,
         crate::panel::Kind::Sidebar,
+        crate::panel::Kind::Settings,
+        crate::panel::Kind::Box,
     ] {
         if crate::panel::enabled(kind) {
             crate::panel::emit(kind, name, json);
@@ -1634,6 +1783,10 @@ pub fn set_active(window: Option<&Window>, page: Option<&BrowserView>, id: Optio
         ui.window = window.cloned();
         ui.page = page.cloned();
         ui.page_tab = id;
+        // The first window, or one after the last went: the panels go straight in.
+        if ui.host.as_ref().is_none_or(|h| !tab_on_screen(h)) {
+            ui.host = ui.window.clone();
+        }
     });
     // The overlays stack with the tab window that is shown now.
     attach_overlays();
@@ -2333,7 +2486,7 @@ wrap_keyboard_handler! {
 // Ctrl+T, Ctrl+L, Ctrl+Tab and Ctrl+1..9 do what they do anywhere (the tab that is shown then
 // replaces the Box), Ctrl+Q quits. Ctrl+D, Ctrl+F, Ctrl+S and the zoom keys are for the page.
 wrap_keyboard_handler! {
-    struct BoxKeyboardHandler;
+    pub(crate) struct BoxKeyboardHandler;
 
     impl KeyboardHandler {
         fn on_pre_key_event(
@@ -2375,7 +2528,7 @@ wrap_client! {
 // Settings takes the same few shortcuts as the Box: Ctrl+, Ctrl+W leave it, Ctrl+T, Ctrl+L,
 // Ctrl+Tab and Ctrl+1..9 do what they do anywhere, Ctrl+Q quits.
 wrap_keyboard_handler! {
-    struct SettingsKeyboardHandler;
+    pub(crate) struct SettingsKeyboardHandler;
 
     impl KeyboardHandler {
         fn on_pre_key_event(
@@ -2610,7 +2763,8 @@ impl Overlay {
             Overlay::Drop => Some(crate::panel::Kind::Zone),
             Overlay::Cmd => Some(crate::panel::Kind::Cmd),
             Overlay::Sidebar => Some(crate::panel::Kind::Sidebar),
-            _ => None,
+            Overlay::Settings => Some(crate::panel::Kind::Settings),
+            Overlay::Box => Some(crate::panel::Kind::Box),
         }
     }
 

@@ -2,17 +2,22 @@
 // application's window placed over Rimba stays above the sidebar after the sidebar is revealed
 // again; a tab window that is unmapped or minimised leaves no panel on screen (and the panels
 // come back with it); and the keyboard goes back to the page when the sidebar that had it hides.
+// Since the tidy-panels run the sidebar is a child of its tab window: it stacks with that window
+// (another application over the tab window is over the sidebar too) and is above the page in it.
 // Usage: node g59-stacking-others.mjs     (see run.sh; E2E_COMPOSITOR=xcompmgr for the see-through case)
 import { mkdtempSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-import { sleep, sh, move, click, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, mainWin, geometry, hoverEdge, rootStack, named, TMP, DISPLAY } from './lib.mjs';
+import { sleep, sh, move, click, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, mainWin, geometry, hoverEdge, rootStack, named, treeOf, TMP, DISPLAY } from './lib.mjs';
 
 const srv = serve(8175, { '/p.html': (q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<title>P</title><body><input id=i>page'); } });
 const data = mkdtempSync(join(TMP, 'rimba-g59-'));
 const here = new URL('.', import.meta.url).pathname;
 let h, foreign;
 const idx = (name) => rootStack().findIndex((w) => w.name === name);
+// The sidebar's place: its tab window's in the screen's stacking order, and the top of that window.
+const sideTop = (win) => { const id = named('Rimba sidebar'); const t = id && treeOf(id); return !!t && t.parent === +win && t.siblings.at(-1) === +id; };
+const tabIdx = (order, win) => order.findIndex((w) => w.id === +win || w.name === sh(`xdotool getwindowname ${win}`));
 try {
   h = startRimba({ data, args: ['http://localhost:8175/p.html'] });
   await until(async () => (await sidebarTabs()).length === 1, 'the page');
@@ -33,9 +38,9 @@ try {
     if (how === 'reveal') { await hoverEdge(win, 50); await sleep(900); }
     else { await bridge('sidebar.pin', { on: '1' }); await sleep(900); }
     check(`${how}: the sidebar is on screen`, !!named('Rimba sidebar'));
-    const order = rootStack().map((w) => w.name);
-    check(`${how}: the foreign window stays above the sidebar`, order.indexOf('Foreign app') > order.indexOf('Rimba sidebar') && order.indexOf('Rimba sidebar') >= 0, order.join(' < '));
-    check(`${how}: the sidebar is above its tab window`, order.indexOf('Rimba sidebar') > order.findIndex((n) => n && !/^(Rimba|Foreign)/.test(n)), order.join(' < '));
+    const st = rootStack();
+    check(`${how}: the foreign window stays above the sidebar (above its tab window)`, st.findIndex((w) => w.name === 'Foreign app') > tabIdx(st, win) && tabIdx(st, win) >= 0, st.map((w) => w.name).join(' < '));
+    check(`${how}: the sidebar is in its tab window, above the page`, sideTop(win), JSON.stringify(treeOf(named('Rimba sidebar') || 0)));
     await bridge('sidebar.pin', { on: '0' }); await sleep(900);
     move(g.x + g.w / 2, g.y + g.h - 40); await sleep(900);
   }
@@ -44,11 +49,11 @@ try {
   sh(`xdotool windowraise ${named('Foreign app')}`); await sleep(400);
   await bridge('sidebar.pin', { on: '0' }); await sleep(500);
   await bridge('sidebar.pin', { on: '1' }); await sleep(900);
-  let order = rootStack().map((w) => w.name);
-  check('foreign raised, sidebar pinned again: the foreign window is still above', order.indexOf('Foreign app') > order.indexOf('Rimba sidebar'), order.join(' < '));
+  let st = rootStack();
+  check('foreign raised, sidebar pinned again: the foreign window is still above', st.findIndex((w) => w.name === 'Foreign app') > tabIdx(st, win), st.map((w) => w.name).join(' < '));
   sh(`xdotool windowactivate ${win}`); await sleep(900);
-  order = rootStack().map((w) => w.name);
-  check('the tab window raised: the sidebar is above it again', order.indexOf('Rimba sidebar') > order.findIndex((n) => n && !/^(Rimba|Foreign)/.test(n)), order.join(' < '));
+  st = rootStack();
+  check('the tab window raised: the sidebar is with it, above the page', sideTop(win) && tabIdx(st, win) > st.findIndex((w) => w.name === 'Foreign app'), st.map((w) => w.name).join(' < '));
   foreign.kill(); foreign = null; await sleep(300);
 
   // 2. Unmapped or minimised tab window: no panel stays on screen; they return with it.
@@ -68,7 +73,8 @@ try {
   await hoverEdge(win, 100); await sleep(900);
   const sid = named('Rimba sidebar');
   const gs = geometry(sid);
-  const focusId = () => { try { return sh('xdotool getwindowfocus').trim(); } catch { return ''; } };
+  // `-f`: the window that really has the focus (the sidebar is a child of its tab window now).
+  const focusId = () => { try { return sh('xdotool getwindowfocus -f').trim(); } catch { return ''; } };
   await click(gs.x + 100, gs.y + gs.h / 2); await sleep(500);
   check('a click in the sidebar gives it the keyboard', focusId() === sid, `focus ${focusId()} sidebar ${sid}`);
   move(g.x + g.w / 2, g.y + g.h - 40); await sleep(1500);

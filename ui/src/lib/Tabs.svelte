@@ -105,6 +105,9 @@
     if (!drag) return;
     // The ghost sits below-right of the pointer so the slot stays visible (the concept: +14, +12).
     lift?.moveTo(e.clientX + 14 + drag.width / 2, e.clientY + 12 + drag.height / 2);
+    // What the person sees carried is the flyer, a window above everything, from the first move:
+    // the row never shows cut off at the sidebar's edge (the ghost in this page stays hidden).
+    if (!outside(e)) send('drag.chip', { id: String(drag.id), x: String(e.screenX), y: String(e.screenY) });
     // Carried out over the page: the flyer window carries it, the Save zone appears, and the
     // order goes back and stays put. The pointer is still ours while the button is down.
     const out = outside(e);
@@ -149,7 +152,11 @@
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointercancel', cancel);
     window.removeEventListener('keydown', esc, true);
-    if (drag?.started) send('drag.hold', { on: '0' });
+    if (drag?.started) {
+      send('drag.hold', { on: '0' });
+      // Dropped in the list (or put back): the flyer goes; one carried out ends with `drag.end`.
+      if (!drag.out) send('drag.chip', { id: String(drag.id), x: '0', y: '0', end: '1' });
+    }
     grid?.tabEnd();
   }
 
@@ -392,8 +399,9 @@
   .tab-new__t { flex: 1; min-width: 0; }
   .tab-new:hover { background: var(--well); color: var(--ink); transition: background-color var(--t-hover) var(--ease-out), color var(--t-hover) var(--ease-out); }
   .tab-new:active { transform: scale(0.985); transition: transform var(--t-press) var(--ease-out); }
-  /* The lifted row follows the pointer with a lag and a tilt (lift.ts): scale, green shadow. It is
-     hidden once the flyer window carries it out over the page. */
+  /* The lifted row's place in the list (lift.ts moves it for the slot and the landing). It is never
+     seen: the flyer window carries the row from the first move, over the sidebar's edge and the
+     page alike. */
   .ghost {
     position: fixed;
     z-index: 5;
@@ -403,7 +411,7 @@
     background: var(--chip);
     will-change: transform;
   }
-  .ghost.is-out { visibility: hidden; }
+  .ghost, .ghost.is-out { visibility: hidden; }
   .menu-scrim { position: fixed; inset: 0; z-index: 8; }
   .menu {
     position: fixed;

@@ -468,11 +468,31 @@ fn undo(saved: Vec<BoxItem>) {
     emit(None);
 }
 
-/// A link: the address and the text it had.
+/// Whether a picture's address is one Rimba can fetch through the page: the web, a `data:`
+/// picture of a sane size, or a `blob:` the page made.
+fn image_src(src: &str) -> bool {
+    let lower = src.trim_start().to_ascii_lowercase();
+    web_url(src)
+        || (src.len() <= MAX_DATA_URL && lower.starts_with("data:image/"))
+        || (src.len() <= MAX_URL && lower.starts_with("blob:"))
+}
+
+/// A link: the address and the text it had. Any address is kept (a `file:`, `ftp:` or
+/// `about:` link too); only a web one opens as a tab from the Box later. A picture's own address
+/// (`data:`, `blob:`) is saved as the picture.
 pub fn save_link(url: &str, title: &str) {
-    if !web_url(url) {
-        return fail("Only web links can be saved");
+    let url = url.trim();
+    if url.is_empty() {
+        return fail("Nothing to save here");
     }
+    let lower = url.to_ascii_lowercase();
+    if lower.starts_with("data:image/") || lower.starts_with("blob:") {
+        if let Some(tab) = crate::views::shown_tab() {
+            return save_image(tab, url, title);
+        }
+    }
+    let url: String = url.chars().take(MAX_URL).collect();
+    let url = url.as_str();
     let host = host_of(url);
     finish(
         vec![BoxItem {
@@ -512,9 +532,7 @@ pub fn save_quote(text: &str) {
 /// A picture on tab `tab`'s page. Rust fetches it through that page's own browser (cookies and
 /// logins apply) and keeps a PNG or JPEG copy. Only http(s) and small data: addresses.
 pub fn save_image(tab: u32, src: &str, title: &str) {
-    let ok = web_url(src)
-        || (src.len() <= MAX_DATA_URL && src.to_ascii_lowercase().starts_with("data:image/"));
-    if !ok {
+    if !image_src(src) {
         eprintln!("[box] refused a picture address: {:.60}", src);
         return fail("Only web pictures can be saved");
     }
@@ -541,7 +559,7 @@ pub fn save_image(tab: u32, src: &str, title: &str) {
 
 /// The last part of a picture's address, for a title when the page gave none.
 fn file_name_in(src: &str) -> String {
-    if src.starts_with("data:") {
+    if src.starts_with("data:") || src.starts_with("blob:") {
         return String::new();
     }
     let path = src.split(['?', '#']).next().unwrap_or("");
@@ -566,7 +584,8 @@ wrap_download_image_callback! {
             image: Option<&mut Image>,
         ) {
             let mut item = self.item.clone();
-            let data_url = self.src.to_ascii_lowercase().starts_with("data:");
+            let lower = self.src.to_ascii_lowercase();
+            let data_url = lower.starts_with("data:") || lower.starts_with("blob:");
             let good = (200..300).contains(&http_status_code) || (data_url && http_status_code == 0);
             let stored = match (good, image) {
                 (true, Some(image)) => encode_and_store(image, &self.src),
@@ -771,7 +790,21 @@ pub fn throw_target_name() -> String {
 }
 
 fn save_page_of(page: Option<(u32, String, String, bool)>) {
-    let page = page.filter(|(_, url, _, failed)| web_url(url) && !failed);
+    // Any page that loaded (a `file:` page or a PDF too); not an empty tab, not an error page,
+    // not one of Rimba's or Chromium's own views.
+    let page = page.filter(|(_, url, _, failed)| {
+        let u = url.trim().to_ascii_lowercase();
+        let own = [
+            "rimba:",
+            "chrome:",
+            "chrome-extension:",
+            "devtools:",
+            "about:",
+        ]
+        .iter()
+        .any(|s| u.starts_with(s));
+        !failed && !u.is_empty() && !own && u.len() <= MAX_URL
+    });
     let Some((tab, url, title, _)) = page else {
         return fail("Nothing to save here");
     };

@@ -22,7 +22,11 @@ const LIMIT_MAX: usize = 2000;
 
 /// Show the Box. `focus` is a card to scroll to and focus.
 pub fn open(focus: Option<u32>) {
-    let ready = views::with_ui(|ui| ui.box_win.is_some() && ui.box_view.is_some());
+    let ready = if crate::panel::enabled(crate::panel::Kind::Box) {
+        crate::panel::browser(crate::panel::Kind::Box).is_some()
+    } else {
+        views::with_ui(|ui| ui.box_win.is_some() && ui.box_view.is_some())
+    };
     if !ready {
         return;
     }

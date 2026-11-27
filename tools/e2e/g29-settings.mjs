@@ -39,7 +39,9 @@ const key = async (k, wait = 250) => { sh(`xdotool key ${k}`); await sleep(wait)
 const typeText = async (t) => { sh(`xdotool type --delay 60 -- ${JSON.stringify(t)}`); await sleep(400); };
 const setWin = () => named('Rimba Settings');
 const barWin = () => named('Rimba command bar');
-const focused = () => sh('xdotool getwindowfocus getwindowname 2>/dev/null || true');
+// `-f`: the window that really has the focus: the command bar, Settings and the Box are children
+// of the tab window since the tidy-panels run (without it xdotool reports the tab window).
+const focused = () => sh('xdotool getwindowfocus -f getwindowname 2>/dev/null || true');
 const openSettings = async () => { if (!setWin()) { await key('ctrl+comma', 100); await until(() => setWin(), 'Settings', 5000); } await sleep(700); };
 const leaveSettings = async () => { if (setWin()) { await key('Escape', 100); await until(() => !setWin(), 'Settings to close', 5000); } await sleep(300); };
 const focusPage = async () => { const g = geometry(mainWin()); await click(g.x + 700, g.y + 500); await sleep(300); };

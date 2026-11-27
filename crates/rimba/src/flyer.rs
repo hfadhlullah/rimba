@@ -45,11 +45,10 @@ pub fn show(what: &FlyerShow, rect: &Rect) {
             (b.x, b.y, b.width, b.height),
         );
         crate::panel::raise(crate::panel::Kind::Flyer);
-        if newly {
-            // Mapping a window can move the keyboard to it: give it back to the page.
-            crate::tabs::refocus();
-            crate::bridge::post_ui_delayed(80, crate::tabs::refocus);
-        }
+        // No refocus here (the CEF flyer below needs one): this window is override-redirect and
+        // never takes the keyboard, so there is nothing to give back, and a refocus would move
+        // the keyboard out of the sidebar that holds the dragged row.
+        let _ = newly;
         return;
     }
     let Some(w) = with_ui(|ui| ui.flyer_win.clone()) else {
@@ -446,27 +445,10 @@ pub fn out(kind: &str, id: u32, x: i32, y: i32, sx: i32, sy: i32) {
             }),
         );
     }
-    // A tab's chip sits to the left of the pointer so it never covers the zone.
-    let rect = Rect {
-        x: x - CHIP_W - 14,
-        y: y - CHIP_H / 2,
-        width: CHIP_W,
-        height: CHIP_H,
-    };
+    let rect = chip_rect(x, y);
     let shown = DRAG.with(|d| d.borrow().as_ref().is_some_and(|d| d.shown));
     if !shown {
-        let (title, src) = match crate::tabs::normal_tab(id) {
-            Some((_, title, icon)) => (title, icon),
-            None => (String::new(), String::new()),
-        };
-        show(
-            &FlyerShow {
-                kind: "tab".into(),
-                title,
-                src,
-            },
-            &rect,
-        );
+        show_chip(id, &rect);
         DRAG.with(|d| {
             if let Some(d) = d.borrow_mut().as_mut() {
                 d.shown = true;
@@ -481,6 +463,73 @@ pub fn out(kind: &str, id: u32, x: i32, y: i32, sx: i32, sy: i32) {
             d.over = over;
         }
     });
+}
+
+/// Where a tab's chip goes for the pointer at x, y: below-right of it (the concept's +14, +12,
+/// never under the pointer), or to its left where that would cover the Save zone.
+fn chip_rect(x: i32, y: i32) -> Rect {
+    let z = views::zone_rect(&views::card_window_rect());
+    let right = x + 14 + CHIP_W < z.x - 8 || y + 12 + CHIP_H < z.y || y + 12 > z.y + z.height;
+    Rect {
+        x: if right { x + 14 } else { x - CHIP_W - 14 },
+        y: y + 12,
+        width: CHIP_W,
+        height: CHIP_H,
+    }
+}
+
+thread_local! {
+    /// The tab whose chip the flyer shows while the row is held in the sidebar.
+    static CHIP: Cell<Option<u32>> = const { Cell::new(None) };
+}
+
+fn show_chip(id: u32, rect: &Rect) {
+    let (title, src) = match crate::tabs::normal_tab(id) {
+        Some((_, title, icon)) => (title, icon),
+        None => (String::new(), String::new()),
+    };
+    show(
+        &FlyerShow {
+            kind: "tab".into(),
+            title,
+            src,
+        },
+        rect,
+    );
+}
+
+/// A tab row is held in the sidebar and the pointer is at x, y (screen): the flyer carries its
+/// chip from the first move, above the sidebar, the page and everything else, so the row is
+/// never cut off at the sidebar's edge. Carried out over the page, `out` takes over.
+pub fn chip(id: u32, x: i32, y: i32) {
+    if DRAG.with(|d| d.borrow().is_some()) {
+        // Back in the sidebar after being out: the drag goes on, the chip follows.
+        place(&chip_rect(x, y), 8);
+        return;
+    }
+    let rect = chip_rect(x, y);
+    if CHIP.with(|c| c.replace(Some(id))) == Some(id) && with_ui(|ui| ui.flyer_open) {
+        place(&rect, 8);
+    } else {
+        show_chip(id, &rect);
+    }
+}
+
+/// The held row was dropped in the list or put back: the chip goes.
+pub fn chip_end() {
+    let chip = CHIP.with(|c| c.take()).is_some();
+    // Carried out and back in before the drop: that drag ends here too.
+    if let Some(d) = DRAG.with(|d| d.borrow_mut().take()) {
+        views::set_hold(false);
+        reset_zone();
+        views::set_drop_visible(false);
+        if d.kind == "card" {
+            emit_tabs_target(false, false);
+        }
+    } else if !chip {
+        return;
+    }
+    hide();
 }
 
 /// The sidebar's tab list on screen (when the sidebar is out and in place), if it has said where.
@@ -606,15 +655,21 @@ pub fn back_in() {
         let mut d = d.borrow_mut();
         match d.as_mut() {
             Some(x) => {
-                x.shown = false;
+                // A tab's chip stays: it follows the pointer in the sidebar too (`chip`).
+                let tab = x.kind == "tab";
+                if !tab {
+                    x.shown = false;
+                }
                 x.over = false;
-                true
+                Some(tab)
             }
-            None => false,
+            None => None,
         }
     });
-    if had {
-        hide();
+    if let Some(tab) = had {
+        if !tab {
+            hide();
+        }
         reset_zone();
         views::set_drop_visible(false);
         emit_tabs_target(false, false);
@@ -624,6 +679,7 @@ pub fn back_in() {
 /// The button went up (or Esc). Over the zone, the page of a tab is saved and thrown into the
 /// Shelf; anywhere else the flyer flies back to where the tab was.
 pub fn end(x: i32, y: i32, cancel: bool) {
+    CHIP.with(|c| c.set(None));
     let Some(d) = DRAG.with(|d| d.borrow_mut().take()) else {
         return;
     };

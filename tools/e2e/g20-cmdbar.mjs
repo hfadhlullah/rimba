@@ -40,7 +40,9 @@ const keyReaches = async (n) => {
   sh('xdotool key z'); await sleep(300);
   return (await count()) === before + 1;
 };
-const wid0 = () => sh('xdotool getwindowfocus getwindowname');
+// `-f`: the window that really has the focus: the command bar, Settings and the Box are children
+// of the tab window since the tidy-panels run (without it xdotool reports the tab window).
+const wid0 = () => sh('xdotool getwindowfocus -f getwindowname');
 try {
   await until(async () => (await webPages()).length === 1, 'page A');
   await until(() => cdp('#sidebar', 'document.querySelectorAll(".tabs [data-tab]").length'), 'sidebar tab list');

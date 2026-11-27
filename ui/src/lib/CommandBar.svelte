@@ -568,6 +568,9 @@
     box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-line);
   }
   :global(html.glass) .cmd { box-shadow: var(--sh-float), inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-line); }
+  /* Off-screen the window keeps its greatest height while open: the panel is as tall as its
+     content (Rust cuts the window to it), and opaque (no page behind it shows through). */
+  :global(html.osr) .cmd { bottom: auto; max-height: calc(100% - var(--pm-t, 0px) - var(--pm-b, 0px)); box-sizing: border-box; background: var(--bar-solid); }
   .cmd__field {
     display: flex;
     align-items: center;

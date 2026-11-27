@@ -412,7 +412,11 @@ pub fn is_open() -> bool {
 
 /// Show Settings.
 pub fn open() {
-    let ready = views::with_ui(|ui| ui.settings_win.is_some() && ui.settings_view.is_some());
+    let ready = if crate::panel::enabled(crate::panel::Kind::Settings) {
+        crate::panel::browser(crate::panel::Kind::Settings).is_some()
+    } else {
+        views::with_ui(|ui| ui.settings_win.is_some() && ui.settings_view.is_some())
+    };
     if !ready {
         return;
     }
@@ -498,8 +502,8 @@ pub fn clear(what: &str) {
             // `RequestContext::clear_http_cache` crashes the browser process a moment later in
             // this CEF build (SIGSEGV), so the cache is cleared with the DevTools command that
             // does the same, sent to the Settings page's own browser.
-            let host = views::with_ui(|ui| ui.settings_view.clone())
-                .and_then(|v| v.browser())
+            let host = crate::panel::browser(crate::panel::Kind::Settings)
+                .or_else(|| views::with_ui(|ui| ui.settings_view.clone()).and_then(|v| v.browser()))
                 .and_then(|b| b.host());
             let ok = host.is_some_and(|h| {
                 h.execute_dev_tools_method(

@@ -36,12 +36,17 @@
       // The names only cross-check what Rust read from the drag itself; the paths never come from here.
       return { kind: 'file', data: '', title: '', names: Array.from(dt.files).map((f) => f.name).join('\n') };
     }
-    const uri = dt.getData('text/uri-list').split('\n').find((l) => l && !l.startsWith('#'));
+    const uri = dt.getData('text/uri-list').split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
+    // A picture dragged by its own address (no <img> came with it) is saved as the picture.
+    if (uri && /^(data:image\/|blob:)/i.test(uri)) return { kind: 'image', data: uri, title: '', names: '' };
     if (uri) {
       const text = doc?.querySelector('a')?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
-      return { kind: 'link', data: uri.trim(), title: text, names: '' };
+      return { kind: 'link', data: uri, title: text, names: '' };
     }
-    return { kind: 'text', data: dt.getData('text/plain'), title: '', names: '' };
+    // Anything else that carries text is kept as a quote (html without plain text too); only an
+    // empty drop is refused.
+    const text = dt.getData('text/plain') || doc?.body?.textContent?.replace(/\s+/g, ' ').trim() || '';
+    return { kind: 'text', data: text, title: '', names: '' };
   }
 
   function arm() {

@@ -1,11 +1,12 @@
-// The sidebar sticks to its window (run 2, bug "the sidebar came loose"): it is an override-redirect
-// X window the window manager cannot move, resize or frame, it follows its tab window when that
-// moves or is resized, and when anything else moves or resizes it (a tool here, a window manager's
-// gesture on KWin) it goes back to where it belongs. Pinned and unpinned, widths as designed.
+// The sidebar sticks to its window (run 2, bug "the sidebar came loose"): since the tidy-panels run
+// it is a child X window of its tab window (before, an override-redirect top-level, which KWin on
+// Wayland kept above other applications and on every desktop), so the window manager never sees
+// it; it follows its tab window when that moves or is resized, and when anything else moves or
+// resizes it (a tool here) it goes back to where it belongs. Pinned and unpinned, widths as designed.
 // Usage: node g52-sidebar-sticks.mjs     (see run.sh)
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep, sh, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, mainWin, geometry, hoverEdge, rootStack, named, TMP } from './lib.mjs';
+import { sleep, sh, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, mainWin, geometry, hoverEdge, treeOf, named, TMP } from './lib.mjs';
 import { depthOf } from './panel-lib.mjs';
 
 const srv = serve(8173, { '/p.html': (q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<title>P</title><body>page'); } });
@@ -39,7 +40,7 @@ try {
     let s = await stable(g, tag);
     check(`${tag}: the sidebar is 8 px inside its window at the designed width`, !s.bad, JSON.stringify(s));
     const sid = named('Rimba sidebar');
-    check(`${tag}: the window manager does not manage it (override-redirect)`, /Override Redirect State: yes/.test(sh(`xwininfo -id ${sid}`)));
+    check(`${tag}: the window manager never sees it (a child of its tab window)`, treeOf(sid).parent === +win, JSON.stringify(treeOf(sid)));
     // Moved or resized by something else: it goes back.
     sh(`xdotool windowmove ${sid} 400 300`); await sleep(300);
     s = await stable(g, tag);
@@ -63,7 +64,8 @@ try {
     check(`${tag}: alt+drag does not move it`, !s.bad, JSON.stringify(s));
     sh(`xdotool windowmove ${win} 100 60 windowsize ${win} 1100 700`); await sleep(800);
   }
-  const order = rootStack().map((w) => w.name);
-  check('it is above its tab window in the stacking order', order.indexOf('Rimba sidebar') > order.findIndex((n) => n && n !== 'Rimba sidebar' && !/^Rimba/.test(n)), order.join(' < '));
+  // Above the page: the topmost of its tab window's children (Chromium's own drawing window included).
+  const t = treeOf(named('Rimba sidebar'));
+  check('it is above the page in its tab window', t.siblings.at(-1) === +named('Rimba sidebar'), JSON.stringify(t));
 } catch (e) { check('run', false, String(e)); }
 finally { if (h) await stopRimba(h); srv.close(); }

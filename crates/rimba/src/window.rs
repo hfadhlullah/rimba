@@ -25,11 +25,25 @@ wrap_window_delegate! {
         fn minimum_size(&self, _view: Option<&mut View>) -> Size {
             Size { width: 640, height: 480 }
         }
+        // CEF puts the theme's own background back on every theme change (the page's browser
+        // joining the window applies the Chrome theme; a dark desktop gives #1f1f1f): the margins
+        // around the page card are the surface colour again right after.
+        fn on_theme_changed(&self, view: Option<&mut View>) {
+            if let Some(v) = view {
+                v.set_background_color(views::surface_color());
+            }
+        }
     }
 
     impl PanelDelegate {}
 
     impl WindowDelegate {
+        fn on_theme_colors_changed(&self, window: Option<&mut Window>, _chrome_theme: i32) {
+            if let Some(w) = window {
+                w.set_background_color(views::surface_color());
+            }
+        }
+
         fn on_window_created(&self, window: Option<&mut Window>) {
             let Some(window) = window else { return };
             let settings = BoxLayoutSettings {
@@ -113,6 +127,12 @@ wrap_window_delegate! {
         }
         fn minimum_size(&self, _view: Option<&mut View>) -> Size {
             Size { width: 640, height: 480 }
+        }
+        // The theme's background replaces ours at a theme change: put the desk colour back.
+        fn on_theme_changed(&self, view: Option<&mut View>) {
+            if let Some(v) = view {
+                v.set_background_color(views::desk_color());
+            }
         }
     }
 

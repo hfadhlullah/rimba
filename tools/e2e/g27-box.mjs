@@ -11,7 +11,6 @@
 // Usage: node g27-box.mjs     (see run.sh; needs `just build`)
 import { mkdtempSync, readFileSync, existsSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { panelRect } from './panel-lib.mjs';
 import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, rustTabs, mainWin, named, boxWin, dbRows, dbExec, seedRows, storeCopy, fakeXdgOpen, screenOfEl, dragBetween, attach, makePng, logText, TMP, results } from './lib.mjs';
 
 const PORT = 8163;
@@ -122,12 +121,14 @@ try {
   const wmState = sh(`xprop -id ${bwin()} _NET_WM_STATE`);
   check('G-08 the Box window is left out of the taskbar and pager', /SKIP_TASKBAR/.test(wmState) && /SKIP_PAGER/.test(wmState), wmState);
   check('G-08 it adds no tab: the tab list, the active tab and the stored tabs are as they were', (await sidebarTabs()).length === tabsList.length && rustTabs(h).active === tabsBefore.active && count('tabs') === tabsList.length, `${(await sidebarTabs()).length} tabs`);
-  check('G-08 it has the keyboard (the focused window is the Box)', /Rimba Box/.test(sh('xdotool getwindowfocus getwindowname 2>/dev/null || true')), sh('xdotool getwindowfocus getwindowname 2>/dev/null || true'));
+  // `-f`: the window that really has the focus (the Box is a child of the tab window since the
+  // tidy-panels run; without it xdotool reports the top-level window it is in).
+  check('G-08 it has the keyboard (the focused window is the Box)', /Rimba Box/.test(sh('xdotool getwindowfocus -f getwindowname 2>/dev/null || true')), sh('xdotool getwindowfocus -f getwindowname 2>/dev/null || true'));
   await key('Escape', 100);
   await until(() => !bwin(), 'Esc to leave', 5000);
   check('G-08 Esc leaves the Box and the same tab is shown', !bwin() && rustTabs(h).active === tabsBefore.active && (await sidebarTabs()).length === tabsList.length, `active ${rustTabs(h).active}`);
   await sleep(600);
-  check('G-08 the keyboard is back on the page', !/Rimba Box/.test(sh('xdotool getwindowfocus getwindowname 2>/dev/null || true')), sh('xdotool getwindowfocus getwindowname 2>/dev/null || true'));
+  check('G-08 the keyboard is back on the page', !/Rimba Box/.test(sh('xdotool getwindowfocus -f getwindowname 2>/dev/null || true')), sh('xdotool getwindowfocus -f getwindowname 2>/dev/null || true'));
   await key('ctrl+b', 100); await until(() => bwin(), 'the Box'); await sleep(500);
   await key('ctrl+w', 100); await until(() => !bwin(), 'Ctrl+W to leave', 5000);
   check('G-08 Ctrl+W leaves the Box and does not close a tab', (await sidebarTabs()).length === tabsList.length && rustTabs(h).active === tabsBefore.active);
@@ -373,7 +374,9 @@ try {
   await key('ctrl+t', 100); await until(() => named('Rimba command bar'), 'the bar', 5000); await sleep(700);
   const cb = await attach('#cmdbar');
   const emptyBar = await cb.eval(`(() => { const l = document.querySelector('.cmd__list'); return { fits: l.scrollHeight <= l.clientHeight + 1, sh: l.scrollHeight, ch: l.clientHeight, groups: Array.from(document.querySelectorAll('.cmd__group')).map(g => g.textContent), rows: document.querySelectorAll('.cmd__row').length, box: document.querySelectorAll('.cmd__row[data-kind=box]').length }; })()`);
-  const barH = panelRect(named('Rimba command bar'), 'cmd').h; // (a see-through window also holds its shadow margin)
+  // The bar's own height: since the tidy-panels run its window keeps its greatest height while it
+  // is open and is cut to the panel (the shape follows the rows), so the panel is what is seen.
+  const barH = Math.round(await cb.eval(`document.querySelector('.cmd').getBoundingClientRect().height`));
   check('G-15 the empty bar lists the newest saves under "Box" and fits at 800 px without scrolling', emptyBar.fits && barH <= 480 && emptyBar.groups.includes('Box') && emptyBar.box >= 1, `${JSON.stringify(emptyBar)} window ${barH}px of ${win().h} (cap 60% = ${Math.floor(win().h * 0.6)})`);
   await typeText('terracotta'); await sleep(700);
   const fernRows = await cb.eval(`Array.from(document.querySelectorAll('.cmd__row[data-kind=box]')).map(r => r.querySelector('.cmd__t').textContent)`);

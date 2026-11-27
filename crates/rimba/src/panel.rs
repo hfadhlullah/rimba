@@ -31,16 +31,20 @@ pub enum Kind {
     Zone,
     Cmd,
     Sidebar,
+    Settings,
+    Box,
 }
 
 /// The panels that can be drawn off-screen, in the order `RIMBA_PANELS=osr` turns them on.
-const ALL: [Kind; 6] = [
+const ALL: [Kind; 8] = [
     Kind::Toast,
     Kind::Hint,
     Kind::Flyer,
     Kind::Zone,
     Kind::Cmd,
     Kind::Sidebar,
+    Kind::Settings,
+    Kind::Box,
 ];
 
 /// Space around a panel for its shadow, in CSS pixels: `--sh-float` reaches 32 px to the sides
@@ -57,6 +61,8 @@ impl Kind {
             Kind::Zone => "zone",
             Kind::Cmd => "cmd",
             Kind::Sidebar => "sidebar",
+            Kind::Settings => "settings",
+            Kind::Box => "box",
         }
     }
 
@@ -78,6 +84,8 @@ impl Kind {
             Kind::Zone => "Rimba drop zone",
             Kind::Cmd => "Rimba command bar",
             Kind::Sidebar => "Rimba sidebar",
+            Kind::Settings => "Rimba Settings",
+            Kind::Box => "Rimba Box",
         }
     }
 
@@ -88,6 +96,7 @@ impl Kind {
     fn margins(self) -> (i32, i32, i32, i32) {
         match self {
             Kind::Hint => (MARGIN, MARGIN, 0, MARGIN),
+            Kind::Settings | Kind::Box => (0, 0, 0, 0),
             Kind::Sidebar => (
                 crate::views::SIDE_INSET,
                 crate::views::SIDE_INSET,
@@ -106,6 +115,8 @@ impl Kind {
             Kind::Flyer => (8, ALL_CORNERS),
             Kind::Zone | Kind::Cmd => (16, ALL_CORNERS),
             Kind::Sidebar => (if flat { 0 } else { 16 }, ALL_CORNERS),
+            // The page card's corners round it (the corner windows above it).
+            Kind::Settings | Kind::Box => (0, ALL_CORNERS),
         }
     }
 
@@ -116,19 +127,28 @@ impl Kind {
 
     /// Whether the panel takes the keyboard (and the input method).
     fn keys(self) -> bool {
-        matches!(self, Kind::Cmd | Kind::Sidebar)
+        matches!(self, Kind::Cmd | Kind::Sidebar | Kind::Settings | Kind::Box)
     }
 
-    /// Whether the panel is a target for drags from other windows.
+    /// Whether the panel is a target for drags from other windows (a child window cannot be one:
+    /// a drag talks to top-level windows only).
     fn dnd(self) -> bool {
-        matches!(self, Kind::Zone | Kind::Sidebar)
+        self == Kind::Zone
     }
 
     /// Not managed by the window manager: it cannot move, resize, frame or restack the panel, so
     /// the panel is always exactly where Rimba puts it (the sidebar sticks to its window; the
     /// flyer is above everything; a drag started in a page finds only such windows as targets).
     fn unmanaged(self) -> bool {
-        matches!(self, Kind::Sidebar | Kind::Flyer | Kind::Zone)
+        matches!(self, Kind::Flyer | Kind::Zone)
+    }
+
+    /// A child window of the tab window it belongs to (`xsurface::Spec::embed`): it can never be
+    /// anywhere else than in that window, nor shown while that window is not (KWin keeps an
+    /// unmanaged top-level window above every application and on every desktop). Drawn without
+    /// alpha (an X child is not blended): stepped corners, no shadow, opaque.
+    fn embedded(self) -> bool {
+        matches!(self, Kind::Sidebar | Kind::Cmd | Kind::Settings | Kind::Box)
     }
 
     /// Whether the panel moves with its window drawn once (the sidebar's slide).
@@ -208,6 +228,18 @@ struct Inner {
     dnd_src: Cell<u64>,
     dnd_accept: Cell<bool>,
     focused: Cell<bool>,
+    /// The tab window an embedded panel's window is in now (0: none yet).
+    host: Cell<u64>,
+    /// The command bar: how tall (window pixels) the panel in the last frame is; the window keeps
+    /// its greatest height and its shape is cut to this (0: not known yet, the whole window).
+    content_h: Cell<i32>,
+    /// The tab window's rectangle the panel was last placed in (`layout`'s `clip`).
+    clip: Cell<(i32, i32, i32, i32)>,
+    /// Where the window was put, in its parent's coordinates (the screen's for a top-level one).
+    placed: Cell<(i32, i32)>,
+    /// A `<select>` list open in the page: where (CSS pixels) and its last frame.
+    popup: Cell<Option<(i32, i32, i32, i32)>>,
+    popup_frame: RefCell<(Vec<u8>, i32, i32)>,
 }
 
 thread_local! {
@@ -262,6 +294,12 @@ pub fn create(kind: Kind) {
             dnd_src: Cell::new(0),
             dnd_accept: Cell::new(true),
             focused: Cell::new(false),
+            host: Cell::new(0),
+            content_h: Cell::new(0),
+            clip: Cell::new((0, 0, 0, 0)),
+            placed: Cell::new((0, 0)),
+            popup: Cell::new(None),
+            popup_frame: RefCell::new((Vec::new(), 0, 0)),
         }))
     });
     let mut client = PanelClient::new(kind);
@@ -289,6 +327,11 @@ pub fn create(kind: Kind) {
     if ok != 1 {
         eprintln!("[panel] cannot create the {} browser", kind.name());
     }
+}
+
+/// The panel's browser, once it exists.
+pub fn browser(kind: Kind) -> Option<Browser> {
+    inner(kind).and_then(|i| i.browser.borrow().clone())
 }
 
 /// Run `window.rimba.emit(name, json)` in the panel's page. False when it has no browser yet.
@@ -445,7 +488,12 @@ pub fn page_shift(kind: Kind) -> (i32, i32) {
 }
 
 fn layout(i: &Rc<Inner>, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32)) -> bool {
-    let composited = composited_now(i);
+    // An embedded panel is a child of its tab window, which `clip` is: no tab window, no panel.
+    let embed = i.kind.embedded();
+    if embed && i.parent.get() == 0 {
+        return false;
+    }
+    let composited = !embed && composited_now(i);
     let (ml, mt, mr, mb) = if composited {
         i.kind.margins()
     } else {
@@ -470,19 +518,26 @@ fn layout(i: &Rc<Inner>, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32))
         i.xid.set(0);
         i.mapped.set(false);
     }
+    // Where the window goes: on the screen, or (embedded) in its tab window, which is `clip`.
+    let (px, py) = if embed {
+        (x - clip.0, y - clip.1)
+    } else {
+        (x, y)
+    };
     if i.xid.get() == 0 {
         let spec = xsurface::Spec {
             title: i.kind.title(),
             parent: i.parent.get(),
             composited,
-            x,
-            y,
+            x: px,
+            y: py,
             w,
             h,
             focusable: false,
             override_redirect: i.kind.unmanaged() || std::env::var_os("RIMBA_PANEL_OR").is_some(),
             keys: i.kind.keys(),
             dnd: i.kind.dnd(),
+            embed,
         };
         let Some(xid) = xsurface::create(&spec) else {
             eprintln!("[panel] cannot create the {} window", i.kind.name());
@@ -491,13 +546,24 @@ fn layout(i: &Rc<Inner>, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32))
         i.xid.set(xid);
         i.composited.set(composited);
         i.mapped.set(false);
+        i.host.set(if embed { i.parent.get() } else { 0 });
         // The cached frame belongs to the old window.
         *i.cache.borrow_mut() = (Vec::new(), 0, 0);
+        i.last_bounding.borrow_mut().clear();
+    } else if embed {
+        if i.host.get() != i.parent.get() {
+            // Another tab window is shown: the panel moves into it (mapped as it was).
+            xsurface::reparent(i.xid.get(), i.parent.get(), px, py);
+            i.host.set(i.parent.get());
+            restack_embedded();
+        }
     } else if !i.kind.unmanaged() {
         xsurface::set_transient(i.xid.get(), i.parent.get());
     }
     let xid = i.xid.get();
     let size_changed = i.win.get() != (w, h) || i.scale.get() != scale;
+    i.clip.set(clip);
+    i.placed.set((px, py));
     i.rect.set(rect);
     i.scale.set(scale);
     i.win.set((w, h));
@@ -507,7 +573,7 @@ fn layout(i: &Rc<Inner>, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32))
         ((w as f32 / scale).round() as i32).max(1),
         ((h as f32 / scale).round() as i32).max(1),
     ));
-    xsurface::place(xid, x, y, w, h, !i.mapped.get());
+    xsurface::place(xid, px, py, w, h, !i.mapped.get() && !embed);
     // The part of the window inside the tab window: nothing is ever drawn outside it.
     let vis = (
         (clip.0 - x).max(0),
@@ -517,7 +583,11 @@ fn layout(i: &Rc<Inner>, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32))
     );
     // The panel's rounded rectangle, in window coordinates, cut to the visible part.
     let (radius, corners) = i.kind.shape(rect.3, i.flat.get());
-    let mut rects = crate::platform::shape_rects(rect.2, rect.3, radius, corners, 0);
+    let drawn_h = match i.content_h.get() {
+        c if c > 0 && i.kind == Kind::Cmd => c.min(rect.3),
+        _ => rect.3,
+    };
+    let mut rects = crate::platform::shape_rects(rect.2, drawn_h, radius, corners, 0);
     for r in rects.iter_mut() {
         r.x += ml_px as i16;
         r.y += mt_px as i16;
@@ -616,6 +686,29 @@ fn put_cached(i: &Rc<Inner>, rects: &[(i32, i32, i32, i32)]) {
     );
 }
 
+/// Draw the open `<select>` list over the page (it is a separate frame off-screen).
+fn draw_popup(i: &Rc<Inner>) {
+    let (Some((x, y, _, _)), xid) = (i.popup.get(), i.xid.get()) else {
+        return;
+    };
+    let f = i.popup_frame.borrow();
+    if xid == 0 || f.0.is_empty() {
+        return;
+    }
+    let s = i.scale.get();
+    let backdrop = crate::views::surface_color() & 0x00ff_ffff;
+    xsurface::put_at(
+        xid,
+        i.composited.get(),
+        backdrop,
+        &f.0,
+        f.1,
+        f.2,
+        &[(0, 0, f.1, f.2)],
+        ((x as f32 * s).round() as i32, (y as f32 * s).round() as i32),
+    );
+}
+
 thread_local! {
     /// Run when the panel's window is on screen (its first frame was drawn).
     static AFTER_MAP: RefCell<Vec<(Kind, Box<dyn FnOnce()>)>> = const { RefCell::new(Vec::new()) };
@@ -643,6 +736,9 @@ fn map_now(i: &Rc<Inner>) {
         if stacked {
             xsurface::raise_above(i.xid.get(), i.parent.get());
         }
+        if i.kind.embedded() {
+            restack_embedded();
+        }
         let ready: Vec<_> = AFTER_MAP.with(|a| {
             let mut a = a.borrow_mut();
             let (mine, rest): (Vec<_>, Vec<_>) = a.drain(..).partition(|(k, _)| *k == i.kind);
@@ -667,6 +763,7 @@ fn map_now(i: &Rc<Inner>) {
 pub fn hide(kind: Kind) {
     let Some(i) = inner(kind) else { return };
     i.shown.set(false);
+    i.content_h.set(0);
     let had_keys = i.focused.replace(false);
     i.generation.set(i.generation.get().wrapping_add(1));
     if i.mapped.get() {
@@ -693,7 +790,9 @@ pub fn rect(kind: Kind) -> Option<(i32, i32, i32, i32)> {
 pub fn raise(kind: Kind) {
     if let Some(i) = inner(kind) {
         if i.mapped.get() {
-            if kind.unmanaged() && kind != Kind::Flyer {
+            if kind.embedded() {
+                restack_embedded();
+            } else if kind.unmanaged() && kind != Kind::Flyer {
                 xsurface::raise_above(i.xid.get(), i.parent.get());
             } else {
                 // The window manager keeps a managed transient above its parent; the flyer is
@@ -704,10 +803,22 @@ pub fn raise(kind: Kind) {
     }
 }
 
-/// The shown tab window changed: panels stack with the new one.
+/// The embedded panels in one tab window, bottom to top: the Box and Settings (where the page
+/// card is), the sidebar over them, the command bar over all.
+fn restack_embedded() {
+    let all: Vec<Rc<Inner>> = PANELS.with(|p| p.borrow().clone());
+    for kind in [Kind::Box, Kind::Settings, Kind::Sidebar, Kind::Cmd] {
+        if let Some(i) = all.iter().find(|i| i.kind == kind && i.xid.get() != 0) {
+            xsurface::raise(i.xid.get());
+        }
+    }
+}
+
+/// The shown tab window changed: panels stack with the new one. An embedded panel moves into it
+/// when it is placed next (`layout`), not here: it stays in the window in front until then.
 pub fn set_parent(parent: u64) {
     PANELS.with(|p| {
-        for i in p.borrow().iter() {
+        for i in p.borrow().iter().filter(|i| !i.kind.embedded()) {
             i.parent.set(parent);
             if i.xid.get() != 0 && parent != 0 {
                 xsurface::set_transient(i.xid.get(), parent);
@@ -923,7 +1034,7 @@ fn try_focus(kind: Kind, n: usize) {
         return;
     }
     if i.mapped.get() {
-        if kind.unmanaged() {
+        if kind.unmanaged() || kind.embedded() {
             xsurface::focus(i.xid.get());
         } else {
             xsurface::activate(i.xid.get());
@@ -938,6 +1049,48 @@ fn try_focus(kind: Kind, n: usize) {
 pub fn x_event(ev: Ev) {
     if matches!(ev, Ev::Restack) {
         restack();
+        return;
+    }
+    if matches!(ev, Ev::HostRestack) {
+        restack_embedded();
+        return;
+    }
+    if let Ev::HostClick { host } = ev {
+        // A click on the page (or the card's margin): the keyboard goes back to the tab window,
+        // so the panel that had it sees it go (the command bar closes, the find box lets go).
+        let holder = PANELS.with(|p| {
+            p.borrow()
+                .iter()
+                .any(|i| i.kind.embedded() && i.focused.get() && i.host.get() == host)
+        });
+        if holder {
+            xsurface::focus(host);
+        }
+        return;
+    }
+    if let Ev::Destroyed { xid } = ev {
+        // An embedded panel went with the tab window it was in (the window closed before the
+        // panel moved out): made again in the shown window at the next layout.
+        if let Some(i) = by_xid(xid) {
+            xsurface::forget(xid);
+            i.xid.set(0);
+            i.mapped.set(false);
+            i.host.set(0);
+            i.focused.set(false);
+            *i.cache.borrow_mut() = (Vec::new(), 0, 0);
+            if i.shown.get() {
+                let kind = i.kind;
+                crate::bridge::post_ui(move || {
+                    crate::views::layout();
+                    // The new window is mapped with its first frame.
+                    if let Some(host) =
+                        inner(kind).and_then(|i| i.browser.borrow().as_ref().and_then(|b| b.host()))
+                    {
+                        host.invalidate(PaintElementType::VIEW);
+                    }
+                });
+            }
+        }
         return;
     }
     if corner_event(&ev) {
@@ -956,7 +1109,7 @@ pub fn x_event(ev: Ev) {
         | Ev::DndLeave { xid }
         | Ev::DndDrop { xid, .. }
         | Ev::Configured { xid, .. } => *xid,
-        Ev::Restack => return,
+        Ev::Restack | Ev::HostRestack | Ev::HostClick { .. } | Ev::Destroyed { .. } => return,
     };
     let Some(i) = by_xid(xid) else { return };
     let Some(host) = i.browser.borrow().as_ref().and_then(|b| b.host()) else {
@@ -1003,7 +1156,11 @@ pub fn x_event(ev: Ev) {
             1..=3 => {
                 // A click on a panel that takes the keyboard gives it the keyboard (an unmanaged
                 // window gets no offer from the window manager).
-                if press && i.kind.keys() && i.kind.unmanaged() && !i.focused.get() {
+                if press
+                    && i.kind.keys()
+                    && (i.kind.unmanaged() || i.kind.embedded())
+                    && !i.focused.get()
+                {
                     xsurface::focus(xid);
                 }
                 let kind = match button {
@@ -1108,13 +1265,14 @@ pub fn x_event(ev: Ev) {
             i.dnd_last.set((x, y));
             xsurface::dnd_status(xid, src, i.dnd_accept.get());
         }
-        Ev::Restack => {}
+        Ev::Restack | Ev::HostRestack | Ev::HostClick { .. } | Ev::Destroyed { .. } => {}
         Ev::Configured { x, y, w, h, .. } => {
             // Something else moved or resized the window (a window manager's gesture, a tool):
             // a panel belongs exactly where Rimba put it.
-            let (ex, ey) = i.origin.get();
+            let (ex, ey) = i.placed.get();
             let (ew, eh) = i.win.get();
-            if i.mapped.get() && i.kind.unmanaged() && (x, y, w, h) != (ex, ey, ew, eh) {
+            let ours = i.kind.unmanaged() || i.kind.embedded();
+            if i.mapped.get() && ours && (x, y, w, h) != (ex, ey, ew, eh) {
                 xsurface::place(xid, ex, ey, ew, eh, false);
             }
         }
@@ -1155,6 +1313,8 @@ wrap_client! {
             match self.kind {
                 Kind::Cmd => Some(crate::views::CmdKeyboardHandler::new()),
                 Kind::Sidebar => Some(crate::views::ShortcutKeyboardHandler::new()),
+                Kind::Settings => Some(crate::views::SettingsKeyboardHandler::new()),
+                Kind::Box => Some(crate::views::BoxKeyboardHandler::new()),
                 _ => None,
             }
         }
@@ -1283,6 +1443,24 @@ wrap_render_handler! {
             }
         }
 
+        fn on_popup_show(&self, browser: Option<&mut Browser>, show: i32) {
+            let Some(i) = inner(self.kind) else { return };
+            if show == 0 {
+                // The list closed: the page is drawn again where it was.
+                i.popup.set(None);
+                *i.popup_frame.borrow_mut() = (Vec::new(), 0, 0);
+                if let Some(h) = browser.and_then(|b| b.host()) {
+                    h.invalidate(PaintElementType::VIEW);
+                }
+            }
+        }
+
+        fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
+            if let (Some(i), Some(r)) = (inner(self.kind), rect) {
+                i.popup.set(Some((r.x, r.y, r.width, r.height)));
+            }
+        }
+
         fn on_paint(
             &self,
             _browser: Option<&mut Browser>,
@@ -1292,10 +1470,20 @@ wrap_render_handler! {
             width: i32,
             height: i32,
         ) {
-            if type_ != PaintElementType::VIEW || buffer.is_null() {
+            if buffer.is_null() {
                 return;
             }
             let Some(i) = inner(self.kind) else { return };
+            if type_ == PaintElementType::POPUP {
+                // An open `<select>` list: drawn over the page at its place.
+                let frame = unsafe { std::slice::from_raw_parts(buffer, (width * height * 4) as usize) };
+                *i.popup_frame.borrow_mut() = (frame.to_vec(), width, height);
+                draw_popup(&i);
+                return;
+            }
+            if type_ != PaintElementType::VIEW {
+                return;
+            }
             // At a fractional scale CEF's buffer can round a pixel or two off the window's size;
             // X clips the draw to the window, so only a frame of a clearly older size is dropped.
             let (ww, wh) = i.win.get();
@@ -1330,13 +1518,30 @@ wrap_render_handler! {
             // The surface colour: what the overlay windows have always been without a compositor.
             let backdrop = crate::views::surface_color() & 0x00ff_ffff;
             xsurface::put(i.xid.get(), i.composited.get(), backdrop, frame, width, height, &rects);
+            if i.popup.get().is_some() {
+                draw_popup(&i);
+            }
+            if self.kind == Kind::Cmd {
+                // The panel ends where the page stops painting (below it is see-through): the
+                // window's shape follows it now, with the frame that shows it.
+                let x = (width / 2).max(0) as usize;
+                let bottom = (0..height)
+                    .rev()
+                    .find(|row| frame[(*row as usize * width as usize + x) * 4 + 3] > 0)
+                    .map_or(height, |row| row + 1);
+                if bottom != i.content_h.get() {
+                    i.content_h.set(bottom);
+                    layout(&i, i.rect.get(), i.clip.get());
+                }
+            }
             if debug() {
                 if let Some(t) = i.shown_at.get() {
                     eprintln!(
-                        "[panel] {} paint at {} ms, blit {} us",
+                        "[panel] {} paint at {} ms, blit {} us, {} px",
                         self.kind.name(),
                         t.elapsed().as_millis(),
-                        started.elapsed().as_micros()
+                        started.elapsed().as_micros(),
+                        rects.iter().map(|r| r.2 * r.3).sum::<i32>()
                     );
                 }
             }
@@ -1532,6 +1737,7 @@ pub fn show_corners(rect: (i32, i32, i32, i32), parent: u64, color: u32) {
                     override_redirect: false,
                     keys: false,
                     dnd: false,
+                    embed: false,
                 };
                 if let Some(x) = xsurface::create(&spec) {
                     c.xids[k] = x;

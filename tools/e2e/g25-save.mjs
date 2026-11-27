@@ -282,13 +282,15 @@ try {
   check('G-05 a claim from a tab that is not shown is ignored', !hintWin());
   // addresses the drop route refuses (trusted caller, still checked)
   const n3 = items().length;
-  for (const u of ['file:///etc/passwd', 'chrome://version', 'javascript:alert(1)', 'ftp://a.test/x.png', 'data:text/html,<b>x</b>', 'blob:http://localhost/x', 'rimba://ui/index.html']) {
+  // (blob: pictures are fetched through the page since the tidy-panels run: checked in g60.)
+  for (const u of ['file:///etc/passwd', 'chrome://version', 'javascript:alert(1)', 'ftp://a.test/x.png', 'data:text/html,<b>x</b>', 'rimba://ui/index.html']) {
     await bridge('drop.item', { kind: 'image', data: u }); await sleep(250);
   }
   await sleep(800);
   check('G-05 pictures that are not http(s) or data:image are refused (nothing saved, a toast says so)', items().length === n3 && (await toastText()) === 'Only web pictures can be saved', `${items().length - n3} new rows, "${await toastText()}"`);
-  await bridge('drop.item', { kind: 'link', data: 'javascript:alert(1)', title: 'x' }); await sleep(600);
-  check('G-05 a link that is not http(s) is refused', items().length === n3 && (await toastText()) === 'Only web links can be saved', await toastText());
+  // Since the tidy-panels run any link is kept (only a web one opens as a tab from the Box).
+  await bridge('drop.item', { kind: 'link', data: 'ftp://a.test/notes.txt', title: 'x' }); await sleep(600);
+  check('G-05 a link that is not http(s) is saved as a link', items().length === n3 + 1 && items().at(-1)[1] === 'link' && items().at(-1)[3] === 'ftp://a.test/notes.txt', JSON.stringify(items().at(-1)));
   await sleep(3500);
 
   // ===== G-06: Undo by a real click, and the timeout =====

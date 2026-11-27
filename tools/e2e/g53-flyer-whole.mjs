@@ -27,7 +27,9 @@ try {
   // Carry it along the sidebar's right edge, where the old chip was cut, then onto the page.
   for (const [x, y] of [[sx + 60, sy + 60], [sx + 120, sy + 80], [g.x + 330, sy + 90], [g.x + 420, sy + 100]]) { move(x, y); await sleep(250);
     const fly = named('Rimba flyer');
-    if (!fly && x - g.x < 300) continue; // still inside the sidebar: the chip starts outside it
+    // (Before the tidy-panels run this skipped the points inside the sidebar, where the chip
+    // was a part of the sidebar's own page and cut at its edge: the user's bug. The chip is the
+    // flyer from the first move now, so every point is checked.)
     check(`the flyer is shown at ${Math.round(x - g.x)},${Math.round(y - g.y)}`, !!fly);
     if (!fly) continue;
     const fw = sh(`xwininfo -id ${fly}`);

@@ -10,7 +10,9 @@ import { panelRect } from './panel-lib.mjs';
 const page = (q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<title>P</title><body style="margin:0;background:#ff00ff"><input id=f autofocus><script>window.__clicks=0;window.__keys=[];addEventListener("click",()=>window.__clicks++);addEventListener("keydown",e=>window.__keys.push(e.key),true)</script>'); };
 const srv = serve(8175, { '/p.html': page, '/p2.html': (q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<title>Second</title>second'); } });
 const data = mkdtempSync(join(TMP, 'rimba-g47-'));
-const focusName = () => sh('xdotool getwindowfocus getwindowname 2>/dev/null || true');
+// `-f`: the window that really has the focus: the command bar, Settings and the Box are children
+// of the tab window since the tidy-panels run (without it xdotool reports the tab window).
+const focusName = () => sh('xdotool getwindowfocus -f getwindowname 2>/dev/null || true');
 const bar = () => named('Rimba command bar');
 let h;
 try {

@@ -224,7 +224,7 @@ export const named = (name) => sh(`xdotool search --onlyvisible --name "${name}"
 /** The visible tab window (not one of the overlays). */
 export function mainWin() {
   for (const id of sh('xdotool search --onlyvisible --name .').split('\n').filter(Boolean)) {
-    if (/^Rimba (command bar|sidebar|drop zone|toast|hint|Box)$/.test(sh(`xdotool getwindowname ${id} 2>/dev/null || true`))) continue;
+    if (/^Rimba (command bar|sidebar|drop zone|toast|hint|Box|Settings|flyer)$/.test(sh(`xdotool getwindowname ${id} 2>/dev/null || true`))) continue;
     const m = /Geometry: (\d+)x(\d+)/.exec(sh(`xdotool getwindowgeometry ${id}`));
     if (m && +m[1] > 400 && +m[2] > 300 && /IsViewable/.test(sh(`xwininfo -id ${id} 2>&1 || true`))) return id;
   }
@@ -320,6 +320,15 @@ export function storeCopy(data, from, name) {
   copyFileSync(from, join(dir, name));
   chmodSync(join(dir, name), 0o600);
   return name;
+}
+
+/** Where a window is in the window tree (`xparent.py`): its parent, whether it is on screen, and
+ *  its parent's children bottom to top. The sidebar, command bar, Settings and the Box are
+ *  children of the shown tab window since the tidy-panels run. */
+export function treeOf(id) {
+  const [a, b = ''] = sh(`python3 -I ${join(ROOT, 'tools/e2e/xparent.py')} ${id}`).split('\n');
+  const [parent, viewable] = a.split(' ').map(Number);
+  return { parent, viewable: viewable === 1, siblings: b.split(' ').filter(Boolean).map(Number) };
 }
 
 /** Top-level windows bottom to top, override-redirect windows included (`stack.py`):

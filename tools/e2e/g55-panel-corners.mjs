@@ -5,6 +5,8 @@
 //     never the panel colour or black.
 //   none: the window is 24-bit; every pixel just outside each corner is exactly the page.
 // The sidebar is unpinned and revealed (pinned it is flat and square by design: g50).
+// Since the tidy-panels run the command bar and the sidebar are child windows of the tab window,
+// which the X server draws without alpha: 24-bit and stepped (the none case) with a compositor too.
 // Usage: E2E_COMPOSITOR=xcompmgr node g55-panel-corners.mjs     (see run.sh)
 import { mkdtempSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -30,8 +32,9 @@ async function corners(label, win, kind, R = 16) {
   snap();
   const depth = depthOf(win), r = rectOf(win, kind);
   const at = { tl: [r.x, r.y], tr: [r.x + r.w - R, r.y], bl: [r.x, r.y + r.h - R], br: [r.x + r.w - R, r.y + r.h - R] };
-  if (MODE === 'none') {
-    check(`${label}: 24-bit window without a compositor`, depth === 24, `depth ${depth}`);
+  const embedded = kind === 'cmd' || kind === 'sidebar';
+  if (MODE === 'none' || embedded) {
+    check(`${label}: 24-bit window${embedded ? ' (in the tab window)' : ' without a compositor'}`, depth === 24, `depth ${depth}`);
     const out = [[r.x, r.y], [r.x + r.w - 1, r.y], [r.x, r.y + r.h - 1], [r.x + r.w - 1, r.y + r.h - 1]];
     const bad = out.filter(([x, y]) => !isPage(pixelAt(shotPath, x, y))).length;
     check(`${label}: the four corner pixels are exactly the page (clipped, stepped)`, bad === 0, `${bad} of 4 differ`);
