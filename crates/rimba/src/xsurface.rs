@@ -2169,3 +2169,29 @@ pub fn raise_edges() {
         (xlib.XFlush)(display);
     });
 }
+
+/// The colour (0xRRGGBB) of pixel (`x`, `y`) of the window `xid` as it is drawn now, its child
+/// windows (the pages) included; None when it cannot be read (unmapped, outside).
+pub fn sample_pixel(xid: u64, x: i32, y: i32) -> Option<u32> {
+    with(|xlib, _, display| unsafe {
+        // XGetImage of a window that is not viewable, or outside it, is an error.
+        let mut at: xlib::XWindowAttributes = std::mem::zeroed();
+        if (xlib.XGetWindowAttributes)(display, xid, &mut at) == 0
+            || at.map_state != xlib::IsViewable
+            || x < 0
+            || y < 0
+            || x >= at.width
+            || y >= at.height
+        {
+            return None;
+        }
+        let img = (xlib.XGetImage)(display, xid, x, y, 1, 1, !0, ZPixmap);
+        if img.is_null() {
+            return None;
+        }
+        let p = (xlib.XGetPixel)(img, 0, 0) as u32;
+        (xlib.XDestroyImage)(img);
+        Some(p & 0x00ff_ffff)
+    })
+    .flatten()
+}

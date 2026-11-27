@@ -494,16 +494,59 @@ pub fn save_link(url: &str, title: &str) {
     let url: String = url.chars().take(MAX_URL).collect();
     let url = url.as_str();
     let host = host_of(url);
-    finish(
-        vec![BoxItem {
-            kind: "link".into(),
-            title: clip(title, MAX_TITLE),
-            url: url.to_string(),
-            source_host: host,
-            ..Default::default()
-        }],
-        None,
-    );
+    let item = BoxItem {
+        kind: "link".into(),
+        title: clip(title, MAX_TITLE),
+        url: url.to_string(),
+        source_host: host,
+        ..Default::default()
+    };
+    // A link whose picture is known from its address alone (a YouTube video) gets it.
+    if let (Some(src), Some(tab)) = (known_thumbnail(url), crate::views::shown_tab()) {
+        return fetch_image(tab, &src, item, false);
+    }
+    finish(vec![item], None);
+}
+
+/// The picture of a page that its address alone gives: a YouTube video's thumbnail. YouTube
+/// changes pages without reloading, so the og:image in the page can be the first video's.
+fn known_thumbnail(url: &str) -> Option<String> {
+    let after = url.split_once("://")?.1;
+    let (host, rest) = after.split_once('/').unwrap_or((after, ""));
+    let host = host.split(':').next()?.to_ascii_lowercase();
+    let host = host
+        .strip_prefix("www.")
+        .or(host.strip_prefix("m."))
+        .unwrap_or(&host)
+        .to_string();
+    let path = rest.split(['?', '#']).next().unwrap_or("");
+    let query = rest
+        .split_once('?')
+        .map(|(_, q)| q.split('#').next().unwrap_or(""))
+        .unwrap_or("");
+    let id = match host.as_str() {
+        "youtu.be" => path.split('/').next().map(str::to_string),
+        "youtube.com" | "music.youtube.com" => {
+            if path == "watch" {
+                query
+                    .split('&')
+                    .find_map(|kv| kv.strip_prefix("v="))
+                    .map(str::to_string)
+            } else {
+                ["shorts/", "live/", "embed/"]
+                    .iter()
+                    .find_map(|p| path.strip_prefix(p))
+                    .and_then(|r| r.split('/').next())
+                    .map(str::to_string)
+            }
+        }
+        _ => None,
+    }?;
+    let ok = (6..=20).contains(&id.len())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    ok.then(|| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"))
 }
 
 /// Selected text: a quote, with the page it came from.
@@ -873,7 +916,7 @@ fn finish_page(token: u32, og: Option<String>) {
         url: r.url,
         ..Default::default()
     };
-    match og.filter(|u| web_url(u)) {
+    match known_thumbnail(&item.url).or(og.filter(|u| web_url(u))) {
         Some(src) => fetch_image(r.tab, &src, item, false),
         None => finish(vec![item], None),
     }
@@ -1322,5 +1365,40 @@ mod tests {
         );
         assert_eq!(clean_name("   \t "), None);
         assert_eq!(clean_name(&"x".repeat(80)).unwrap().chars().count(), 40);
+    }
+}
+
+#[cfg(test)]
+mod thumbnail_tests {
+    use super::known_thumbnail;
+
+    #[test]
+    fn youtube_addresses_give_their_thumbnail() {
+        let t = |u| known_thumbnail(u);
+        assert_eq!(
+            t("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1s").as_deref(),
+            Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
+        );
+        assert_eq!(
+            t("https://youtu.be/dQw4w9WgXcQ?si=x").as_deref(),
+            Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
+        );
+        assert_eq!(
+            t("https://m.youtube.com/shorts/abcDEF12345").as_deref(),
+            Some("https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg")
+        );
+        assert_eq!(
+            t("https://www.youtube.com/live/abcDEF12345?feature=x").as_deref(),
+            Some("https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg")
+        );
+        assert_eq!(t("https://www.youtube.com/").as_deref(), None);
+        assert_eq!(
+            t("https://example.com/watch?v=dQw4w9WgXcQ").as_deref(),
+            None
+        );
+        assert_eq!(
+            t("https://www.youtube.com/watch?v=../../x").as_deref(),
+            None
+        );
     }
 }

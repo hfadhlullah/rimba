@@ -1911,7 +1911,9 @@ struct WinCorners {
     xids: [u64; 4],
     mapped: bool,
     rect: (i32, i32, i32, i32),
-    color: u32,
+    /// The colour of each corner's edge: what the window shows just inside that corner (the
+    /// sidebar, the card margin, or an unpinned page that runs to the edge).
+    colors: [u32; 4],
     parent: u64,
 }
 
@@ -1920,9 +1922,10 @@ thread_local! {
         xids: [0; 4],
         mapped: false,
         rect: (0, 0, 0, 0),
-        color: 0,
+        colors: [0; 4],
         parent: 0,
     }) };
+    static CORNER_WATCH: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Alpha of pixel (`x`, `y`) of the piece of corner `corner`: the arc's coverage where the
@@ -1943,15 +1946,16 @@ fn win_corner_alpha(r: i32, corner: usize, x: i32, y: i32) -> f32 {
 
 fn draw_win_corners(c: &WinCorners) {
     let r = WINDOW_RADIUS;
-    let (cr, cg, cb) = (
-        (c.color >> 16 & 0xff) as f32,
-        (c.color >> 8 & 0xff) as f32,
-        (c.color & 0xff) as f32,
-    );
     for (k, xid) in c.xids.iter().enumerate() {
         if *xid == 0 {
             continue;
         }
+        let color = c.colors[k];
+        let (cr, cg, cb) = (
+            (color >> 16 & 0xff) as f32,
+            (color >> 8 & 0xff) as f32,
+            (color & 0xff) as f32,
+        );
         let mut frame = Vec::with_capacity((r * r * 4) as usize);
         for y in 0..r {
             for x in 0..r {
@@ -1967,7 +1971,7 @@ fn draw_win_corners(c: &WinCorners) {
         xsurface::put(
             *xid,
             true,
-            c.color & 0x00ff_ffff,
+            color & 0x00ff_ffff,
             &frame,
             r,
             r,
@@ -2000,7 +2004,8 @@ pub fn show_window_corners(screen: (i32, i32, i32, i32), parent: u64, color: u32
         ];
         let fresh = c.xids[0] == 0;
         let moved = c.rect != rect;
-        let recolor = c.color != color;
+        let colors = sample_corner_colors(parent, rect.2, rect.3, color);
+        let recolor = c.colors != colors;
         for k in 0..4 {
             if c.xids[k] == 0 {
                 let spec = xsurface::Spec {
@@ -2028,7 +2033,7 @@ pub fn show_window_corners(screen: (i32, i32, i32, i32), parent: u64, color: u32
         }
         c.parent = parent;
         c.rect = rect;
-        c.color = color;
+        c.colors = colors;
         if fresh || recolor {
             draw_win_corners(&c);
         }
@@ -2047,6 +2052,47 @@ pub fn show_window_corners(screen: (i32, i32, i32, i32), parent: u64, color: u32
             }
         }
     });
+    watch_corner_colors();
+}
+
+/// What the window shows just inside each corner (inside the rounded arc), or `fallback`.
+fn sample_corner_colors(parent: u64, w: i32, h: i32, fallback: u32) -> [u32; 4] {
+    let i = 5;
+    let at = [
+        (i, i),
+        (w - 1 - i, i),
+        (w - 1 - i, h - 1 - i),
+        (i, h - 1 - i),
+    ];
+    at.map(|(x, y)| xsurface::sample_pixel(parent, x, y).unwrap_or(fallback & 0x00ff_ffff))
+}
+
+/// While the corner pieces are shown, look at the window's corners twice a second and repaint a
+/// piece whose colour changed (a page loaded, the sidebar was revealed, the theme changed).
+fn watch_corner_colors() {
+    if CORNER_WATCH.with(|w| w.replace(true)) {
+        return;
+    }
+    fn tick() {
+        let again = WIN_CORNERS.with(|c| {
+            let mut c = c.borrow_mut();
+            if !c.mapped || c.parent == 0 {
+                return false;
+            }
+            let colors = sample_corner_colors(c.parent, c.rect.2, c.rect.3, c.colors[0]);
+            if colors != c.colors {
+                c.colors = colors;
+                draw_win_corners(&c);
+            }
+            true
+        });
+        if again {
+            crate::bridge::post_ui_delayed(500, tick);
+        } else {
+            CORNER_WATCH.with(|w| w.set(false));
+        }
+    }
+    crate::bridge::post_ui_delayed(500, tick);
 }
 
 pub fn hide_window_corners() {

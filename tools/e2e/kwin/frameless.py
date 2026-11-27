@@ -244,6 +244,77 @@ try:
     rows = js('#sidebar', 'JSON.stringify([...document.querySelectorAll(".tabs [data-tab]")].map(e => [e.textContent.trim(), e.classList.contains("is-active")]))')
     r = json.loads(rows or '[]')
     check('F11 after another tab is shown, Settings stays in the list (not active)', any(t[0].startswith('Settings') and not t[1] for t in r), rows)
+    # F12: a click on the Settings row shows Settings again.
+    sp = json.loads(js('#sidebar', 'JSON.stringify((() => { const e = [...document.querySelectorAll(".tabs [data-tab]")].find(e => /Settings/.test(e.textContent)); const r = e.querySelector(".tab__main").getBoundingClientRect(); return [r.x + 40, r.y + r.height / 2]; })())') or 'null')
+    xdo('mousemove', cx + 8 + int(sp[0]), cy + 8 + int(sp[1]))
+    time.sleep(0.4)
+    xdo('click', 1)
+    time.sleep(1.5)
+    shot('f-settings-back')
+    rows = js('#sidebar', 'JSON.stringify([...document.querySelectorAll(".tabs [data-tab]")].map(e => [e.textContent.trim(), e.classList.contains("is-active")]))')
+    r = json.loads(rows or '[]')
+    check('F12 clicking the Settings tab shows Settings again (active)', any(t[0].startswith('Settings') and t[1] for t in r), rows)
+    xdo('key', 'Escape')
+    time.sleep(1.0)
+    # F15: a click on the address pill opens the command bar with this tab's address, drawn whole
+    # (its card, not only the selected text), in the light theme too.
+    bridge('settings.set', key='theme', value='light')
+    time.sleep(1.2)
+    ap = json.loads(js('#sidebar', 'JSON.stringify((() => { const r = document.querySelector(".addr").getBoundingClientRect(); return [r.x + 60, r.y + r.height / 2]; })())') or 'null')
+    xdo('mousemove', cx + 8 + int(ap[0]), cy + 8 + int(ap[1]))
+    time.sleep(0.4)
+    xdo('click', 1)
+    time.sleep(1.5)
+    im = shot('f-addr-click')
+    val = js('#cmdbar', 'document.querySelector("input") && document.querySelector("input").value')
+    # The bar's card: the middle of the window around the bar's top is not page colour.
+    box = js('#cmdbar', 'JSON.stringify((() => { const e = document.querySelector("input"); const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height, innerWidth, innerHeight]; })())')
+    print('   addr click: value', val, 'input', box, flush=True)
+    card = [im.getpixel((cx + cw // 2 + dx, cy + 150 + dy)) for dx in (-250, 0, 250) for dy in (0, 60, 120)]
+    magenta = [p for p in card if p[0] > 200 and p[1] < 60 and p[2] > 200]
+    check('F15 clicking the address opens the command bar with the address, its card drawn', bool(val) and 'localhost' in val and len(magenta) < 3, f'value {val} card pixels {card[:4]}')
+    xdo('key', 'Escape')
+    time.sleep(0.8)
+    bridge('settings.set', key='theme', value='dark')
+    time.sleep(1.0)
+    # F13: unpinned, the sidebar slides in and out without leaving copies of itself behind.
+    bridge('sidebar.pin', on='0')
+    time.sleep(1.5)
+    xdo('mousemove', cx + 700, cy + 400)
+    time.sleep(0.5)
+    xdo('mousemove', cx + 30, cy + 400, 'sleep', 0.1, 'mousemove', cx + 5, cy + 400, 'sleep', 0.1, 'mousemove', cx + 6, cy + 401)
+    time.sleep(1.5)
+    shot('f-revealed')
+    xdo('mousemove', cx + 900, cy + 400)
+    time.sleep(2.0)
+    im = shot('f-slid-out')
+    # The page is magenta: after the slide, the sidebar's area is page again.
+    strip = [im.getpixel((cx + x, cy + 400)) for x in range(20, 300, 20)]
+    pagey = [p for p in strip if p[0] > 200 and p[1] < 60 and p[2] > 200]
+    check('F13 after the sidebar slides out, the page shows where it was (no copies left)', len(pagey) == len(strip), str(strip[:6]))
+    # F14: the same with no page shown (the new-tab state, only the window's own colour behind).
+    for t in json.loads(js('#sidebar', 'JSON.stringify([...document.querySelectorAll(".tabs [data-tab]")].map(e => e.dataset.tab))') or '[]'):
+        bridge('tab.close', id=str(t))
+        time.sleep(0.6)
+    time.sleep(1.0)
+    xdo('key', 'Escape')
+    time.sleep(0.8)
+    xdo('mousemove', cx + 700, cy + 400)
+    time.sleep(0.5)
+    xdo('mousemove', cx + 30, cy + 400, 'sleep', 0.1, 'mousemove', cx + 5, cy + 400, 'sleep', 0.1, 'mousemove', cx + 6, cy + 401)
+    time.sleep(1.5)
+    shot('f-empty-revealed')
+    xdo('mousemove', cx + 900, cy + 400)
+    time.sleep(2.0)
+    im = shot('f-empty-slid-out')
+    ref = im.getpixel((cx + 600, cy + 300))
+    strip = [im.getpixel((cx + x, cy + y)) for x in range(20, 300, 10) for y in (60, 200, 400)]
+    odd = [p for p in strip if max(abs(a - b) for a, b in zip(p, ref)) > 12]
+    check('F14 no page shown: after the sidebar slides out, nothing of it is left behind', not odd, f'ref {ref} odd {odd[:5]}')
+    bridge('tab.open', url=url('A'))
+    time.sleep(2.0)
+    bridge('sidebar.pin', on='1')
+    time.sleep(1.2)
     # Move: press on the empty top row, drag.
     xdo('mousemove', cx + 100, cy + 550)
     time.sleep(0.3)
