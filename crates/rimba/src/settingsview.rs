@@ -379,12 +379,18 @@ pub fn set(key: &str, value: &str) {
 }
 
 /// Web pages follow Rimba's theme (their `prefers-color-scheme`, and Chromium's own dialogs and
-/// scrollbars): Light or Dark set Chromium's colour scheme, System leaves it to the desktop.
+/// scrollbars). System is what the sidebar resolved it to: Chromium's own reading of the desktop
+/// can differ from it (a dark KDE gave light pages next to a dark sidebar).
 pub fn apply_web_theme() {
-    let variant = match theme().as_str() {
-        "light" => ColorVariant::LIGHT,
-        "dark" => ColorVariant::DARK,
-        _ => ColorVariant::SYSTEM,
+    let dark = match theme().as_str() {
+        "light" => false,
+        "dark" => true,
+        _ => views::system_dark(),
+    };
+    let variant = if dark {
+        ColorVariant::DARK
+    } else {
+        ColorVariant::LIGHT
     };
     if let Some(ctx) = request_context_get_global_context() {
         ctx.set_chrome_color_scheme(variant, 0);

@@ -295,8 +295,16 @@ pub fn surface_color() -> u32 {
 /// The theme resolved to dark or light (the sidebar page says which); every overlay window takes
 /// the new surface colour.
 pub fn set_dark(on: bool) {
-    SYSTEM_DARK.with(|d| d.set(on));
+    let changed = SYSTEM_DARK.with(|d| d.replace(on)) != on;
     apply_surface();
+    if changed {
+        crate::settingsview::apply_web_theme();
+    }
+}
+
+/// What "System" resolved to, as the sidebar page reported it.
+pub fn system_dark() -> bool {
+    SYSTEM_DARK.with(|d| d.get())
 }
 
 /// Paint every overlay window's own background with the surface colour.

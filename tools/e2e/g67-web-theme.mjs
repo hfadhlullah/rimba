@@ -12,8 +12,12 @@ try {
   const d = await dark();
   await bridge('settings.set', { key: 'theme', value: 'light' }); await sleep(1200);
   const l = await dark();
+  await bridge('settings.set', { key: 'theme', value: 'system' }); await sleep(1500);
+  const side = await cdp('#sidebar', 'matchMedia("(prefers-color-scheme: dark)").matches');
+  const sys = await dark();
   check('G-67 Dark: pages see prefers-color-scheme: dark', d === true, String(d));
   check('G-67 Light: pages see prefers-color-scheme: light', l === false, String(l));
+  check('G-67 System: pages match the sidebar', sys === side, `page ${sys} sidebar ${side}`);
 } catch (e) {
   check('ran to the end', false, String(e));
 } finally {
