@@ -270,6 +270,8 @@ pub fn open_main_window() {
     );
     crate::box_store::init();
     crate::settingsview::load();
+    // Pages follow Rimba's theme from the first one on.
+    crate::settingsview::apply_web_theme();
     // The filter lists are chosen in Settings, so the engine is built once they are read.
     views::init_blocker();
     // "Start with sidebar pinned" decides; how the sidebar was left last time does not.

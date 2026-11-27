@@ -372,7 +372,23 @@ pub fn set(key: &str, value: &str) {
     if key == "shelf_count" {
         crate::box_store::emit(None);
     }
+    if key == "theme" {
+        apply_web_theme();
+    }
     emit_all();
+}
+
+/// Web pages follow Rimba's theme (their `prefers-color-scheme`, and Chromium's own dialogs and
+/// scrollbars): Light or Dark set Chromium's colour scheme, System leaves it to the desktop.
+pub fn apply_web_theme() {
+    let variant = match theme().as_str() {
+        "light" => ColorVariant::LIGHT,
+        "dark" => ColorVariant::DARK,
+        _ => ColorVariant::SYSTEM,
+    };
+    if let Some(ctx) = request_context_get_global_context() {
+        ctx.set_chrome_color_scheme(variant, 0);
+    }
 }
 
 /// `settings.allow_add`: blocking is off on this site from now on.
