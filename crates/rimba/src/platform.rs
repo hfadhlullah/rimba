@@ -279,15 +279,18 @@ mod edges {
     /// When re-apply timers were last queued for a window (see `set_shape`).
     static TIMED: Mutex<Vec<(u64, std::time::Instant)>> = Mutex::new(Vec::new());
 
+    /// How far row `dy` (rows from the nearest horizontal edge, 0 = the edge row) of a rounded
+    /// corner of radius `r` is pulled in.
+    pub fn corner_inset(r: i32, dy: i32) -> i32 {
+        let d = (r - dy) as f32 - 0.5;
+        (r as f32 - ((r * r) as f32 - d * d).max(0.0).sqrt()).round() as i32
+    }
+
     /// Row insets of a rounded rectangle: for each pixel row, how far the left and right edges
     /// are pulled in. `corners` bits: 1 top-left, 2 top-right, 4 bottom-right, 8 bottom-left.
     fn row_insets(w: i32, h: i32, r: i32, corners: i32) -> Vec<(i32, i32)> {
         let r = r.min(w / 2).min(h / 2).max(0);
-        let inset = |dy: i32| -> i32 {
-            // dy = rows from the nearest horizontal edge (0 = the edge row itself)
-            let d = (r - dy) as f32 - 0.5;
-            (r as f32 - ((r * r) as f32 - d * d).max(0.0).sqrt()).round() as i32
-        };
+        let inset = |dy: i32| corner_inset(r, dy);
         (0..h)
             .map(|y| {
                 let (mut l, mut rr) = (0, 0);
@@ -833,6 +836,8 @@ pub fn set_shape(window: &Window, w: i32, h: i32, radius: i32, corners: i32, cli
 pub fn set_shape(_window: &Window, _w: i32, _h: i32, _radius: i32, _corners: i32, _clip_left: i32) {
 }
 
+#[cfg(target_os = "linux")]
+pub use edges::corner_inset;
 /// The pieces of a rounded rectangle as an X shape region (the off-screen panels use it).
 #[cfg(target_os = "linux")]
 pub use edges::shape_rects;

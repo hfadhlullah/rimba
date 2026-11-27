@@ -120,6 +120,11 @@ fn dispatch(cmd: &str, query: &str) {
         ),
         "sidebar.collapse" => views::set_sidebar_expanded(false, 0.0),
         "sidebar.pin" => views::set_pinned(param(query, "on").as_deref() == Some("1")),
+        // The window buttons and the empty top row of the sidebar (frameless window).
+        "window.min" => views::with_window(|w| w.minimize()),
+        "window.max" => views::toggle_maximize(),
+        "window.close" => crate::tabs::quit(),
+        "window.move" => crate::xsurface::wm_move_resize(views::main_xid(), 8),
         "sidebar.hold" => views::set_hold(param(query, "on").as_deref() == Some("1")),
         "sidebar.ready" => views::sidebar_ready(),
         "shelf.slot" => {

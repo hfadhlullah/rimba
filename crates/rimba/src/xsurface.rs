@@ -77,6 +77,9 @@ struct Conn {
     /// The drag relay (`start_relay`): Rimba's window, the main window it stands in for, and the
     /// shown page's window drags go to.
     relay: (u64, u64, u64),
+    /// The frameless window's resize edges (`set_edges`): input-only children of it, each with
+    /// its `_NET_WM_MOVERESIZE` direction.
+    edges: Vec<(u64, c_long)>,
 }
 
 static CONN: Mutex<Option<Conn>> = Mutex::new(None);
@@ -239,6 +242,7 @@ pub fn open() -> bool {
         embedded: HashMap::new(),
         hosts: std::collections::HashSet::new(),
         relay: (0, 0, 0),
+        edges: Vec::new(),
     });
     unsafe {
         // An embedded window can be destroyed by the X server with its tab window between two of
@@ -611,6 +615,20 @@ fn event_loop(fd: i32, mut wake: UnixStream) {
                     continue;
                 }
                 match ev.get_type() {
+                    ButtonPress
+                        if ev.button.button == 1
+                            && conn.edges.iter().any(|(x, _)| *x == ev.button.window) =>
+                    {
+                        // A press on a resize edge: the window manager resizes the window.
+                        let b = ev.button;
+                        let dir = conn
+                            .edges
+                            .iter()
+                            .find(|(x, _)| *x == b.window)
+                            .map_or(8, |e| e.1);
+                        let top = parent_of(xlib, display, b.window);
+                        send_move_resize(xlib, display, conn.root, top, b.x_root, b.y_root, dir);
+                    }
                     ButtonPress if conn.hosts.contains(&ev.button.window) => {
                         // Our passive grab on a tab window (`watch_host`): pass the press on at
                         // once, and say whether it was outside the panels in that window.
@@ -665,6 +683,7 @@ fn event_loop(fd: i32, mut wake: UnixStream) {
                         if m.event != m.window
                             && conn.hosts.contains(&m.event)
                             && !conn.gcs.contains_key(&m.window)
+                            && !conn.edges.iter().any(|(x, _)| *x == m.window)
                             && !events.iter().any(|e| matches!(e, Ev::HostRestack))
                         {
                             events.push(Ev::HostRestack);
@@ -691,6 +710,7 @@ fn event_loop(fd: i32, mut wake: UnixStream) {
                             && c.event != c.window
                             && conn.hosts.contains(&c.event)
                             && !conn.gcs.contains_key(&c.window)
+                            && !conn.edges.iter().any(|(x, _)| *x == c.window)
                             && !events.iter().any(|e| matches!(e, Ev::HostRestack))
                         {
                             events.push(Ev::HostRestack);
@@ -1170,7 +1190,11 @@ pub fn sink_foreign(host: u64, ours: &[u64]) {
         for w in list {
             if ours.contains(&w) {
                 page_below = true;
-            } else if page_below && !conn.gcs.contains_key(&w) && w != conn.relay.0 {
+            } else if page_below
+                && !conn.gcs.contains_key(&w)
+                && w != conn.relay.0
+                && !conn.edges.iter().any(|(x, _)| *x == w)
+            {
                 (xlib.XLowerWindow)(display, w);
             }
         }
@@ -1984,4 +2008,164 @@ pub fn is_below(xid: u64, other: u64) -> bool {
         below
     })
     .unwrap_or(false)
+}
+
+/// The parent of `xid` (its window, for a child of ours).
+unsafe fn parent_of(xlib: &Xlib, display: *mut xlib::Display, xid: u64) -> u64 {
+    let (mut root, mut parent, mut kids, mut n) = (0u64, 0u64, std::ptr::null_mut(), 0u32);
+    unsafe {
+        if (xlib.XQueryTree)(display, xid, &mut root, &mut parent, &mut kids, &mut n) != 0
+            && !kids.is_null()
+        {
+            (xlib.XFree)(kids as *mut _);
+        }
+    }
+    parent
+}
+
+/// `_NET_WM_MOVERESIZE` for `top` with button 1, from the pointer at (`x`, `y`) on the screen:
+/// the press that starts it was ours, so our pointer grab is let go first (EWMH).
+unsafe fn send_move_resize(
+    xlib: &Xlib,
+    display: *mut xlib::Display,
+    root: u64,
+    top: u64,
+    x: c_int,
+    y: c_int,
+    direction: c_long,
+) {
+    if top == 0 {
+        return;
+    }
+    unsafe {
+        (xlib.XUngrabPointer)(display, 0);
+        let mut ev: XEvent = std::mem::zeroed();
+        ev.client_message = xlib::XClientMessageEvent {
+            type_: ClientMessage,
+            serial: 0,
+            send_event: 1,
+            display,
+            window: top,
+            message_type: atom(xlib, display, "_NET_WM_MOVERESIZE"),
+            format: 32,
+            data: xlib::ClientMessageData::from([x as c_long, y as c_long, direction, 1, 1]),
+        };
+        (xlib.XSendEvent)(
+            display,
+            root,
+            0,
+            SubstructureRedirectMask | SubstructureNotifyMask,
+            &mut ev,
+        );
+        (xlib.XFlush)(display);
+    }
+}
+
+/// Ask the window manager to move (`direction` 8) or resize (0-7) `top`, if button 1 is still
+/// down (a drag that began on one of our windows, the sidebar's empty top row).
+pub fn wm_move_resize(top: u64, direction: c_long) {
+    with(|xlib, conn, display| unsafe {
+        let (mut r, mut c) = (0u64, 0u64);
+        let (mut rx, mut ry, mut wx, mut wy, mut mask) = (0, 0, 0, 0, 0u32);
+        (xlib.XQueryPointer)(
+            display, conn.root, &mut r, &mut c, &mut rx, &mut ry, &mut wx, &mut wy, &mut mask,
+        );
+        if mask & xlib::Button1Mask != 0 {
+            send_move_resize(xlib, display, conn.root, top, rx, ry, direction);
+        }
+    });
+}
+
+/// Resize edges of the frameless window `top` (`w` x `h`): a 5 px band along each side and
+/// 14 px squares at the corners, input-only, above the pages and the panels, each with its
+/// resize cursor. `on` false (maximised, fullscreen) unmaps them.
+pub fn set_edges(top: u64, w: i32, h: i32, on: bool) {
+    const BAND: i32 = 5;
+    const CORNER: i32 = 14;
+    if top == 0 || w <= 0 || h <= 0 {
+        return;
+    }
+    // (direction, cursor, x, y, width, height)
+    let parts: [(c_long, &str, i32, i32, i32, i32); 8] = [
+        (0, "top_left_corner", 0, 0, CORNER, CORNER),
+        (1, "top_side", CORNER, 0, w - 2 * CORNER, BAND),
+        (2, "top_right_corner", w - CORNER, 0, CORNER, CORNER),
+        (3, "right_side", w - BAND, CORNER, BAND, h - 2 * CORNER),
+        (
+            4,
+            "bottom_right_corner",
+            w - CORNER,
+            h - CORNER,
+            CORNER,
+            CORNER,
+        ),
+        (5, "bottom_side", CORNER, h - BAND, w - 2 * CORNER, BAND),
+        (6, "bottom_left_corner", 0, h - CORNER, CORNER, CORNER),
+        (7, "left_side", 0, CORNER, BAND, h - 2 * CORNER),
+    ];
+    let made = with(|xlib, conn, display| unsafe {
+        if conn.edges.is_empty() || parent_of(xlib, display, conn.edges[0].0) != top {
+            for (x, _) in conn.edges.drain(..) {
+                (xlib.XDestroyWindow)(display, x);
+            }
+            for p in parts.iter() {
+                let mut at: XSetWindowAttributes = std::mem::zeroed();
+                at.event_mask = ButtonPressMask;
+                let x = (xlib.XCreateWindow)(
+                    display,
+                    top,
+                    p.2,
+                    p.3,
+                    p.4.max(1) as c_uint,
+                    p.5.max(1) as c_uint,
+                    0,
+                    0,
+                    xlib::InputOnly as c_uint,
+                    std::ptr::null_mut(),
+                    CWEventMask,
+                    &mut at,
+                );
+                conn.edges.push((x, p.0));
+            }
+            true
+        } else {
+            false
+        }
+    })
+    .unwrap_or(false);
+    let edges = with(|_, conn, _| conn.edges.clone()).unwrap_or_default();
+    if made {
+        for (k, (x, _)) in edges.iter().enumerate() {
+            set_cursor(*x, parts[k].1);
+        }
+    }
+    with(|xlib, _, display| unsafe {
+        for (k, (x, _)) in edges.iter().enumerate() {
+            let p = parts[k];
+            (xlib.XMoveResizeWindow)(
+                display,
+                *x,
+                p.2,
+                p.3,
+                p.4.max(1) as c_uint,
+                p.5.max(1) as c_uint,
+            );
+            if on {
+                (xlib.XMapRaised)(display, *x);
+            } else {
+                (xlib.XUnmapWindow)(display, *x);
+            }
+        }
+        (xlib.XFlush)(display);
+    });
+}
+
+/// Keep the resize edges above everything else in the window (after a restack).
+pub fn raise_edges() {
+    with(|xlib, _conn, display| unsafe {
+        for (x, _) in _conn.edges.iter() {
+            (xlib.XRaiseWindow)(display, *x);
+        }
+        (xlib.XFlush)(display);
+    });
 }

@@ -812,6 +812,7 @@ pub fn restack_embedded() {
             raise_corners_now();
         }
     }
+    xsurface::raise_edges();
 }
 
 /// The shown tab window changed: panels stack with the new one. An embedded panel moves into it
@@ -1806,6 +1807,16 @@ pub fn hide_corners() {
 /// the sidebar and the command bar. Top-level (composited): above Rimba's window, never while
 /// another application is active (a raise to the top would put them over it).
 pub fn raise_corners() {
+    if !crate::platform::foreign_active() {
+        WIN_CORNERS.with(|c| {
+            let c = c.borrow();
+            if c.mapped {
+                for x in c.xids {
+                    xsurface::raise(x);
+                }
+            }
+        });
+    }
     if !CORNERS.with(|c| c.borrow().composited) {
         restack_embedded();
         return;
@@ -1854,9 +1865,26 @@ fn corner_event(ev: &Ev) -> bool {
         Ev::Expose { xid } | Ev::Reparent { xid } => *xid,
         _ => return false,
     };
+    if xid == 0 {
+        return false;
+    }
+    let win = WIN_CORNERS.with(|c| {
+        let c = c.borrow();
+        if !c.xids.contains(&xid) {
+            return false;
+        }
+        match ev {
+            Ev::Expose { .. } => draw_win_corners(&c),
+            _ => xsurface::set_shape(xid, false, &mut []),
+        }
+        true
+    });
+    if win {
+        return true;
+    }
     CORNERS.with(|c| {
         let c = c.borrow();
-        if !c.xids.contains(&xid) || xid == 0 {
+        if !c.xids.contains(&xid) {
             return false;
         }
         match ev {
@@ -1865,4 +1893,172 @@ fn corner_event(ev: &Ev) -> bool {
         }
         true
     })
+}
+
+// ---- the window's own rounded corners (frameless, Zen/Arc style)
+//
+// Chromium gives Rimba's window a 24-bit visual (CEF cannot ask for a translucent one), so the
+// window cannot be see-through at its corners. Instead it is cut to a rounded rectangle with a
+// 1-bit shape (`platform::set_shape`), and four small 32-bit pieces of Rimba's own, transient for
+// the window, draw the cut-away edge pixels in the window colour with the arc's coverage as
+// alpha: the edge is anti-aliased against whatever is behind the window. Without a compositor
+// there is no alpha, and the window stays square. They never take the pointer.
+
+/// The window's corner radius (Canopy `--r-window`).
+pub const WINDOW_RADIUS: i32 = 12;
+
+struct WinCorners {
+    xids: [u64; 4],
+    mapped: bool,
+    rect: (i32, i32, i32, i32),
+    color: u32,
+    parent: u64,
+}
+
+thread_local! {
+    static WIN_CORNERS: RefCell<WinCorners> = const { RefCell::new(WinCorners {
+        xids: [0; 4],
+        mapped: false,
+        rect: (0, 0, 0, 0),
+        color: 0,
+        parent: 0,
+    }) };
+}
+
+/// Alpha of pixel (`x`, `y`) of the piece of corner `corner`: the arc's coverage where the
+/// window's shape cut the pixel away, 0 where the window itself shows.
+fn win_corner_alpha(r: i32, corner: usize, x: i32, y: i32) -> f32 {
+    // Distance in from the corner's vertical edge, and rows from its horizontal edge.
+    let (px, dy) = match corner {
+        0 => (x, y),
+        1 => (r - 1 - x, y),
+        2 => (r - 1 - x, r - 1 - y),
+        _ => (x, r - 1 - y),
+    };
+    if px >= crate::platform::corner_inset(r, dy) {
+        return 0.0;
+    }
+    1.0 - outside(r, 0, px, dy)
+}
+
+fn draw_win_corners(c: &WinCorners) {
+    let r = WINDOW_RADIUS;
+    let (cr, cg, cb) = (
+        (c.color >> 16 & 0xff) as f32,
+        (c.color >> 8 & 0xff) as f32,
+        (c.color & 0xff) as f32,
+    );
+    for (k, xid) in c.xids.iter().enumerate() {
+        if *xid == 0 {
+            continue;
+        }
+        let mut frame = Vec::with_capacity((r * r * 4) as usize);
+        for y in 0..r {
+            for x in 0..r {
+                let a = win_corner_alpha(r, k, x, y);
+                frame.extend_from_slice(&[
+                    (cb * a).round() as u8,
+                    (cg * a).round() as u8,
+                    (cr * a).round() as u8,
+                    (a * 255.0).round() as u8,
+                ]);
+            }
+        }
+        xsurface::put(
+            *xid,
+            true,
+            c.color & 0x00ff_ffff,
+            &frame,
+            r,
+            r,
+            &[(0, 0, r, r)],
+        );
+    }
+}
+
+/// Show the window's corner pieces for the window `parent` at `screen` (screen pixels).
+pub fn show_window_corners(screen: (i32, i32, i32, i32), parent: u64, color: u32) {
+    if !xsurface::open() || parent == 0 || !xsurface::composited() {
+        return hide_window_corners();
+    }
+    let r = WINDOW_RADIUS;
+    WIN_CORNERS.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.xids[0] != 0 && c.parent != parent {
+            for x in c.xids.iter_mut() {
+                xsurface::destroy(*x);
+                *x = 0;
+            }
+            c.mapped = false;
+        }
+        let rect = screen;
+        let at = [
+            (rect.0, rect.1),
+            (rect.0 + rect.2 - r, rect.1),
+            (rect.0 + rect.2 - r, rect.1 + rect.3 - r),
+            (rect.0, rect.1 + rect.3 - r),
+        ];
+        let fresh = c.xids[0] == 0;
+        let moved = c.rect != rect;
+        let recolor = c.color != color;
+        for k in 0..4 {
+            if c.xids[k] == 0 {
+                let spec = xsurface::Spec {
+                    title: "Rimba window corner",
+                    parent,
+                    composited: true,
+                    x: at[k].0,
+                    y: at[k].1,
+                    w: r,
+                    h: r,
+                    focusable: false,
+                    override_redirect: false,
+                    keys: false,
+                    dnd: false,
+                    embed: false,
+                };
+                if let Some(x) = xsurface::create(&spec) {
+                    c.xids[k] = x;
+                    xsurface::set_shape(x, false, &mut []);
+                    xsurface::set_transient(x, parent);
+                }
+            } else if moved {
+                xsurface::place(c.xids[k], at[k].0, at[k].1, r, r, !c.mapped);
+            }
+        }
+        c.parent = parent;
+        c.rect = rect;
+        c.color = color;
+        if fresh || recolor {
+            draw_win_corners(&c);
+        }
+        if !c.mapped {
+            for x in c.xids {
+                if x != 0 {
+                    xsurface::map(x);
+                }
+            }
+            c.mapped = true;
+            draw_win_corners(&c);
+        }
+        for x in c.xids {
+            if x != 0 {
+                xsurface::raise(x);
+            }
+        }
+    });
+}
+
+pub fn hide_window_corners() {
+    WIN_CORNERS.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.mapped {
+            for x in c.xids {
+                if x != 0 {
+                    xsurface::unmap(x);
+                }
+            }
+            c.mapped = false;
+        }
+    });
 }

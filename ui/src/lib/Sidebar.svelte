@@ -10,6 +10,9 @@
   import LockOpen from '@lucide/svelte/icons/lock-open';
   import SettingsIcon from '@lucide/svelte/icons/settings';
   import Search from '@lucide/svelte/icons/search';
+  import Minus from '@lucide/svelte/icons/minus';
+  import Maximize2 from '@lucide/svelte/icons/maximize-2';
+  import PanelLeft from '@lucide/svelte/icons/panel-left';
   import Tabs from './Tabs.svelte';
   import Tooltip from './Tooltip.svelte';
   import Favorites from './Favorites.svelte';
@@ -85,6 +88,27 @@
       open = false;
       send('sidebar.collapse');
     }, GRACE_MS);
+  }
+
+  // The empty parts of the top row move the window (frameless): once the pointer has moved a
+  // few pixels with the button down, the window manager takes over the move.
+  let press: { x: number; y: number } | null = null;
+  // An empty spot of the sidebar: not a control, a tab, a favorite, the address or the Shelf.
+  const emptySpot = (t: EventTarget | null) =>
+    t instanceof HTMLElement && !t.closest('button, input, a, [data-tab], [data-fav], [role="button"], .url, .find, .shelf, .tabs');
+  function dragStart(e: PointerEvent) {
+    if (e.button !== 0 || !emptySpot(e.target)) return;
+    press = { x: e.screenX, y: e.screenY };
+  }
+  function dragMove(e: PointerEvent) {
+    if (!press) return;
+    if (Math.abs(e.screenX - press.x) + Math.abs(e.screenY - press.y) > 3) {
+      press = null;
+      send('window.move');
+    }
+  }
+  function dragEnd() {
+    press = null;
   }
 
   function setPinned(on: boolean) {
@@ -181,8 +205,22 @@
   style:--side-w="{sidebarWidth}px"
   aria-label="Browser"
   onmouseenter={() => clearTimeout(leaveTimer)}
+  onpointerdown={dragStart}
+  onpointermove={dragMove}
+  onpointerup={dragEnd}
+  onpointercancel={dragEnd}
+  ondblclick={(e) => { if (emptySpot(e.target)) send('window.max'); }}
 >
-  <div class="side__nav">
+  <div class="side__nav" role="toolbar" aria-label="Window and navigation">
+    <div class="wcs" role="group" aria-label="Window">
+      <button class="wc wc--close" aria-label="Close window" title="Close" onclick={() => send('window.close')}><X size={9} strokeWidth={3} /></button>
+      <button class="wc wc--min" aria-label="Minimise" title="Minimise" onclick={() => send('window.min')}><Minus size={9} strokeWidth={3} /></button>
+      <button class="wc wc--max" aria-label="Maximise" title="Maximise (double-click the top row)" onclick={() => send('window.max')}><Maximize2 size={8} strokeWidth={3} /></button>
+    </div>
+    <button class="ib" aria-label={pinned ? 'Unpin sidebar' : 'Pin sidebar'} title={pinned ? 'Unpin sidebar (Ctrl+S)' : 'Pin sidebar (Ctrl+S)'} aria-pressed={pinned} onclick={() => send('sidebar.pin', { on: pinned ? '0' : '1' })}>
+      <PanelLeft size={18} strokeWidth={1.8} />
+    </button>
+    <span class="side__grow" aria-hidden="true"></span>
     <button class="ib" aria-label="Back" title="Back (Alt+Left)" disabled={!canBack} onclick={() => send('nav.back')}>
       <ChevronLeft size={20} strokeWidth={1.8} />
     </button>
@@ -197,8 +235,6 @@
     >
       {#if loading}<X size={20} strokeWidth={1.8} />{:else}<RotateCw size={20} strokeWidth={1.8} />{/if}
     </button>
-    <!-- The window's own title bar minimises, maximises, closes and moves it (native frame). -->
-    <span class="side__grow" aria-hidden="true"></span>
   </div>
 
   {#if finding}
@@ -282,6 +318,22 @@
 
   .side__nav { display: flex; align-items: center; }
   .side__grow { flex: 1; align-self: stretch; }
+  /* Window buttons (frameless, Zen/Arc): three dots, coloured with their glyph on hover. */
+  .wcs { display: flex; gap: 8px; padding-inline: 6px 8px; }
+  .wc {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: var(--wc-dot, color-mix(in srgb, var(--ink-3) 45%, transparent));
+    color: transparent;
+    transition: background-color var(--t-hover) var(--ease-out);
+  }
+  .wcs:hover .wc--close { background: #ff5f57; color: #4d0000; }
+  .wcs:hover .wc--min { background: #febc2e; color: #5a3a00; }
+  .wcs:hover .wc--max { background: #28c840; color: #003a00; }
+  .wc:active { filter: brightness(0.85); }
   .side__fill { flex: 1; }
 
   .ib {

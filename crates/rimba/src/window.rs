@@ -103,7 +103,7 @@ wrap_window_delegate! {
             }
         }
 
-        fn is_frameless(&self, _window: Option<&mut Window>) -> i32 { 0 }
+        fn is_frameless(&self, _window: Option<&mut Window>) -> i32 { 1 }
         fn can_resize(&self, _window: Option<&mut Window>) -> i32 { 1 }
         fn can_maximize(&self, _window: Option<&mut Window>) -> i32 { 1 }
         fn can_minimize(&self, _window: Option<&mut Window>) -> i32 { 1 }

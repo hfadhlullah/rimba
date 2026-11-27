@@ -92,7 +92,8 @@ try {
   check('K14 the title is "Settings" while Settings is open', nameOf(wid) === 'Settings', nameOf(wid));
   await bridge('settings.close'); await sleep(900);
   const frame = sh(`xprop -id ${wid} _NET_FRAME_EXTENTS 2>/dev/null || true`);
-  check('the window has the window manager\'s frame (_NET_FRAME_EXTENTS, not frameless)', /= \d+, \d+, (\d+), \d+/.test(frame) && !/= 0, 0, 0, 0/.test(frame), frame);
+  // Frameless again (Zen/Arc, 2026-11-27): no title bar from the window manager.
+  check('the window is frameless (no window manager title bar)', !/= \d+, \d+, [1-9]\d*, \d+/.test(frame), frame || 'no _NET_FRAME_EXTENTS');
 
   // ---- K10: twenty switches, five ways, no top-level window event
   await bridge('sidebar.pin', { on: '1' }); await sleep(1500);

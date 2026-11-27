@@ -1267,6 +1267,7 @@ pub fn layout() {
     }
     place_page();
     sync_corners();
+    sync_window_frame();
 }
 
 // ---- sidebar slide, animated here because an overlay view cannot be transparent:
@@ -1710,6 +1711,47 @@ pub fn with_page_browser(f: impl FnOnce(&mut Browser)) {
     if let Some(mut b) = browser {
         f(&mut b);
     }
+}
+
+pub fn toggle_maximize() {
+    with_window(|w| {
+        if w.is_maximized() == 1 {
+            w.restore();
+        } else {
+            w.maximize();
+        }
+    });
+}
+
+/// The frameless window's rounded corners and resize edges: a rounded shape and the corner
+/// pieces (panel.rs) while it is a normal window under a compositor; square and no edges when
+/// maximised or fullscreen.
+fn sync_window_frame() {
+    let st = with_ui(|ui| {
+        ui.window.as_ref().map(|w| {
+            (
+                w.clone(),
+                win_bounds(ui),
+                w.is_maximized() == 1 || w.is_fullscreen() == 1 || ui.fullscreen,
+                w.is_minimized() == 1,
+            )
+        })
+    });
+    let Some((w, b, full, min)) = st else { return };
+    let xid = w.window_handle();
+    let round = !full && crate::xsurface::composited();
+    let r = if round {
+        crate::panel::WINDOW_RADIUS
+    } else {
+        0
+    };
+    crate::platform::set_shape(&w, b.width, b.height, r, crate::platform::ALL_CORNERS, 0);
+    if round && !min {
+        crate::panel::show_window_corners((b.x, b.y, b.width, b.height), xid, surface_color());
+    } else {
+        crate::panel::hide_window_corners();
+    }
+    crate::xsurface::set_edges(xid, b.width, b.height, !full);
 }
 
 pub fn with_window(f: impl FnOnce(&mut Window)) {
