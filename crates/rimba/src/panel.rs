@@ -33,10 +33,12 @@ pub enum Kind {
     Sidebar,
     Settings,
     Box,
+    /// The page's right-click menu (`page_menu.rs`).
+    Menu,
 }
 
 /// The panels that can be drawn off-screen, in the order `RIMBA_PANELS=osr` turns them on.
-const ALL: [Kind; 8] = [
+const ALL: [Kind; 9] = [
     Kind::Toast,
     Kind::Hint,
     Kind::Flyer,
@@ -45,6 +47,7 @@ const ALL: [Kind; 8] = [
     Kind::Sidebar,
     Kind::Settings,
     Kind::Box,
+    Kind::Menu,
 ];
 
 /// Space around a panel for its shadow, in CSS pixels: `--sh-float` reaches 32 px to the sides
@@ -63,6 +66,7 @@ impl Kind {
             Kind::Sidebar => "sidebar",
             Kind::Settings => "settings",
             Kind::Box => "box",
+            Kind::Menu => "menu",
         }
     }
 
@@ -86,6 +90,7 @@ impl Kind {
             Kind::Sidebar => "Rimba sidebar",
             Kind::Settings => "Rimba Settings",
             Kind::Box => "Rimba Box",
+            Kind::Menu => "Rimba menu",
         }
     }
 
@@ -114,6 +119,8 @@ impl Kind {
             Kind::Hint => (16, LEFT_CORNERS),
             Kind::Flyer => (8, ALL_CORNERS),
             Kind::Zone | Kind::Cmd => (16, ALL_CORNERS),
+            // `--r-control`, the tab menu's corners.
+            Kind::Menu => (10, ALL_CORNERS),
             Kind::Sidebar => (if flat { 0 } else { 16 }, ALL_CORNERS),
             // The page card's corners round it (the corner windows above it).
             Kind::Settings | Kind::Box => (0, ALL_CORNERS),
@@ -127,7 +134,10 @@ impl Kind {
 
     /// Whether the panel takes the keyboard (and the input method).
     fn keys(self) -> bool {
-        matches!(self, Kind::Cmd | Kind::Sidebar | Kind::Settings | Kind::Box)
+        matches!(
+            self,
+            Kind::Cmd | Kind::Sidebar | Kind::Settings | Kind::Box | Kind::Menu
+        )
     }
 
     /// Whether the panel is a target for drags from other windows (a child window cannot be one:
@@ -148,7 +158,10 @@ impl Kind {
     /// unmanaged top-level window above every application and on every desktop). Drawn without
     /// alpha (an X child is not blended): stepped corners, no shadow, opaque.
     fn embedded(self) -> bool {
-        matches!(self, Kind::Sidebar | Kind::Cmd | Kind::Settings | Kind::Box)
+        matches!(
+            self,
+            Kind::Sidebar | Kind::Cmd | Kind::Settings | Kind::Box | Kind::Menu
+        )
     }
 
     /// Whether the panel moves with its window drawn once (the sidebar's slide).
@@ -801,10 +814,17 @@ pub fn raise(kind: Kind) {
 }
 
 /// The window's own children above the pages, bottom to top: the Box and Settings (where the
-/// page card is), the card's corners, the sidebar over them, the command bar over all.
+/// page card is), the card's corners, the sidebar over them, the command bar, the page menu over
+/// all.
 pub fn restack_embedded() {
     let all: Vec<Rc<Inner>> = PANELS.with(|p| p.borrow().clone());
-    for kind in [Kind::Box, Kind::Settings, Kind::Sidebar, Kind::Cmd] {
+    for kind in [
+        Kind::Box,
+        Kind::Settings,
+        Kind::Sidebar,
+        Kind::Cmd,
+        Kind::Menu,
+    ] {
         if let Some(i) = all.iter().find(|i| i.kind == kind && i.xid.get() != 0) {
             xsurface::raise(i.xid.get());
         }
@@ -1067,6 +1087,8 @@ pub fn x_event(ev: Ev) {
         if holder {
             crate::views::focus_page();
         }
+        // An open page menu closes on a click anywhere outside it.
+        crate::page_menu::close();
         return;
     }
     if let Ev::Destroyed { xid } = ev {
@@ -1310,6 +1332,8 @@ wrap_client! {
         fn render_handler(&self) -> Option<RenderHandler> { Some(PanelRender::new(self.kind)) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(PanelDisplay::new(self.kind)) }
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(PanelNoMenu::new()) }
+        // Settings asks for a folder (Rimba Vault's backup) with `run_file_dialog`.
+        fn dialog_handler(&self) -> Option<DialogHandler> { Some(crate::file_chooser::PageDialogHandler::new()) }
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
             match self.kind {
                 Kind::Cmd => Some(crate::views::CmdKeyboardHandler::new()),

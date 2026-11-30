@@ -437,6 +437,22 @@ fn dispatch(cmd: &str, query: &str) {
                 crate::settingsview::get();
             }
         }
+        "menu.pick" => {
+            if let Some(seq) = param(query, "seq").and_then(|v| v.parse().ok()) {
+                crate::page_menu::pick(
+                    seq,
+                    &param(query, "id").unwrap_or_default(),
+                    param(query, "copied").as_deref() == Some("1"),
+                );
+            }
+        }
+        "menu.size" => {
+            let n = |k| param(query, k).and_then(|v| v.parse().ok());
+            if let (Some(seq), Some(w), Some(h)) = (n("seq"), n("w"), n("h")) {
+                crate::page_menu::size(seq as u32, w, h);
+            }
+        }
+        "menu.close" => crate::page_menu::close(),
         "log" => eprintln!("[ui] {}", param(query, "msg").unwrap_or_default()),
         other => eprintln!("[bridge] unknown command: {other}"),
     }

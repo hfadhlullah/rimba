@@ -22,3 +22,5 @@ libc = "=0.2.191"
 rcgen = "=0.13.2"
 rimba-store = { path = "../rimba-store" }
 ts-rs.workspace = true
+# The desktop's file dialog through the XDG desktop portal (file_chooser.rs): blocking D-Bus calls.
+zbus = { version = "=5.19.0", default-features = false, features = ["async-io", "blocking-api"] }

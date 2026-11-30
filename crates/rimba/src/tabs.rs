@@ -795,6 +795,17 @@ pub fn on_favicon(tab: u32, data_url: String) {
 pub fn on_browser_created(tab: u32, browser: &Browser) {
     let xid = browser.host().map_or(0, |h| h.window_handle());
     let id = browser.identifier();
+    // A browser made with the page's client while the tab already has its page: an extra one
+    // (DevTools, should `on_before_dev_tools_popup` not have given it a client of its own), kept
+    // like a popup's and closed at quit, never the tab's page, or closing it would close the tab.
+    let extra = with_tabs(|t| {
+        t.tab(tab)
+            .is_some_and(|x| !x.creating && x.browser_id.is_some_and(|b| b != id))
+    });
+    if extra {
+        eprintln!("[tabs] tab {tab}: browser {id} is not its page (DevTools), kept apart");
+        return on_popup_browser_created(browser);
+    }
     let known = with_tabs(|t| {
         t.alive += 1;
         t.by_browser.insert(id, tab);
@@ -828,6 +839,14 @@ pub fn on_browser_created(tab: u32, browser: &Browser) {
 /// A tab's page browser is gone (`on_before_close`). Rimba closed it (a tab closed, a tab put
 /// to sleep, a quit), or the page closed itself (`window.close()`), which closes that tab only.
 pub fn on_browser_closed(tab: u32, browser_id: i32) {
+    // An extra browser made with the page's client (DevTools, `on_browser_created`).
+    if with_tabs(|t| {
+        t.popup_browsers
+            .iter()
+            .any(|b| b.identifier() == browser_id)
+    }) {
+        return on_popup_browser_closed(browser_id);
+    }
     let (kind, slept, closed_tab) = with_tabs(|t| {
         t.by_browser.remove(&browser_id);
         let count = t.list.len() + t.favtabs.len();

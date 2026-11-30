@@ -7,8 +7,9 @@
   import BoxPage from './lib/BoxPage.svelte';
   import SettingsPage from './lib/SettingsPage.svelte';
   import Flyer from './lib/Flyer.svelte';
+  import PageMenu from './lib/PageMenu.svelte';
 
-  // One bundle, eight overlay views: Rimba opens rimba://ui/index.html#sidebar, #dropzone, #cmdbar, #toast, #hint, #box, #settings or #flyer.
+  // One bundle, nine overlay views: Rimba opens rimba://ui/index.html#sidebar, #dropzone, #cmdbar, #toast, #hint, #box, #settings, #flyer or #menu.
   const route = location.hash.replace('#', '');
 </script>
 
@@ -26,6 +27,8 @@
   <SettingsPage />
 {:else if route === 'flyer'}
   <Flyer />
+{:else if route === 'menu'}
+  <PageMenu />
 {:else}
   <Sidebar />
 {/if}

@@ -207,6 +207,8 @@ pub fn create_overlay_windows() {
         let mut d = OverlayWindowDelegate::new(RefCell::new(Some(view)), kind);
         window_create_top_level(Some(&mut d));
     }
+    // The page's right-click menu exists only as a panel.
+    crate::panel::create(crate::panel::Kind::Menu);
 }
 
 /// Benchmark support: `--bench-sites=<file>` (one URL per line) opens every site after the

@@ -199,6 +199,15 @@ export type ImportScan = { browsers: Array<ImportBrowser>, };
 
 export type SettingsNote = { what: string, text: string, };
 
+export type MenuItem = { id: string, label: string, keys: string, enabled: boolean, 
+/**
+ * Text the menu page puts on the clipboard itself when the item is picked (Copy link
+ * address): Chromium's own copy shows a bubble Rimba's window cuts in half.
+ */
+copy: string, };
+
+export type MenuOpen = { seq: number, row: Array<MenuItem>, groups: Array<Array<MenuItem>>, };
+
 /** Event name to payload type. */
 export interface Events {
   'layout': Layout;
@@ -239,4 +248,6 @@ export interface Events {
   'settings.imports': ImportScan;
   'settings.note': SettingsNote;
   'vault.state': VaultState;
+  'menu.open': MenuOpen;
+  'menu.closed': Empty;
 }

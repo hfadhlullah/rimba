@@ -26,6 +26,7 @@
 //! settings.allow_add?host= | settings.allow_remove?host= | settings.scan | settings.import?browser=chrome|firefox
 //! settings.clear?what=history|cookies|cache
 //! ext.popup | log?msg=
+//! menu.pick?seq=&id=&copied=0|1 | menu.size?seq=&w=&h= | menu.close
 //! ```
 
 use serde::Serialize;
@@ -403,6 +404,28 @@ pub struct FindResult {
     pub active: i32,
 }
 
+/// One item of the page's right-click menu: `id` is what `menu.pick` sends back, `keys` the
+/// shortcut shown with it (empty: none).
+#[derive(Serialize, TS)]
+pub struct MenuItem {
+    pub id: String,
+    pub label: String,
+    pub keys: String,
+    pub enabled: bool,
+    /// Text the menu page puts on the clipboard itself when the item is picked (Copy link
+    /// address): Chromium's own copy shows a bubble Rimba's window cuts in half.
+    pub copy: String,
+}
+
+/// `menu.open`: the page menu for a right-click: the icon row (back, forward, reload, Save to
+/// Box) and the groups below it, in order. `seq` goes back with `menu.size` and `menu.pick`.
+#[derive(Serialize, TS)]
+pub struct MenuOpen {
+    pub seq: u32,
+    pub row: Vec<MenuItem>,
+    pub groups: Vec<Vec<MenuItem>>,
+}
+
 /// Every event name and its payload type, for `on()` in the interface.
 #[cfg(test)]
 const EVENTS: &[(&str, &str)] = &[
@@ -444,6 +467,8 @@ const EVENTS: &[(&str, &str)] = &[
     ("settings.imports", "ImportScan"),
     ("settings.note", "SettingsNote"),
     ("vault.state", "VaultState"),
+    ("menu.open", "MenuOpen"),
+    ("menu.closed", "Empty"),
 ];
 
 #[cfg(test)]
@@ -490,6 +515,8 @@ pub fn typescript() -> String {
         ImportBrowser::decl(),
         ImportScan::decl(),
         SettingsNote::decl(),
+        MenuItem::decl(),
+        MenuOpen::decl(),
     ] {
         out.push_str("export ");
         out.push_str(&decl);
