@@ -1056,6 +1056,7 @@ fn place_settings(ui: &Ui) {
     }
     if osr(crate::panel::Kind::Settings) {
         if !overlays_allowed(ui) {
+            eprintln!("[settings] dismissed by layout: overlays not allowed");
             crate::bridge::post_ui(|| {
                 crate::settingsview::dismiss();
             });
@@ -1095,6 +1096,7 @@ pub fn show_settings() -> bool {
             })
         });
         let Some((r, parent, b)) = shown else {
+            eprintln!("[settings] not shown: fullscreen, minimised or the window is off screen");
             return false;
         };
         panel::wake(Kind::Settings);
@@ -1105,6 +1107,7 @@ pub fn show_settings() -> bool {
             (b.x, b.y, b.width, b.height),
         ) {
             with_ui(|ui| ui.settings_open = false);
+            eprintln!("[settings] not shown: the panel has no browser or window");
             return false;
         }
         panel::raise(Kind::Settings);

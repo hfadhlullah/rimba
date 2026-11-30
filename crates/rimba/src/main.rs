@@ -51,6 +51,7 @@ fn main() {
         std::process::exit(ret.max(0));
     }
     assert_eq!(ret, -1, "cannot execute the browser process");
+    log_to_file();
 
     let data_dir = app::data_dir();
     let cache = data_dir.join("profile");
@@ -113,5 +114,33 @@ fn clear_stale_lock(profile: &std::path::Path) {
     eprintln!("[profile] removing a stale lock ({target})");
     for f in ["SingletonLock", "SingletonCookie", "SingletonSocket"] {
         let _ = std::fs::remove_file(profile.join(f));
+    }
+}
+
+/// Started from a launcher, Rimba's messages went nowhere: keep them in
+/// `~/.local/state/rimba/rimba.log` (the run before in `rimba.log.1`). A terminal keeps them.
+fn log_to_file() {
+    if unsafe { libc::isatty(2) } == 1 {
+        return;
+    }
+    let Some(base) = std::env::var_os("XDG_STATE_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/state")))
+    else {
+        return;
+    };
+    let dir = base.join("rimba");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join("rimba.log");
+    let _ = std::fs::rename(&path, dir.join("rimba.log.1"));
+    use std::os::unix::io::IntoRawFd;
+    if let Ok(f) = std::fs::File::create(&path) {
+        let fd = f.into_raw_fd();
+        unsafe {
+            libc::dup2(fd, 2);
+            libc::close(fd);
+        }
     }
 }

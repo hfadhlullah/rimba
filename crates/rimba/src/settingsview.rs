@@ -458,6 +458,7 @@ pub fn open() {
         views::with_ui(|ui| ui.settings_win.is_some() && ui.settings_view.is_some())
     };
     if !ready {
+        eprintln!("[settings] open: no Settings page yet");
         return;
     }
     // The Box, the command bar and Settings do not stack.
@@ -467,6 +468,7 @@ pub fn open() {
     get();
     views::emit_settings("settings.open", &messages::to_json(&Empty {}));
     if !views::show_settings() {
+        eprintln!("[settings] open: cannot be shown now");
         return;
     }
     LISTED.store(true, std::sync::atomic::Ordering::SeqCst);

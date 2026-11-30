@@ -309,6 +309,7 @@ fn dispatch(cmd: &str, query: &str) {
         "tab.activate" => {
             if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
                 if id == crate::settingsview::TAB_ID {
+                    eprintln!("[settings] tab row clicked");
                     crate::settingsview::open();
                 } else {
                     crate::tabs::activate(id);
