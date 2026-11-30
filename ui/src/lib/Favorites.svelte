@@ -300,7 +300,7 @@
       {:else}
         {@const f = c.f}
         {@const i = ordered.indexOf(f)}
-        <div class="fav" class:is-active={f.active} role="listitem" data-fav={f.id}>
+        <div class="fav" class:is-active={f.active} class:is-closed={!f.loaded && !f.active} role="listitem" data-fav={f.id}>
           <button
             class="fav__b"
             data-i={i}
@@ -390,6 +390,11 @@
   .fav.is-active .fav__b { background: var(--moss-tint); box-shadow: inset 0 0 0 1.5px var(--moss); }
   .fav__img { width: 22px; height: 22px; border-radius: 5px; object-fit: contain; pointer-events: none; }
   .fav__mark { display: grid; place-items: center; color: var(--c); pointer-events: none; }
+  /* A favorite whose page is not open: its icon grey and dimmer; hover or focus brings the colour back. */
+  .fav__img, .fav__mark { transition: filter var(--t-hover) var(--ease-out), opacity var(--t-hover) var(--ease-out); }
+  .fav.is-closed .fav__img, .fav.is-closed .fav__mark { filter: grayscale(1); opacity: 0.55; }
+  .fav.is-closed .fav__b:is(:hover, :focus-visible) .fav__img, .fav.is-closed .fav__b:is(:hover, :focus-visible) .fav__mark { filter: none; opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .fav__img, .fav__mark { transition: none; } }
   .fav__dot {
     position: absolute;
     bottom: 6px;
