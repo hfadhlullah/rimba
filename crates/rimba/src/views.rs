@@ -276,6 +276,9 @@ pub fn raise_flyer() {
 /// frame before a page has painted shows the panel's own colour, never the default light fill.
 const SURFACE_DARK: u32 = 0xFF21_3625;
 const SURFACE_LIGHT: u32 = 0xFFE7_F0E2;
+/// Monochrome's `--sidebar-solid`, dark and light (tokens.css).
+const SURFACE_DARK_MONO: u32 = 0xFF30_3030;
+const SURFACE_LIGHT_MONO: u32 = 0xFFED_EDED;
 
 thread_local! {
     /// Whether "system" resolves to dark (reported by the sidebar page).
@@ -289,7 +292,13 @@ pub fn surface_color() -> u32 {
         "light" => false,
         _ => SYSTEM_DARK.with(|d| d.get()),
     };
-    if dark { SURFACE_DARK } else { SURFACE_LIGHT }
+    let mono = crate::settingsview::palette() == "mono";
+    match (dark, mono) {
+        (true, false) => SURFACE_DARK,
+        (false, false) => SURFACE_LIGHT,
+        (true, true) => SURFACE_DARK_MONO,
+        (false, true) => SURFACE_LIGHT_MONO,
+    }
 }
 
 /// The theme resolved to dark or light (the sidebar page says which); every overlay window takes

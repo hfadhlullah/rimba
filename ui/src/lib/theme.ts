@@ -11,4 +11,14 @@ export function applyTheme(value: string): void {
   else delete root.dataset.theme;
 }
 
-on('settings.changed', (d) => applyTheme(d.theme));
+/** The colour: `mono` sets `<html data-palette="mono">`, Green (the default tokens) clears it. */
+export function applyPalette(value: string): void {
+  const root = document.documentElement;
+  if (value === 'mono') root.dataset.palette = 'mono';
+  else delete root.dataset.palette;
+}
+
+on('settings.changed', (d) => {
+  applyTheme(d.theme);
+  applyPalette(d.palette);
+});

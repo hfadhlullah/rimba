@@ -136,6 +136,8 @@ pub struct EngineInfo {
 #[serde(rename_all = "camelCase")]
 pub struct SettingsState {
     pub theme: String,
+    /// `green` or `mono`: the colour, in the light or dark the theme gives.
+    pub palette: String,
     pub search: String,
     pub adblock: bool,
     pub fav_in_bar: bool,

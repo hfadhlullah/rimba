@@ -117,7 +117,11 @@ export type FindResult = { count: number, active: number, };
 
 export type EngineInfo = { id: string, name: string, };
 
-export type SettingsState = { theme: string, search: string, adblock: boolean, favInBar: boolean, 
+export type SettingsState = { theme: string, 
+/**
+ * `green` or `mono`: the colour, in the light or dark the theme gives.
+ */
+palette: string, search: string, adblock: boolean, favInBar: boolean, 
 /**
  * Minutes in the background before a tab sleeps; 0 is never.
  */

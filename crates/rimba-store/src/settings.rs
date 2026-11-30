@@ -8,7 +8,7 @@ use rusqlite::params;
 pub const ENGINES: [&str; 4] = ["duckduckgo", "google", "brave", "startpage"];
 
 /// Every setting key.
-pub const KEYS: [&str; 11] = [
+pub const KEYS: [&str; 12] = [
     "theme",
     "search",
     "adblock",
@@ -20,12 +20,15 @@ pub const KEYS: [&str; 11] = [
     "throw_to",
     "list_easylist",
     "list_easyprivacy",
+    "palette",
 ];
 
 /// Is `value` allowed for `key`?
 pub fn valid(key: &str, value: &str) -> bool {
     match key {
         "theme" => matches!(value, "system" | "light" | "dark"),
+        // The colour: Rimba's green, or monochrome (each in light and dark).
+        "palette" => matches!(value, "green" | "mono"),
         "search" => ENGINES.contains(&value),
         "adblock" | "fav_in_bar" => matches!(value, "0" | "1"),
         // Minutes in the background before a tab sleeps; 0 is never.
@@ -50,6 +53,7 @@ pub fn valid(key: &str, value: &str) -> bool {
 pub fn default_of(key: &str) -> &'static str {
     match key {
         "theme" => "system",
+        "palette" => "green",
         "search" => "duckduckgo",
         "sleep_min" => "15",
         "reveal" => "instant",

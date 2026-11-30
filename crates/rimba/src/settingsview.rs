@@ -39,6 +39,7 @@ pub const ENGINES: [(&str, &str, &str); 4] = [
 #[derive(Clone)]
 struct State {
     theme: String,
+    palette: String,
     search: String,
     adblock: bool,
     fav_in_bar: bool,
@@ -54,6 +55,7 @@ struct State {
 
 static STATE: Mutex<State> = Mutex::new(State {
     theme: String::new(),
+    palette: String::new(),
     search: String::new(),
     adblock: true,
     fav_in_bar: true,
@@ -72,6 +74,9 @@ fn state() -> State {
     // Before `load` (and without a database) the defaults apply.
     if s.theme.is_empty() {
         s.theme = "system".into();
+    }
+    if s.palette.is_empty() {
+        s.palette = "green".into();
     }
     if s.search.is_empty() {
         s.search = "duckduckgo".into();
@@ -96,6 +101,7 @@ pub fn load() {
     for (k, v) in all {
         match k.as_str() {
             "theme" => st.theme = v,
+            "palette" => st.palette = v,
             "search" => st.search = v,
             "adblock" => st.adblock = v == "1",
             "fav_in_bar" => st.fav_in_bar = v == "1",
@@ -126,6 +132,11 @@ pub fn load() {
 
 pub fn theme() -> String {
     state().theme
+}
+
+/// `green` or `mono`.
+pub fn palette() -> String {
+    state().palette
 }
 
 /// Minutes a tab may stay in the background before it sleeps (0: never).
@@ -279,6 +290,7 @@ fn state_json() -> String {
     let st = state();
     messages::to_json(&SettingsState {
         theme: st.theme,
+        palette: st.palette,
         search: st.search,
         adblock: st.adblock,
         fav_in_bar: st.fav_in_bar,
@@ -352,6 +364,7 @@ pub fn set(key: &str, value: &str) {
         let mut st = STATE.lock().unwrap();
         match key {
             "theme" => st.theme = value.into(),
+            "palette" => st.palette = value.into(),
             "search" => st.search = value.into(),
             "adblock" => st.adblock = value == "1",
             "fav_in_bar" => st.fav_in_bar = value == "1",
@@ -374,6 +387,10 @@ pub fn set(key: &str, value: &str) {
     }
     if key == "theme" {
         apply_web_theme();
+    }
+    if key == "palette" {
+        // The windows' own background (seen before a view paints) takes the new colour.
+        views::apply_surface();
     }
     emit_all();
 }

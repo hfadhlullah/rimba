@@ -98,11 +98,19 @@ const FORBIDDEN_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Not avai
 /// frame. `system` leaves it as it is (the tokens follow the system).
 fn with_theme(bytes: Vec<u8>) -> Vec<u8> {
     let theme = crate::settingsview::theme();
-    if theme != "light" && theme != "dark" {
+    let mut attrs = String::new();
+    if theme == "light" || theme == "dark" {
+        attrs.push_str(&format!(" data-theme=\"{theme}\""));
+    }
+    // Monochrome is painted from the first frame too (Green is the tokens' default).
+    if crate::settingsview::palette() == "mono" {
+        attrs.push_str(" data-palette=\"mono\"");
+    }
+    if attrs.is_empty() {
         return bytes;
     }
     String::from_utf8_lossy(&bytes)
-        .replacen("<html", &format!("<html data-theme=\"{theme}\""), 1)
+        .replacen("<html", &format!("<html{attrs}"), 1)
         .into_bytes()
 }
 

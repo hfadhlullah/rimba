@@ -17,7 +17,9 @@ pub fn data_dir() -> PathBuf {
 /// What an empty session opens: nothing (the new-tab state, with the command bar), unless
 /// `RIMBA_START_URL` names a page (the checks in tools/e2e use it).
 pub fn default_url() -> Option<String> {
-    std::env::var("RIMBA_START_URL").ok().filter(|u| !u.trim().is_empty())
+    std::env::var("RIMBA_START_URL")
+        .ok()
+        .filter(|u| !u.trim().is_empty())
 }
 
 /// A URL given on the command line: the first non-switch argument.

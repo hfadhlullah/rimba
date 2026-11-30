@@ -19,6 +19,7 @@
   // The user agent gives the major version only (the rest reads 0.0.0).
   const ENGINE = /Chrome\/(\d+)/.exec(navigator.userAgent)?.[1] ?? '';
   const THEMES: [string, string][] = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']];
+  const PALETTES: [string, string][] = [['green', 'Green'], ['mono', 'Monochrome']];
   const REVEALS: [string, string][] = [['instant', 'Instant'], ['short', 'Short'], ['relaxed', 'Relaxed']];
   const SLEEPS: [string, string][] = [['0', 'Never'], ['5', '5 min'], ['15', '15 min'], ['30', '30 min'], ['60', '1 hour']];
   const COUNTS: [string, string][] = [['6', '6'], ['9', '9']];
@@ -38,6 +39,7 @@
 
   let section = $state<(typeof SECTIONS)[number][0]>('appearance');
   let theme = $state('system');
+  let palette = $state('green');
   let search = $state('duckduckgo');
   let adblock = $state(true);
   let favInBar = $state(true);
@@ -136,6 +138,7 @@
     const offs = [
       on('settings.changed', (d) => {
         theme = d.theme;
+        palette = d.palette;
         search = d.search;
         adblock = d.adblock;
         favInBar = d.favInBar;
@@ -208,6 +211,7 @@
 
       {#if section === 'appearance'}
         <div class="set__row"><div class="set__l"><span class="set__label" id="lTheme">Theme</span></div><div class="set__c">{@render segment('Theme', 'lTheme', THEMES, theme, 'data-theme-id', 'theme')}</div></div>
+        <div class="set__row"><div class="set__l"><span class="set__label" id="lPalette">Colour</span></div><div class="set__c">{@render segment('Colour', 'lPalette', PALETTES, palette, 'data-palette-id', 'palette')}</div></div>
         <div class="set__row"><div class="set__l"><span class="set__label" id="lReveal">Sidebar reveal</span></div><div class="set__c">{@render segment('Sidebar reveal', 'lReveal', REVEALS, reveal, 'data-reveal', 'reveal')}</div></div>
         <div class="set__row"><div class="set__l"><span class="set__label" id="lPin">Start with sidebar pinned</span></div><div class="set__c">{@render toggle('lPin', startPinned, 'start_pinned')}</div></div>
         <div class="set__row"><div class="set__l"><span class="set__label" id="lShelf">Shelf collapsed by default</span></div><div class="set__c">{@render toggle('lShelf', shelfCollapsed, 'shelf_collapsed')}</div></div>

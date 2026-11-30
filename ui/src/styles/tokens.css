@@ -236,6 +236,152 @@
   --selection: oklch(42% 0.08 138);
 }
 
+/* Monochrome (Settings → Appearance → Colour): the same steps with the hue taken out; the
+   accent is near-black in light and near-white in dark. Site colours and the close dot keep
+   theirs. Generated from the blocks above: keep them in step. */
+:root[data-palette="mono"], :root[data-palette="mono"][data-theme="light"] {
+  --desk: oklch(88% 0 0);
+  --desk-2: oklch(81% 0 0);
+  --frame: oklch(95.5% 0 0);
+  --frame-ink: oklch(32% 0 0);
+  --frame-line: oklch(86% 0 0);
+  --wc-hover: oklch(89% 0 0);
+  --glass: oklch(94.5% 0 0 / 0.80);
+  --sidebar-solid: oklch(94.5% 0 0);
+  --glass-sheen: oklch(100% 0 0 / 0.30);
+  --glass-strong: oklch(96% 0 0 / 0.96);
+  --bar-solid: oklch(96% 0 0);
+  --drop-over: oklch(90% 0 0 / 0.72);
+  --glass-edge: oklch(100% 0 0 / 0.70);
+  --glass-line: oklch(82% 0 0 / 0.9);
+  --ink: oklch(23% 0 0);
+  --ink-2: oklch(42% 0 0);
+  --ink-3: oklch(54% 0 0);
+  --line: oklch(85% 0 0);
+  --control-line: oklch(60% 0 0);
+  --well: oklch(89.5% 0 0);
+  --well-2: oklch(86% 0 0);
+  --chip: oklch(98.5% 0 0);
+  --skeleton: oklch(92% 0 0);
+  --moss: oklch(26% 0 0);
+  --on-moss: oklch(98% 0 0);
+  --moss-tint: oklch(89% 0 0);
+  --lift-shadow: 0 2px 6px oklch(40% 0 0 / 0.16), 0 22px 44px -14px oklch(42% 0 0 / 0.42);
+  --moss-glow: oklch(45% 0 0 / 0.35);
+  --moss-ink: oklch(28% 0 0);
+  --focus: oklch(30% 0 0);
+  --sh-small: 0 1px 2px oklch(28% 0 0 / 0.10);
+  --sh-card: 0 1px 2px oklch(28% 0 0 / 0.08), 0 2px 8px -2px oklch(28% 0 0 / 0.08);
+  --sh-float: 0 1px 2px oklch(28% 0 0 / 0.10), 0 18px 40px -12px oklch(28% 0 0 / 0.28);
+  --sh-edge: 14px 0 28px -10px oklch(28% 0 0 / 0.22);
+  --sh-window: 0 2px 6px oklch(25% 0 0 / 0.16), 0 30px 70px -20px oklch(25% 0 0 / 0.40);
+  --img-line: oklch(20% 0 0 / 0.08);
+  --scrim: oklch(25% 0 0 / 0.18);
+  --box-bg: oklch(96% 0 0);
+  --toast-bg: oklch(26% 0 0);
+  --toast-ink: oklch(95% 0 0);
+  --toast-act: oklch(92% 0 0);
+  --proto-ink: oklch(27% 0 0);
+  --proto-ink-2: oklch(34% 0 0);
+  --selection: oklch(86% 0 0);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="mono"]:not([data-theme="light"]) {
+    --desk: oklch(33% 0 0);
+    --desk-2: oklch(26% 0 0);
+    --frame: oklch(25% 0 0);
+    --frame-ink: oklch(88% 0 0);
+    --frame-line: oklch(32% 0 0);
+    --wc-hover: oklch(33% 0 0);
+    --glass: oklch(31% 0 0 / 0.88);
+    --sidebar-solid: oklch(31% 0 0);
+    --glass-sheen: oklch(100% 0 0 / 0.05);
+    --glass-strong: oklch(29% 0 0 / 0.97);
+    --bar-solid: oklch(29% 0 0);
+    --drop-over: oklch(36% 0 0 / 0.82);
+    --glass-edge: oklch(100% 0 0 / 0.16);
+    --glass-line: oklch(42% 0 0 / 0.85);
+    --ink: oklch(94% 0 0);
+    --ink-2: oklch(79% 0 0);
+    --ink-3: oklch(69% 0 0);
+    --line: oklch(38% 0 0);
+    --control-line: oklch(54% 0 0);
+    --well: oklch(34% 0 0);
+    --well-2: oklch(38% 0 0);
+    --chip: oklch(38% 0 0);
+    --skeleton: oklch(29% 0 0);
+    --lift-shadow: 0 2px 6px oklch(8% 0 0 / 0.4), 0 24px 48px -14px oklch(30% 0 0 / 0.65);
+    --moss-glow: oklch(85% 0 0 / 0.3);
+    --moss: oklch(90% 0 0);
+    --on-moss: oklch(20% 0 0);
+    --moss-tint: oklch(36% 0 0);
+    --moss-ink: oklch(92% 0 0);
+    --focus: oklch(88% 0 0);
+    --sh-small: inset 0 0 0 1px oklch(100% 0 0 / 0.06);
+    --sh-card: inset 0 0 0 1px oklch(100% 0 0 / 0.07);
+    --sh-float: inset 0 1px 0 oklch(100% 0 0 / 0.08), 0 24px 48px -16px oklch(6% 0 0 / 0.75);
+    --sh-edge: 14px 0 28px -10px oklch(8% 0 0 / 0.6);
+    --sh-window: inset 0 0 0 1px oklch(40% 0 0 / 0.6), 0 30px 70px -20px oklch(5% 0 0 / 0.8);
+    --img-line: oklch(100% 0 0 / 0.10);
+    --scrim: oklch(8% 0 0 / 0.45);
+    --box-bg: oklch(23.5% 0 0);
+    --toast-bg: oklch(90% 0 0);
+    --toast-ink: oklch(22% 0 0);
+    --toast-act: oklch(30% 0 0);
+    --proto-ink: oklch(88% 0 0);
+    --proto-ink-2: oklch(80% 0 0);
+    --selection: oklch(42% 0 0);
+  }
+}
+
+:root[data-palette="mono"][data-theme="dark"] {
+  --desk: oklch(33% 0 0);
+  --desk-2: oklch(26% 0 0);
+  --frame: oklch(25% 0 0);
+  --frame-ink: oklch(88% 0 0);
+  --frame-line: oklch(32% 0 0);
+  --wc-hover: oklch(33% 0 0);
+  --glass: oklch(31% 0 0 / 0.88);
+  --sidebar-solid: oklch(31% 0 0);
+  --glass-sheen: oklch(100% 0 0 / 0.05);
+  --glass-strong: oklch(29% 0 0 / 0.97);
+  --bar-solid: oklch(29% 0 0);
+  --drop-over: oklch(36% 0 0 / 0.82);
+  --glass-edge: oklch(100% 0 0 / 0.16);
+  --glass-line: oklch(42% 0 0 / 0.85);
+  --ink: oklch(94% 0 0);
+  --ink-2: oklch(79% 0 0);
+  --ink-3: oklch(69% 0 0);
+  --line: oklch(38% 0 0);
+  --control-line: oklch(54% 0 0);
+  --well: oklch(34% 0 0);
+  --well-2: oklch(38% 0 0);
+  --chip: oklch(38% 0 0);
+  --skeleton: oklch(29% 0 0);
+  --lift-shadow: 0 2px 6px oklch(8% 0 0 / 0.4), 0 24px 48px -14px oklch(30% 0 0 / 0.65);
+  --moss-glow: oklch(85% 0 0 / 0.3);
+  --moss: oklch(90% 0 0);
+  --on-moss: oklch(20% 0 0);
+  --moss-tint: oklch(36% 0 0);
+  --moss-ink: oklch(92% 0 0);
+  --focus: oklch(88% 0 0);
+  --sh-small: inset 0 0 0 1px oklch(100% 0 0 / 0.06);
+  --sh-card: inset 0 0 0 1px oklch(100% 0 0 / 0.07);
+  --sh-float: inset 0 1px 0 oklch(100% 0 0 / 0.08), 0 24px 48px -16px oklch(6% 0 0 / 0.75);
+  --sh-edge: 14px 0 28px -10px oklch(8% 0 0 / 0.6);
+  --sh-window: inset 0 0 0 1px oklch(40% 0 0 / 0.6), 0 30px 70px -20px oklch(5% 0 0 / 0.8);
+  --img-line: oklch(100% 0 0 / 0.10);
+  --scrim: oklch(8% 0 0 / 0.45);
+  --box-bg: oklch(23.5% 0 0);
+  --toast-bg: oklch(90% 0 0);
+  --toast-ink: oklch(22% 0 0);
+  --toast-act: oklch(30% 0 0);
+  --proto-ink: oklch(88% 0 0);
+  --proto-ink-2: oklch(80% 0 0);
+  --selection: oklch(42% 0 0);
+}
+
 :root[data-theme="dark"] .i-sun { display: block; }
 :root[data-theme="dark"] .i-moon { display: none; }
 @media (prefers-color-scheme: dark) {
