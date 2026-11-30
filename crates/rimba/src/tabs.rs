@@ -950,6 +950,15 @@ pub fn on_main_window_created(window: Window) {
 pub fn on_main_window_destroyed() {
     eprintln!("[tabs] window closed: quitting");
     crate::vault_server::stop();
+    // The window is gone and the session saved: a Rimba with no window must never stay (it holds
+    // the profile, so the next start could not open). Anything still open after 8 s is cut short.
+    let _ = std::thread::Builder::new()
+        .name("quit-guard".into())
+        .spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(8));
+            eprintln!("[tabs] still running 8 s after the window closed: exiting");
+            unsafe { libc::_exit(0) }
+        });
     with_tabs(|t| t.window = None);
     views::close_overlays();
     quit_message_loop();

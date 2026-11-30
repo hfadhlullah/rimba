@@ -2901,6 +2901,34 @@ pub fn create_page_browser(url: &str, tab: u32, show: bool) -> bool {
     ) == 1
 }
 
+/// A Chrome-style browser at `url` in a 1 px child of Rimba's window, outside its visible area
+/// (Rimba Vault's helper page: it lends its extension APIs and is never seen). Being a child of
+/// the window, it goes with the window at quit like a tab's page. False when there is no window.
+pub fn create_hidden_child(url: &str, client: &mut Client) -> bool {
+    let parent = with_ui(|ui| host_xid(ui));
+    if parent == 0 {
+        return false;
+    }
+    let r = Rect {
+        x: -200,
+        y: -200,
+        width: 1,
+        height: 1,
+    };
+    let info = WindowInfo {
+        runtime_style: RuntimeStyle::CHROME,
+        ..WindowInfo::default().set_as_child(parent, &r)
+    };
+    browser_host_create_browser(
+        Some(&info),
+        Some(client),
+        Some(&CefString::from(url)),
+        Some(&BrowserSettings::default()),
+        None,
+        None,
+    ) == 1
+}
+
 /// A Chrome-style view that does not report to the sidebar (the extension popup).
 /// A Chrome-style view at `url` with its own client (an extension popup's).
 pub fn create_view_with(url: &str, client: &mut Client) -> Option<BrowserView> {
@@ -3042,6 +3070,7 @@ pub fn close_overlays() {
         )
     });
     crate::panel::close_all();
+    crate::extensions::close_windows();
     for w in [a, b, c, d, e, f, g, h].into_iter().flatten() {
         w.close();
     }

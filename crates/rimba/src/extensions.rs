@@ -435,6 +435,8 @@ const JS_WRAP: &str = "const U=v=>(v&&v.__json__)?JSON.parse(v.value):v;const W=
 
 #[derive(Default)]
 struct Helper {
+    /// The helper page was asked for (its browser comes in `on_after_created`).
+    made: bool,
     window: Option<Window>,
     browser: Option<Browser>,
     loaded: bool,
@@ -466,23 +468,38 @@ fn in_vault(code: String) {
     let make = HELPER.with(|h| {
         let mut h = h.borrow_mut();
         h.queue.push(code);
-        h.window.is_none()
+        !h.made
     });
     if make {
         let url = format!("chrome-extension://{VAULT_ID}/sidepanel-disabled.html");
         let mut client = HelperClient::new();
-        let Some(view) = crate::views::create_view_with(&url, &mut client) else {
-            return;
-        };
-        let mut delegate = HelperWindowDelegate::new(RefCell::new(Some(view)));
-        window_create_top_level(Some(&mut delegate));
+        // A hidden child of Rimba's window (not a window of its own: a never-shown top-level
+        // window could not be closed, and the engine waited for it at quit).
+        if crate::views::create_hidden_child(&url, &mut client) {
+            HELPER.with(|h| h.borrow_mut().made = true);
+        }
+    }
+}
+
+/// Rimba quits: the vault's popup window and the hidden helper window go too (the engine waits
+/// for every window before it ends, and these are not tabs or panels).
+pub fn close_windows() {
+    close_helper();
+    let popup = POPUP.with(|p| p.borrow_mut().window.take());
+    if let Some(w) = popup {
+        w.close();
     }
 }
 
 /// Settings closed: the helper goes.
 pub fn close_helper() {
-    let w = HELPER.with(|h| std::mem::take(&mut *h.borrow_mut()).window);
-    if let Some(w) = w {
+    let h = HELPER.with(|h| std::mem::take(&mut *h.borrow_mut()));
+    // Its window was never shown: closing only the window leaves the page's browser open (and
+    // the engine then waits for it at quit). Close the browser itself first, then the window.
+    if let Some(host) = h.browser.and_then(|b| b.host()) {
+        host.close_browser(1);
+    }
+    if let Some(w) = h.window {
         w.close();
     }
 }
@@ -566,39 +583,11 @@ fn take_popup_route() -> String {
     POPUP_ROUTE.with(|r| std::mem::take(&mut *r.borrow_mut()))
 }
 
-wrap_window_delegate! {
-    struct HelperWindowDelegate {
-        view: RefCell<Option<BrowserView>>,
-    }
-
-    impl ViewDelegate {}
-
-    impl PanelDelegate {}
-
-    impl WindowDelegate {
-        fn on_window_created(&self, window: Option<&mut Window>) {
-            let Some(window) = window else { return };
-            window.set_to_fill_layout();
-            if let Some(view) = self.view.borrow().as_ref() {
-                window.add_child_view(Some(&mut View::from(view)));
-            }
-            // Never shown: the page only lends its extension APIs.
-            HELPER.with(|h| h.borrow_mut().window = Some(window.clone()));
-        }
-
-        fn on_window_destroyed(&self, _window: Option<&mut Window>) {
-            *self.view.borrow_mut() = None;
-        }
-
-        fn is_frameless(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn window_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::CHROME }
-    }
-}
-
 wrap_life_span_handler! {
     struct HelperLife;
 
     impl LifeSpanHandler {
+
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             if let Some(b) = browser {
                 HELPER.with(|h| h.borrow_mut().browser = Some(b.clone()));
