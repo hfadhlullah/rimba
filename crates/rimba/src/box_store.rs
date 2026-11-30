@@ -561,7 +561,9 @@ wrap_urlrequest_client! {
 
 fn head_ended(body: &[u8]) -> bool {
     let tail = body.len().saturating_sub(64 * 1024 + 8);
-    body[tail..].windows(7).any(|w| w.eq_ignore_ascii_case(b"</head>"))
+    body[tail..]
+        .windows(7)
+        .any(|w| w.eq_ignore_ascii_case(b"</head>"))
 }
 
 fn fetch_preview(tab: u32, url: &str, item: BoxItem) {
@@ -589,7 +591,9 @@ fn fetch_preview(tab: u32, url: &str, item: BoxItem) {
     });
     PREVIEWS.with(|p| p.borrow_mut().insert(token, state));
     crate::bridge::post_ui_delayed(PREVIEW_WAIT_MS, move || {
-        let Some(late) = PREVIEWS.with(|p| p.borrow_mut().remove(&token)) else { return };
+        let Some(late) = PREVIEWS.with(|p| p.borrow_mut().remove(&token)) else {
+            return;
+        };
         let req = late.borrow_mut().req.take();
         if !late.borrow().done {
             eprintln!("[box] no page picture in time");
@@ -634,8 +638,8 @@ fn preview_done(state: &std::rc::Rc<RefCell<Preview>>) {
         }
         st.done = true;
         let base = st.item.url.clone();
-        let src = page_picture(&String::from_utf8_lossy(&st.body), &base)
-            .or_else(|| drag_picture(&base));
+        let src =
+            page_picture(&String::from_utf8_lossy(&st.body), &base).or_else(|| drag_picture(&base));
         st.body = Vec::new();
         (st.tab, st.item.clone(), src)
     };
@@ -648,7 +652,12 @@ fn preview_done(state: &std::rc::Rc<RefCell<Preview>>) {
 /// The og:image (else twitter:image) of a page's HTML, made absolute against `base`.
 fn page_picture(html: &str, base: &str) -> Option<String> {
     let lower = html.to_ascii_lowercase();
-    for key in ["og:image:secure_url", "og:image", "og:image:url", "twitter:image"] {
+    for key in [
+        "og:image:secure_url",
+        "og:image",
+        "og:image:url",
+        "twitter:image",
+    ] {
         let mut from = 0;
         while let Some(at) = lower[from..].find("<meta") {
             let start = from + at;
@@ -691,7 +700,9 @@ fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
                 Some(&tag[off + 1..off + 1 + close])
             }
             _ => {
-                let close = v.find(|c: char| c.is_ascii_whitespace() || c == '/').unwrap_or(v.len());
+                let close = v
+                    .find(|c: char| c.is_ascii_whitespace() || c == '/')
+                    .unwrap_or(v.len());
                 Some(&tag[off..off + close])
             }
         };
@@ -1584,12 +1595,24 @@ mod picture_tests {
     #[test]
     fn reads_og_image() {
         let h = r#"<head><meta property="og:image" content="https://i.redd.it/a.jpg?x=1&amp;y=2"></head>"#;
-        assert_eq!(page_picture(h, "https://www.reddit.com/r/x").as_deref(), Some("https://i.redd.it/a.jpg?x=1&y=2"));
+        assert_eq!(
+            page_picture(h, "https://www.reddit.com/r/x").as_deref(),
+            Some("https://i.redd.it/a.jpg?x=1&y=2")
+        );
         let h = "<meta content='/img/p.png' name='twitter:image'>";
-        assert_eq!(page_picture(h, "https://e.com/a/b").as_deref(), Some("https://e.com/img/p.png"));
+        assert_eq!(
+            page_picture(h, "https://e.com/a/b").as_deref(),
+            Some("https://e.com/img/p.png")
+        );
         let h = r#"<meta property="og:image" content="//cdn.e.com/p.png">"#;
-        assert_eq!(page_picture(h, "https://e.com/").as_deref(), Some("https://cdn.e.com/p.png"));
-        assert_eq!(page_picture("<meta name=description content=x>", "https://e.com/"), None);
+        assert_eq!(
+            page_picture(h, "https://e.com/").as_deref(),
+            Some("https://cdn.e.com/p.png")
+        );
+        assert_eq!(
+            page_picture("<meta name=description content=x>", "https://e.com/"),
+            None
+        );
     }
 }
 

@@ -95,11 +95,12 @@ pub fn drag_started_in_page(said: &str) {
     };
     crate::box_store::set_drag_picture(link.trim(), pic);
     let link = link.trim();
-    let link = if (link.starts_with("https://") || link.starts_with("http://")) && link.len() <= 8192 {
-        link.to_string()
-    } else {
-        String::new()
-    };
+    let link =
+        if (link.starts_with("https://") || link.starts_with("http://")) && link.len() <= 8192 {
+            link.to_string()
+        } else {
+            String::new()
+        };
     DRAG_LINK.with(|l| *l.borrow_mut() = link);
     crate::views::set_drop_visible(true);
 }

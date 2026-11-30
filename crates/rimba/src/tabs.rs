@@ -437,7 +437,12 @@ pub fn fav_tab(fav: u32) -> Option<u32> {
 
 /// The address favorite `fav`'s loaded page is at now.
 pub fn fav_tab_url(fav: u32) -> Option<String> {
-    with_tabs(|t| t.favtabs.iter().find(|x| x.fav == Some(fav)).map(|x| x.url.clone()))
+    with_tabs(|t| {
+        t.favtabs
+            .iter()
+            .find(|x| x.fav == Some(fav))
+            .map(|x| x.url.clone())
+    })
 }
 
 /// Open favorite `fav` at `url` as its own tab (outside the list) and show it.

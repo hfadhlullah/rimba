@@ -129,7 +129,9 @@ fn log_to_file() {
     }
     let Some(base) = std::env::var_os("XDG_STATE_HOME")
         .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/state")))
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/state"))
+        })
     else {
         return;
     };
@@ -144,7 +146,11 @@ fn log_to_file() {
         let _ = std::fs::rename(&path, dir.join("rimba.log.1"));
     }
     use std::os::unix::io::IntoRawFd;
-    if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+    if let Ok(f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
         let fd = f.into_raw_fd();
         unsafe {
             libc::dup2(fd, 2);
