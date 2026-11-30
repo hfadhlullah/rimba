@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { on, send } from './bridge';
+  import RimbaMark from './RimbaMark.svelte';
   import type { CollectionInfo, EngineInfo, ImportBrowser } from './messages';
 
   // The Settings page (DESIGN.md "Settings"), the concept's page: a section list on the left
@@ -12,8 +13,11 @@
     ['adblock', 'Ad blocking'],
     ['search', 'Search and Box'],
     ['privacy', 'Privacy'],
-    ['memory', 'Memory']
+    ['memory', 'Memory'],
+    ['about', 'About']
   ] as const;
+  // The user agent gives the major version only (the rest reads 0.0.0).
+  const ENGINE = /Chrome\/(\d+)/.exec(navigator.userAgent)?.[1] ?? '';
   const THEMES: [string, string][] = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']];
   const REVEALS: [string, string][] = [['instant', 'Instant'], ['short', 'Short'], ['relaxed', 'Relaxed']];
   const SLEEPS: [string, string][] = [['0', 'Never'], ['5', '5 min'], ['15', '15 min'], ['30', '30 min'], ['60', '1 hour']];
@@ -273,6 +277,13 @@
         <dl class="keys">
           {#each KEYS as [k, what] (k)}<div><dt><kbd>{k}</kbd></dt><dd>{what}</dd></div>{/each}
         </dl>
+      {:else if section === 'about'}
+        <div class="about">
+          <RimbaMark size={72} />
+          <div class="about__name"><span class="about__word">Rimba</span><span class="about__sub">Browser</span></div>
+        </div>
+        <div class="set__row"><div class="set__l"><span class="set__label">Version</span></div><div class="set__c"><span class="set__num" data-version>{__RIMBA_VERSION__}</span></div></div>
+        <div class="set__row"><div class="set__l"><span class="set__label">Engine</span></div><div class="set__c"><span class="set__num">Chromium {ENGINE}</span></div></div>
       {:else}
         <div class="set__row set__row--col"><div class="set__l"><span class="set__label" id="lSleep">Put inactive tabs to sleep</span><span class="set__hint">A tab you have not looked at for this long frees its memory and reloads when you open it.</span></div><div class="set__c">{@render segment('Put inactive tabs to sleep', 'lSleep', SLEEPS, String(sleepMin), 'data-sleep', 'sleep_min')}</div></div>
       {/if}
@@ -296,6 +307,10 @@
   .set__main h1 { margin: 0 0 var(--s-5); font-family: var(--font-display); font-weight: var(--w-regular); font-size: 2.25rem; line-height: 1; letter-spacing: -0.01em; }
   .set__h2 { margin: var(--s-6) 0 var(--s-2); font-size: var(--text-ui); font-weight: var(--w-bold); color: var(--ink); }
   .set__h2--first { margin-top: 0; }
+  .about { display: flex; align-items: center; gap: var(--s-4); padding-block: var(--s-2) var(--s-5); border-bottom: 1px solid var(--line); }
+  .about__name { display: flex; flex-direction: column; gap: 6px; }
+  .about__word { font-size: 2rem; line-height: 1; font-weight: 700; letter-spacing: -0.02em; color: var(--ink); }
+  .about__sub { font-size: 0.75rem; letter-spacing: 0.32em; text-transform: uppercase; color: var(--ink-3); }
   .set__row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-5); min-height: 56px; padding-block: var(--s-2); border-bottom: 1px solid var(--line); }
   .set__row--col { flex-direction: column; align-items: flex-start; padding-block: var(--s-4); }
   .set__l { display: grid; gap: 2px; min-width: 0; }

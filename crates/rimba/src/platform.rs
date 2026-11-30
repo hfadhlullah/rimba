@@ -605,6 +605,58 @@ mod edges {
         set_state(window, &["SKIP_TASKBAR", "SKIP_PAGER"], skip);
     }
 
+    /// The window's icon (`_NET_WM_ICON`, the taskbar and Alt+Tab when no launcher entry
+    /// matches): Rimba's mark at 16 to 128 px, made by `assets/icons` (width, height, ARGB).
+    pub fn set_icon(window: &Window) {
+        static ICON: &[u8] = include_bytes!("../../../assets/icons/wm-icon.bin");
+        let xid = window.window_handle();
+        let Ok(xlib) = Xlib::open() else { return };
+        if xid == 0 || open_conn(&xlib).is_none() {
+            return;
+        }
+        // Format 32 property data is an array of C longs.
+        let data: Vec<std::os::raw::c_ulong> = ICON
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]) as std::os::raw::c_ulong)
+            .collect();
+        let _kick = Kick;
+        let Ok(guard) = CONN.lock() else { return };
+        let Some(conn) = guard.as_ref() else { return };
+        let display = conn.display as *mut XDisplay;
+        unsafe {
+            let name = std::ffi::CString::new("_NET_WM_ICON").unwrap();
+            let cardinal = std::ffi::CString::new("CARDINAL").unwrap();
+            let prop = (xlib.XInternAtom)(display, name.as_ptr(), 0);
+            let ty = (xlib.XInternAtom)(display, cardinal.as_ptr(), 0);
+            (xlib.XChangeProperty)(
+                display,
+                xid,
+                prop,
+                ty,
+                32,
+                0, // PropModeReplace
+                data.as_ptr() as *const u8,
+                data.len() as i32,
+            );
+            // WM_CLASS "rimba", "Rimba": the launcher entry (StartupWMClass=Rimba) is matched
+            // by it, so the taskbar groups the window under Rimba's entry and icon.
+            let wm_class = std::ffi::CString::new("WM_CLASS").unwrap();
+            let string = std::ffi::CString::new("STRING").unwrap();
+            let class = b"rimba\0Rimba\0";
+            (xlib.XChangeProperty)(
+                display,
+                xid,
+                (xlib.XInternAtom)(display, wm_class.as_ptr(), 0),
+                (xlib.XInternAtom)(display, string.as_ptr(), 0),
+                8,
+                0,
+                class.as_ptr(),
+                class.len() as i32,
+            );
+            (xlib.XFlush)(display);
+        }
+    }
+
     /// Raise `window` to the top of the stack (XRaiseWindow). A transient-for window stays above
     /// its parent, and the flyer is raised after every other overlay so it is last among them.
     pub fn raise(window: &Window) {
@@ -879,6 +931,15 @@ pub fn window_bounds(_window: &Window) -> Option<Rect> {
 pub fn forget_window(xid: u64) {
     edges::forget(xid);
 }
+
+/// Rimba's icon on the window (taskbar, Alt+Tab).
+#[cfg(target_os = "linux")]
+pub fn set_window_icon(window: &Window) {
+    edges::set_icon(window);
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn set_window_icon(_window: &Window) {}
 
 #[cfg(target_os = "linux")]
 pub fn set_skip_taskbar(window: &Window, skip: bool) {

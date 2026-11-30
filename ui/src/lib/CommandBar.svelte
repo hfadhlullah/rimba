@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import Globe from '@lucide/svelte/icons/globe';
   import Search from '@lucide/svelte/icons/search';
+  import RimbaMark from './RimbaMark.svelte';
   import Undo2 from '@lucide/svelte/icons/undo-2';
   import Pin from '@lucide/svelte/icons/pin';
   import PinOff from '@lucide/svelte/icons/pin-off';
@@ -439,7 +440,8 @@
 
 <div class="cmd" role="dialog" aria-label="Command bar" aria-modal="false">
   <div class="cmd__field">
-    <Search size={20} strokeWidth={1.6} />
+    <!-- A new tab is Rimba's own start: its mark; Ctrl+L on a page keeps the search glyph. -->
+    {#if mode === 'new'}<RimbaMark size={20} />{:else}<Search size={20} strokeWidth={1.6} />{/if}
     <input
       bind:this={input}
       bind:value={query}

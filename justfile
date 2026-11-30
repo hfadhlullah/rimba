@@ -57,10 +57,16 @@ install-dev: (build "release")
       '[Desktop Entry]' 'Type=Application' 'Name=Rimba (dev)' \
       'GenericName=Web Browser' 'Comment=Rimba development build' \
       "Exec=$dest/rimba --ozone-platform=x11 %U" "Path=$dest" \
-      'Icon=web-browser' 'Terminal=false' 'StartupNotify=true' \
+      'Icon=rimba-dev' 'StartupWMClass=Rimba' 'Terminal=false' 'StartupNotify=true' \
       'Categories=Network;WebBrowser;' \
       'MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;' \
       > "$HOME/.local/share/applications/rimba-dev.desktop"
+    # Rimba's icon, every size, as rimba-dev (the Flatpak will ship it as its app id).
+    for f in assets/icons/hicolor/*/apps/rimba.*; do
+      d="$HOME/.local/share/icons/hicolor/$(basename "$(dirname "$(dirname "$f")")")/apps"
+      mkdir -p "$d" && cp "$f" "$d/rimba-dev.${f##*.}"
+    done
+    touch "$HOME/.local/share/icons/hicolor" && gtk-update-icon-cache -q -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
     update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
     echo "installed: $dest (launcher: Rimba (dev))"
 

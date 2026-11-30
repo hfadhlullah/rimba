@@ -1858,6 +1858,7 @@ pub fn set_window(window: &Window) {
         crate::xsurface::start_relay(xid);
     }
     crate::platform::watch_window(window);
+    crate::platform::set_window_icon(window);
     attach_overlays();
 }
 
