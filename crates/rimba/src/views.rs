@@ -243,6 +243,14 @@ fn host_xid(ui: &Ui) -> u64 {
     ui.window.as_ref().map_or(0, |w| w.window_handle())
 }
 
+/// Where the page menu goes: the window's X id (its parent) and the window's bounds, while
+/// panels can be shown (not minimised, not fullscreen).
+pub fn menu_host() -> Option<(u64, Rect)> {
+    with_ui(|ui| {
+        (overlays_allowed(ui) && host_xid(ui) != 0).then(|| (host_xid(ui), win_bounds(ui)))
+    })
+}
+
 /// The X id of Rimba's window (0 before it exists).
 pub fn main_xid() -> u64 {
     with_ui(|ui| host_xid(ui))
@@ -1299,6 +1307,8 @@ pub fn hide_box_window() {
 
 /// Recompute and apply every window's bounds. Called on resize, pin and drop-zone changes.
 pub fn layout() {
+    let b = window_rect();
+    crate::page_menu::window_changed((b.x, b.y, b.width, b.height));
     let sidebar_event = with_ui(|ui| {
         let b = win_bounds(ui);
         let w = b.width;
@@ -1771,6 +1781,7 @@ pub fn emit_overlays(name: &str, json: &str) {
         crate::panel::Kind::Sidebar,
         crate::panel::Kind::Settings,
         crate::panel::Kind::Box,
+        crate::panel::Kind::Menu,
     ] {
         if crate::panel::enabled(kind) {
             crate::panel::emit(kind, name, json);
@@ -1878,6 +1889,7 @@ pub fn set_window(window: &Window) {
 /// `page` (its X window `xid`) is now the page shown in the window, None for the new-tab state.
 pub fn set_active(page: Option<&Browser>, xid: u64, id: Option<u32>) {
     crate::hint::hide();
+    crate::page_menu::close();
     // Another tab is shown: the Box leaves (the tab's own refocus gives the keyboard back).
     crate::boxview::dismiss();
     crate::settingsview::dismiss();
@@ -2119,6 +2131,10 @@ wrap_display_handler! {
                 crate::bridge::post_ui(move || crate::tabs::on_sleep_probe(tab, busy));
                 return 1;
             }
+            if text == crate::page_menu::MSG_WHEEL {
+                crate::bridge::post_ui(move || crate::page_menu::wheel(tab));
+                return 1;
+            }
             if text.starts_with(crate::box_store::MSG_OG) {
                 crate::bridge::post_ui(move || crate::box_store::og_reported(tab, &text));
                 return 1;
@@ -2248,6 +2264,22 @@ wrap_life_span_handler! {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             if let Some(b) = browser {
                 crate::tabs::on_browser_created(self.tab, b);
+            }
+        }
+
+        // DevTools for this page gets a client of its own: with the page's client, its title and
+        // address became the tab's and closing it closed the tab.
+        fn on_before_dev_tools_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _window_info: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _use_default_window: Option<&mut i32>,
+        ) {
+            if let Some(c) = client {
+                *c = Some(DevToolsClient::new());
             }
         }
 
@@ -2459,6 +2491,32 @@ wrap_client! {
         fn download_handler(&self) -> Option<DownloadHandler> { Some(crate::downloads::PageDownloadHandler::new()) }
         fn find_handler(&self) -> Option<FindHandler> { Some(crate::essentials::PageFindHandler::new(self.tab)) }
         fn command_handler(&self) -> Option<CommandHandler> { Some(PageCommandHandler::new()) }
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(PageMenuHandler::new(self.tab)) }
+        fn dialog_handler(&self) -> Option<DialogHandler> { Some(crate::file_chooser::PageDialogHandler::new()) }
+    }
+}
+
+// A right-click on a page opens Rimba's own menu (`page_menu.rs`) in place of Chromium's.
+wrap_context_menu_handler! {
+    struct PageMenuHandler {
+        tab: u32,
+    }
+
+    impl ContextMenuHandler {
+        fn run_context_menu(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            params: Option<&mut ContextMenuParams>,
+            model: Option<&mut MenuModel>,
+            callback: Option<&mut RunContextMenuCallback>,
+        ) -> i32 {
+            let (Some(b), Some(p), Some(m), Some(c)) = (browser, params, model, callback) else {
+                return 0;
+            };
+            crate::page_menu::run(self.tab, b, p, m, c);
+            1
+        }
     }
 }
 
@@ -2544,6 +2602,33 @@ wrap_life_span_handler! {
     }
 }
 
+// DevTools: a browser of its own, counted with the popups (closed at quit), never a tab's page.
+wrap_client! {
+    struct DevToolsClient;
+
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(DevToolsLifeSpan::new()) }
+    }
+}
+
+wrap_life_span_handler! {
+    struct DevToolsLifeSpan;
+
+    impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            if let Some(b) = browser {
+                crate::tabs::on_popup_browser_created(b);
+            }
+        }
+
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            if let Some(b) = browser {
+                crate::tabs::on_popup_browser_closed(b.identifier());
+            }
+        }
+    }
+}
+
 // A popup (a sign-in window) is handled like a tab's page for what it opens and downloads:
 // popups and tabs from it, middle-clicks, downloads and ad blocking. It does not report its
 // address, title or loading state to the tab list; `tab` is the tab whose page opened it.
@@ -2557,6 +2642,7 @@ wrap_client! {
         fn request_handler(&self) -> Option<RequestHandler> { Some(PageRequestHandler::new(self.tab)) }
         fn download_handler(&self) -> Option<DownloadHandler> { Some(crate::downloads::PageDownloadHandler::new()) }
         fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(PopupKeyboardHandler::new()) }
+        fn dialog_handler(&self) -> Option<DialogHandler> { Some(crate::file_chooser::PageDialogHandler::new()) }
     }
 }
 

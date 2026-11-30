@@ -103,6 +103,22 @@ fn release(id: u32) {
     });
 }
 
+thread_local! {
+    /// "Save image as…" was picked: the download it starts asks where to save (until then).
+    static ASK_NEXT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// The next download (within a few seconds) asks where to save, in the desktop's file dialog.
+pub fn ask_next() {
+    ASK_NEXT.with(|a| a.set(Some(std::time::Instant::now())));
+}
+
+fn take_ask() -> bool {
+    ASK_NEXT
+        .with(|a| a.take())
+        .is_some_and(|t| t.elapsed().as_secs() < 10)
+}
+
 wrap_download_handler! {
     pub struct PageDownloadHandler;
 
@@ -127,8 +143,10 @@ wrap_download_handler! {
                 let bid = b.identifier();
                 STATE.with(|s| s.borrow_mut().running.insert(id, bid));
             }
-            eprintln!("[download] saving to {}", path.display());
-            callback.cont(Some(&CefString::from(path.to_string_lossy().as_ref())), 0);
+            // Save image as: the suggested path, in the file dialog (`file_chooser.rs`).
+            let ask = take_ask();
+            eprintln!("[download] saving to {}{}", path.display(), if ask { " (asking)" } else { "" });
+            callback.cont(Some(&CefString::from(path.to_string_lossy().as_ref())), ask as i32);
             1
         }
 

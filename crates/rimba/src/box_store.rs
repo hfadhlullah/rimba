@@ -820,6 +820,37 @@ pub fn save_image(tab: u32, src: &str, title: &str) {
     );
 }
 
+/// The page menu's "Take screenshot": what tab `tab`'s page shows, as a PNG, saved as a picture
+/// with the page it was taken of.
+pub fn save_screenshot(tab: u32, png: Vec<u8>) {
+    if png.len() > MAX_IMAGE || image_size_of(&png).is_none() {
+        return screenshot_failed();
+    }
+    let (url, title, _) = tabs::page_state(tab).unwrap_or_default();
+    let page = if web_url(&url) { url } else { String::new() };
+    let stored = write_new(&dir(), ".png", |f| {
+        f.write_all(&png).map(|_| png.len() as u64)
+    });
+    let Ok((name, _)) = stored else {
+        return screenshot_failed();
+    };
+    finish(
+        vec![BoxItem {
+            kind: "image".into(),
+            title: clip(&format!("Screenshot of {}", title.trim()), MAX_TITLE),
+            image: name,
+            source_host: host_of(&page),
+            url: page,
+            ..Default::default()
+        }],
+        None,
+    );
+}
+
+pub fn screenshot_failed() {
+    fail("Could not take a screenshot");
+}
+
 /// The last part of a picture's address, for a title when the page gave none.
 fn file_name_in(src: &str) -> String {
     if src.starts_with("data:") || src.starts_with("blob:") {

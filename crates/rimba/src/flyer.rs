@@ -256,13 +256,16 @@ pub fn set_origin(x: i32, y: i32) {
 pub fn throw(image: &str, title: &str, kind: &str, land: Box<dyn FnOnce()>) {
     let origin = ORIGIN.with(|o| o.take());
     let slot = with_ui(|ui| ui.shelf_slot.map(|s| (s, ui.reduce_motion)));
-    let Some((slot, reduce)) = slot else {
+    let b = views::window_rect();
+    let Some(slot) = slot
+        .filter(|(_, reduce)| !reduce && b.width >= 100)
+        .map(|(s, _)| s)
+    else {
+        if std::env::var_os("RIMBA_DEBUG").is_some() {
+            eprintln!("[flyer] no throw: (slot, reduced motion) {slot:?}");
+        }
         return land();
     };
-    let b = views::window_rect();
-    if reduce || b.width < 100 {
-        return land();
-    }
     let (ox, oy) = origin.unwrap_or_else(|| {
         let z = views::zone_rect(&views::card_window_rect());
         (z.x + z.width / 2, z.y + z.height * 42 / 100)
@@ -280,6 +283,9 @@ pub fn throw(image: &str, title: &str, kind: &str, land: Box<dyn FnOnce()>) {
         width: THROW,
         height: THROW,
     };
+    if std::env::var_os("RIMBA_DEBUG").is_some() {
+        eprintln!("[flyer] throw from {ox},{oy}");
+    }
     views::peek_sidebar(ARC_MS as u64 + 1800);
     let (k, src) = if !image.is_empty() {
         ("image", format!("rimba://ui/_box/{image}"))
