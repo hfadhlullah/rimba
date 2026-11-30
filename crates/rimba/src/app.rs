@@ -45,13 +45,12 @@ wrap_app! {
             // The Chrome runtime asks for a keychain / wallet on startup; Rimba has none.
             cl.append_switch(Some(&CefString::from("use-mock-keychain")));
             cl.append_switch(Some(&CefString::from("password-store=basic")));
-            // Hardware video decode (VA-API) on Linux; Chromium falls back to software when the
-            // driver or the display cannot do it.
+            // Video is decoded in software: hardware decode (VA-API) crashed the GPU process
+            // under XWayland on the first H.264 frame (gbm_bo_import failed), so the video hung.
+            cl.append_switch(Some(&CefString::from("disable-accelerated-video-decode")));
             let features = CefString::from("enable-features");
             let mut list = CefString::from(&cl.switch_value(Some(&features))).to_string();
             for f in [
-                "AcceleratedVideoDecodeLinuxGL",
-                "AcceleratedVideoDecodeLinuxZeroCopyGL",
                 // Thin page scrollbars without a track that show on hover or scroll (the
                 // concept's page bar); sites are not styled.
                 "OverlayScrollbar",
