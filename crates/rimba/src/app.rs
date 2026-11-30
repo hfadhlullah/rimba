@@ -47,15 +47,32 @@ wrap_app! {
             cl.append_switch(Some(&CefString::from("password-store=basic")));
             // Video is decoded in software: hardware decode (VA-API) crashed the GPU process
             // under XWayland on the first H.264 frame (gbm_bo_import failed), so the video hung.
-            cl.append_switch(Some(&CefString::from("disable-accelerated-video-decode")));
+            // RIMBA_VIDEO=hw tries hardware decode with a copy (no zero-copy), =hw-zerocopy the
+            // path that crashed, to find which part fails on a machine.
+            let video = std::env::var("RIMBA_VIDEO").unwrap_or_default();
+            let mut extra: Vec<&str> = Vec::new();
+            match video.as_str() {
+                "hw" => {
+                    extra.push("AcceleratedVideoDecodeLinuxGL");
+                    cl.append_switch_with_value(
+                        Some(&CefString::from("disable-features")),
+                        Some(&CefString::from("AcceleratedVideoDecodeLinuxZeroCopyGL")),
+                    );
+                }
+                "hw-zerocopy" => {
+                    extra.push("AcceleratedVideoDecodeLinuxGL");
+                    extra.push("AcceleratedVideoDecodeLinuxZeroCopyGL");
+                }
+                _ => cl.append_switch(Some(&CefString::from("disable-accelerated-video-decode"))),
+            }
             let features = CefString::from("enable-features");
             let mut list = CefString::from(&cl.switch_value(Some(&features))).to_string();
-            for f in [
+            for f in extra.into_iter().chain([
                 // Thin page scrollbars without a track that show on hover or scroll (the
                 // concept's page bar); sites are not styled.
                 "OverlayScrollbar",
                 "FluentOverlayScrollbar",
-            ] {
+            ]) {
                 if !list.is_empty() {
                     list.push(',');
                 }
