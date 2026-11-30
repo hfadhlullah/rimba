@@ -266,7 +266,7 @@ pub fn open_main_window() {
     let startup = crate::tabs::init(
         &crate::app::data_dir().join("rimba.db"),
         crate::app::start_arg(),
-        crate::app::DEFAULT_URL,
+        crate::app::default_url(),
     );
     crate::box_store::init();
     crate::settingsview::load();

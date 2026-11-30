@@ -261,8 +261,12 @@ pub struct Startup {
 }
 
 /// Open the database, restore the saved tabs and decide the first page. `start_arg` is a URL
-/// from the command line, `default_url` what an empty session shows.
-pub fn init(db_path: &std::path::Path, start_arg: Option<String>, default_url: &str) -> Startup {
+/// from the command line, `default_url` what an empty session shows (None: the new-tab state).
+pub fn init(
+    db_path: &std::path::Path,
+    start_arg: Option<String>,
+    default_url: Option<String>,
+) -> Startup {
     let mut pinned = false;
     let mut restored: Vec<TabRow> = Vec::new();
     let mut favorites: Vec<rimba_store::FavoriteRow> = Vec::new();
@@ -317,8 +321,8 @@ pub fn init(db_path: &std::path::Path, start_arg: Option<String>, default_url: &
                 tab.restored = true;
             }
             active_id = Some(id);
-        } else if t.list.is_empty() {
-            active_id = Some(t.new_tab(default_url));
+        } else if let (true, Some(url)) = (t.list.is_empty(), &default_url) {
+            active_id = Some(t.new_tab(url));
         } else if active_id.is_none() {
             active_id = t.list.first().map(|x| x.id);
         }
