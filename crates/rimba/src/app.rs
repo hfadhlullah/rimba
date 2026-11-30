@@ -72,6 +72,8 @@ wrap_app! {
                 // concept's page bar); sites are not styled.
                 "OverlayScrollbar",
                 "FluentOverlayScrollbar",
+                // Middle click on a page scrolls as the pointer moves (off on Linux by default).
+                "MiddleClickAutoscroll",
             ]) {
                 if !list.is_empty() {
                     list.push(',');
