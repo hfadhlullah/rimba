@@ -10,8 +10,6 @@
   import LockOpen from '@lucide/svelte/icons/lock-open';
   import SettingsIcon from '@lucide/svelte/icons/settings';
   import Search from '@lucide/svelte/icons/search';
-  import Minus from '@lucide/svelte/icons/minus';
-  import Maximize2 from '@lucide/svelte/icons/maximize-2';
   import PanelLeft from '@lucide/svelte/icons/panel-left';
   import Tabs from './Tabs.svelte';
   import Tooltip from './Tooltip.svelte';
@@ -213,9 +211,9 @@
 >
   <div class="side__nav" role="toolbar" aria-label="Window and navigation">
     <div class="wcs" role="group" aria-label="Window">
-      <button class="wc wc--close" aria-label="Close window" title="Close" onclick={() => send('window.close')}><X size={9} strokeWidth={3} /></button>
-      <button class="wc wc--min" aria-label="Minimise" title="Minimise" onclick={() => send('window.min')}><Minus size={9} strokeWidth={3} /></button>
-      <button class="wc wc--max" aria-label="Maximise" title="Maximise (double-click the top row)" onclick={() => send('window.max')}><Maximize2 size={8} strokeWidth={3} /></button>
+      <button class="wc wc--close" aria-label="Close window" title="Close" onclick={() => send('window.close')}><svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1.6 1.6l4.8 4.8M6.4 1.6L1.6 6.4" /></svg></button>
+      <button class="wc wc--min" aria-label="Minimise" title="Minimise" onclick={() => send('window.min')}><svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1.4 4h5.2" /></svg></button>
+      <button class="wc wc--max" aria-label="Maximise" title="Maximise (double-click the top row)" onclick={() => send('window.max')}><svg viewBox="0 0 8 8" aria-hidden="true"><path class="fill" d="M2 2h3.2L2 5.2zM6 6H2.8L6 2.8z" /></svg></button>
     </div>
     <button class="ib" data-anim="panel" aria-label={pinned ? 'Unpin sidebar' : 'Pin sidebar'} title={pinned ? 'Unpin sidebar (Ctrl+S)' : 'Pin sidebar (Ctrl+S)'} aria-pressed={pinned} onclick={() => send('sidebar.pin', { on: pinned ? '0' : '1' })}>
       <PanelLeft size={18} strokeWidth={1.8} />
@@ -329,11 +327,14 @@
     place-items: center;
     background: var(--wc-dot, color-mix(in srgb, var(--ink-3) 45%, transparent));
     color: transparent;
-    transition: background-color var(--t-hover) var(--ease-out);
+    transition: background-color var(--t-hover) var(--ease-out), color var(--t-hover) var(--ease-out);
   }
-  .wcs:hover .wc--close { background: #ff5f57; color: #4d0000; }
-  .wcs:hover .wc--min { background: #febc2e; color: #5a3a00; }
-  .wcs:hover .wc--max { background: #28c840; color: #003a00; }
+  .wc svg { width: 8px; height: 8px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
+  .wc svg .fill { fill: currentColor; stroke: none; }
+  /* Each dot takes its colour and glyph on its own hover (or keyboard focus). */
+  .wc--close:is(:hover, :focus-visible) { background: #ff5f57; color: rgb(77 0 0 / 0.85); }
+  .wc--min:is(:hover, :focus-visible) { background: #febc2e; color: rgb(90 58 0 / 0.85); }
+  .wc--max:is(:hover, :focus-visible) { background: #28c840; color: rgb(0 58 0 / 0.85); }
   .wc:active { filter: brightness(0.85); }
   .side__fill { flex: 1; }
 

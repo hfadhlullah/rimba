@@ -152,4 +152,15 @@ impl Store {
             .map(|_| ())
             .map_err(classify)
     }
+
+    /// A favorite opens at `url` from now on.
+    pub fn favorite_set_url(&self, id: i64, url: &str) -> Result<(), Error> {
+        self.conn
+            .execute(
+                "UPDATE favorites SET url = ?2 WHERE id = ?1",
+                params![id, url],
+            )
+            .map(|_| ())
+            .map_err(classify)
+    }
 }

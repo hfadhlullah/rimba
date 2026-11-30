@@ -253,3 +253,43 @@ pub fn page_icon(id: u32, favicon: &str) {
         });
     }
 }
+
+/// "Set as home": favorite `id` opens at the page its tab shows now. Undo puts the old one back.
+pub fn set_home(id: u32) {
+    let Some(url) = tabs::fav_tab_url(id) else {
+        return toast::show("Open the favorite first", None);
+    };
+    if !tabs::linkable(&url) {
+        return toast::show("Only a web page can be its home", None);
+    }
+    let Some(old) = url_of(id) else { return };
+    if old == url {
+        return toast::show("This is already its home page", None);
+    }
+    let host = host_of(&url);
+    if with_favs(|s| s.list.iter().any(|f| f.id != id && host_of(&f.url) == host)) {
+        return toast::show("Another favorite has this site", None);
+    }
+    if !write_url(id, &url) {
+        return;
+    }
+    toast::show(
+        "Home set to this page",
+        Some(Box::new(move || {
+            write_url(id, &old);
+        })),
+    );
+}
+
+fn write_url(id: u32, url: &str) -> bool {
+    if db("save the home page", |s| s.favorite_set_url(id as i64, url)).is_none() {
+        return false;
+    }
+    with_favs(|s| {
+        if let Some(f) = s.list.iter_mut().find(|f| f.id == id) {
+            f.url = url.to_string();
+        }
+    });
+    emit(false);
+    true
+}

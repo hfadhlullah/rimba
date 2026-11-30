@@ -390,6 +390,11 @@ fn dispatch(cmd: &str, query: &str) {
             }
         }
         "fav.add" => crate::favorites::add_current(),
+        "fav.sethome" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::favorites::set_home(id);
+            }
+        }
         "toast.undo" => crate::toast::undo(),
         "toast.hide" => crate::toast::hide(),
         "find.start" => crate::essentials::find_start(&param(query, "text").unwrap_or_default()),

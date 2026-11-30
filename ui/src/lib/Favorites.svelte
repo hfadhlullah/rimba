@@ -231,6 +231,23 @@
     send('fav.remove', { id: String(f.id) });
   }
 
+  // ---- right-click menu
+  let menu = $state<{ f: FavInfo; x: number; y: number } | null>(null);
+  function context(e: MouseEvent) {
+    const id = (e.target as HTMLElement).closest<HTMLElement>('[data-fav]')?.dataset.fav;
+    const f = favs.find((x) => String(x.id) === id);
+    if (!f) return;
+    e.preventDefault();
+    menu = { f, x: Math.min(e.clientX, window.innerWidth - 216), y: Math.min(e.clientY, window.innerHeight - 96) };
+  }
+  function menuDo(what: 'home' | 'remove') {
+    const m = menu;
+    menu = null;
+    if (!m) return;
+    if (what === 'home') send('fav.sethome', { id: String(m.f.id) });
+    else remove(m.f);
+  }
+
   function buttons(): HTMLElement[] {
     return Array.from(grid?.querySelectorAll<HTMLElement>('.fav__b') ?? []);
   }
@@ -265,7 +282,7 @@
 {#if favs.length}
   <!-- The list only forwards its tiles' pointer and key events (drag, arrows, Delete); the tiles are the buttons. -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div bind:this={grid} class="favs" class:is-dragging={dragging} role="list" aria-label="Favorites" onpointerdown={down} onkeydown={key}>
+  <div bind:this={grid} class="favs" class:is-dragging={dragging} role="list" aria-label="Favorites" onpointerdown={down} onkeydown={key} oncontextmenu={context}>
     {#each cells as c (c.k === 'fav' ? c.f.id : c.k)}
       {#if c.k === 'slot'}
         <div class="fav fav--slot" class:is-over={c.fresh && tabOver !== null} aria-hidden="true"></div>
@@ -311,6 +328,15 @@
   </div>
 {/if}
 
+{#if menu}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="menu-scrim" onpointerdown={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }} onkeydown={(e) => e.key === 'Escape' && (menu = null)}></div>
+  <div class="menu" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
+    <button role="menuitem" disabled={!menu.f.loaded} title={menu.f.loaded ? 'Open this favorite at the page it shows now' : 'Open the favorite first'} onclick={() => menuDo('home')}>Set current page as home</button>
+    <button role="menuitem" onclick={() => menuDo('remove')}>Remove from Favorites</button>
+  </div>
+{/if}
+
 {#if lift?.started}
   {@const f = favs.find((x) => x.id === lift!.id)}
   {#if f}
@@ -325,6 +351,21 @@
 {/if}
 
 <style>
+  .menu-scrim { position: fixed; inset: 0; z-index: 8; }
+  .menu {
+    position: fixed;
+    z-index: 9;
+    min-width: 200px;
+    padding: var(--s-1);
+    border-radius: var(--r-control);
+    background: var(--glass-strong);
+    box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-line);
+    display: flex;
+    flex-direction: column;
+  }
+  .menu button { min-height: 36px; padding-inline: var(--s-3); border-radius: var(--r-thumb); text-align: start; color: var(--ink); }
+  .menu button:hover:not(:disabled) { background: var(--well); }
+  .menu button:disabled { color: var(--ink-3); }
   .favs {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(48px, 1fr));

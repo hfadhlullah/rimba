@@ -118,10 +118,14 @@ fn clear_stale_lock(profile: &std::path::Path) {
 }
 
 /// Started from a launcher, Rimba's messages went nowhere: keep them in
-/// `~/.local/state/rimba/rimba.log` (the run before in `rimba.log.1`). A terminal keeps them.
+/// `~/.local/state/rimba/rimba.log` (the run before in `rimba.log.1`).
 fn log_to_file() {
-    if unsafe { libc::isatty(2) } == 1 {
-        return;
+    // Only when they would be lost (a launcher gives /dev/null): a terminal, a pipe or a file
+    // the caller chose (the tests' logs) keeps them.
+    match std::fs::read_link("/proc/self/fd/2") {
+        Ok(p) if p == std::path::Path::new("/dev/null") => {}
+        Err(_) => {}
+        Ok(_) => return,
     }
     let Some(base) = std::env::var_os("XDG_STATE_HOME")
         .map(std::path::PathBuf::from)

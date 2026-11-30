@@ -505,7 +505,198 @@ pub fn save_link(url: &str, title: &str) {
     if let (Some(src), Some(tab)) = (known_thumbnail(url), crate::views::shown_tab()) {
         return fetch_image(tab, &src, item, false);
     }
+    // Any other web link: the picture its page shows when shared (og:image), read from the
+    // page's head; without one in time the link is saved bare.
+    if let (true, Some(tab)) = (
+        url.starts_with("https://") || url.starts_with("http://"),
+        crate::views::shown_tab(),
+    ) {
+        return fetch_preview(tab, url, item);
+    }
     finish(vec![item], None);
+}
+
+/// The most a link's page is read for its picture, and how long it is waited for.
+const PREVIEW_MAX: usize = 1_500_000;
+const PREVIEW_WAIT_MS: i64 = 5000;
+
+struct Preview {
+    tab: u32,
+    item: BoxItem,
+    body: Vec<u8>,
+    done: bool,
+    req: Option<Urlrequest>,
+}
+
+wrap_urlrequest_client! {
+    struct PreviewClient {
+        state: std::rc::Rc<RefCell<Preview>>,
+    }
+
+    impl UrlrequestClient {
+        fn on_download_data(&self, request: Option<&mut Urlrequest>, data: *const u8, data_length: usize) {
+            if data.is_null() || data_length == 0 {
+                return;
+            }
+            let bytes = unsafe { std::slice::from_raw_parts(data, data_length) };
+            let enough = {
+                let mut st = self.state.borrow_mut();
+                st.body.extend_from_slice(bytes);
+                st.body.len() >= PREVIEW_MAX || head_ended(&st.body)
+            };
+            if enough {
+                // The picture is in the head: the rest of the page is not needed.
+                preview_done(&self.state);
+                if let Some(r) = request {
+                    r.cancel();
+                }
+            }
+        }
+
+        fn on_request_complete(&self, _request: Option<&mut Urlrequest>) {
+            preview_done(&self.state);
+        }
+    }
+}
+
+fn head_ended(body: &[u8]) -> bool {
+    let tail = body.len().saturating_sub(64 * 1024 + 8);
+    body[tail..].windows(7).any(|w| w.eq_ignore_ascii_case(b"</head>"))
+}
+
+fn fetch_preview(tab: u32, url: &str, item: BoxItem) {
+    let state = std::rc::Rc::new(RefCell::new(Preview {
+        tab,
+        item: item.clone(),
+        body: Vec::new(),
+        done: false,
+        req: None,
+    }));
+    let Some(mut request) = request_create() else {
+        return finish(vec![item], None);
+    };
+    request.set_url(Some(&CefString::from(url)));
+    request.set_method(Some(&CefString::from("GET")));
+    let mut client = PreviewClient::new(state.clone());
+    let mut ctx = request_context_get_global_context();
+    let Some(req) = urlrequest_create(Some(&mut request), Some(&mut client), ctx.as_mut()) else {
+        return finish(vec![item], None);
+    };
+    state.borrow_mut().req = Some(req);
+    let token = PREVIEW_TOKEN.with(|t| {
+        t.set(t.get().wrapping_add(1));
+        t.get()
+    });
+    PREVIEWS.with(|p| p.borrow_mut().insert(token, state));
+    crate::bridge::post_ui_delayed(PREVIEW_WAIT_MS, move || {
+        let Some(late) = PREVIEWS.with(|p| p.borrow_mut().remove(&token)) else { return };
+        let req = late.borrow_mut().req.take();
+        if !late.borrow().done {
+            eprintln!("[box] no page picture in time");
+            preview_done(&late);
+        }
+        if let Some(r) = req {
+            r.cancel();
+        }
+    });
+}
+
+thread_local! {
+    /// Link pages being read for their picture, by token (until their time is up).
+    static PREVIEWS: RefCell<std::collections::HashMap<u32, std::rc::Rc<RefCell<Preview>>>> =
+        RefCell::new(std::collections::HashMap::new());
+    static PREVIEW_TOKEN: Cell<u32> = const { Cell::new(0) };
+}
+
+/// The page's head is in (or the time is up): its picture, else the link alone.
+fn preview_done(state: &std::rc::Rc<RefCell<Preview>>) {
+    let (tab, item, src) = {
+        let mut st = state.borrow_mut();
+        if st.done {
+            return;
+        }
+        st.done = true;
+        let base = st.item.url.clone();
+        let src = page_picture(&String::from_utf8_lossy(&st.body), &base);
+        st.body = Vec::new();
+        (st.tab, st.item.clone(), src)
+    };
+    match src {
+        Some(src) => fetch_image(tab, &src, item, false),
+        None => finish(vec![item], None),
+    }
+}
+
+/// The og:image (else twitter:image) of a page's HTML, made absolute against `base`.
+fn page_picture(html: &str, base: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    for key in ["og:image:secure_url", "og:image", "og:image:url", "twitter:image"] {
+        let mut from = 0;
+        while let Some(at) = lower[from..].find("<meta") {
+            let start = from + at;
+            let end = lower[start..].find('>').map_or(lower.len(), |e| start + e);
+            let tag = &html[start..end];
+            from = end;
+            let name = attr(tag, "property").or_else(|| attr(tag, "name"));
+            if name.is_some_and(|n| n.eq_ignore_ascii_case(key)) {
+                if let Some(c) = attr(tag, "content").filter(|c| !c.trim().is_empty()) {
+                    let c = c.trim().replace("&amp;", "&");
+                    let abs = absolute(&c, base)?;
+                    if web_url(&abs) {
+                        return Some(abs);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// An attribute's value in one tag (`name="v"`, `name='v'` or `name=v`).
+fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let lower = tag.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(at) = lower[from..].find(name) {
+        let i = from + at;
+        from = i + name.len();
+        let before_ok = i == 0 || lower.as_bytes()[i - 1].is_ascii_whitespace();
+        let rest = lower[from..].trim_start();
+        if !before_ok || !rest.starts_with('=') {
+            continue;
+        }
+        let vstart = tag.len() - rest.len() + 1;
+        let v = tag[vstart..].trim_start();
+        let off = tag.len() - v.len();
+        return match v.chars().next()? {
+            q @ ('"' | '\'') => {
+                let close = v[1..].find(q)?;
+                Some(&tag[off + 1..off + 1 + close])
+            }
+            _ => {
+                let close = v.find(|c: char| c.is_ascii_whitespace() || c == '/').unwrap_or(v.len());
+                Some(&tag[off..off + close])
+            }
+        };
+    }
+    None
+}
+
+/// `src` against the page address: absolute, protocol-relative or rooted.
+fn absolute(src: &str, base: &str) -> Option<String> {
+    if src.starts_with("https://") || src.starts_with("http://") {
+        return Some(src.to_string());
+    }
+    let scheme_end = base.find("://")?;
+    if let Some(rest) = src.strip_prefix("//") {
+        return Some(format!("{}//{rest}", &base[..scheme_end + 1]));
+    }
+    let host_end = base[scheme_end + 3..]
+        .find('/')
+        .map_or(base.len(), |i| scheme_end + 3 + i);
+    if src.starts_with('/') {
+        return Some(format!("{}{src}", &base[..host_end]));
+    }
+    None
 }
 
 /// The picture of a page that its address alone gives: a YouTube video's thumbnail. YouTube
@@ -1365,6 +1556,22 @@ mod tests {
         );
         assert_eq!(clean_name("   \t "), None);
         assert_eq!(clean_name(&"x".repeat(80)).unwrap().chars().count(), 40);
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::page_picture;
+
+    #[test]
+    fn reads_og_image() {
+        let h = r#"<head><meta property="og:image" content="https://i.redd.it/a.jpg?x=1&amp;y=2"></head>"#;
+        assert_eq!(page_picture(h, "https://www.reddit.com/r/x").as_deref(), Some("https://i.redd.it/a.jpg?x=1&y=2"));
+        let h = "<meta content='/img/p.png' name='twitter:image'>";
+        assert_eq!(page_picture(h, "https://e.com/a/b").as_deref(), Some("https://e.com/img/p.png"));
+        let h = r#"<meta property="og:image" content="//cdn.e.com/p.png">"#;
+        assert_eq!(page_picture(h, "https://e.com/").as_deref(), Some("https://cdn.e.com/p.png"));
+        assert_eq!(page_picture("<meta name=description content=x>", "https://e.com/"), None);
     }
 }
 

@@ -23,10 +23,25 @@ const CATCH_MS: i64 = 520;
 pub const DRAG_SCRIPT: &str = r#"(()=>{
   if (window.__rimbaDrag) return; window.__rimbaDrag = 1;
   const d = document;
-  d.addEventListener('dragstart', () => console.debug('__rimba:dragstart__'), true);
+  let own = false;
+  d.addEventListener('dragstart', () => { own = true; console.debug('__rimba:dragstart__'); }, true);
   d.addEventListener('dragenter', e => { const t = e.dataTransfer && e.dataTransfer.types; if (t && Array.prototype.indexOf.call(t, 'Files') >= 0) console.debug('__rimba:dragexternal__'); }, true);
-  d.addEventListener('dragend', () => console.debug('__rimba:dragend__'), true);
+  d.addEventListener('dragend', () => { own = false; console.debug('__rimba:dragend__'); }, true);
   d.addEventListener('drop', () => console.debug('__rimba:dragend__'), true);
+  // A drag from the page itself, over a part of the page that takes nothing: the cursor shows
+  // a copy, not "blocked" (it is on its way to the Save zone). Last, after the page's own
+  // handlers: a page that handles the drag itself is left alone.
+  const editable = t => t && (t.isContentEditable || /^(INPUT|TEXTAREA)$/.test(t.tagName));
+  const effect = dt => { const a = dt.effectAllowed; return /copy|all|uninitialized/i.test(a) ? 'copy' : /link/i.test(a) ? 'link' : 'move'; };
+  window.addEventListener('dragover', e => {
+    if (!own || e.defaultPrevented || !e.dataTransfer || editable(e.target)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = effect(e.dataTransfer);
+  });
+  window.addEventListener('drop', e => {
+    if (own && !e.defaultPrevented && !editable(e.target)) e.preventDefault();
+    own = false;
+  });
 })();"#;
 
 /// A drag with files entered the page (from the desktop): show the zone.

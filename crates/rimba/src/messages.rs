@@ -11,7 +11,7 @@
 //! cmd.open?mode=new|here | cmd.query?q=&seq= | cmd.go?url=&mode=new|here&typed=0|1 | cmd.history?url=&mode=new|here
 //! cmd.tab?id= | cmd.fav?id= | cmd.action?name=reopen|pin|find|zoom-in|zoom-out|zoom-reset|favorite|save|box
 //! cmd.close?back=0|1 | cmd.size?h= | cmd.ready
-//! fav.open?id= | fav.remove?id= | fav.move?id=&to= | fav.promote?tab=&at= | fav.add
+//! fav.open?id= | fav.remove?id= | fav.move?id=&to= | fav.promote?tab=&at= | fav.add | fav.sethome?id=
 //! toast.undo | toast.hide
 //! find.start?text= | find.next | find.prev | find.stop
 //! download.show?id=
