@@ -407,6 +407,21 @@ fn dispatch(cmd: &str, query: &str) {
             }
         }
         "ext.popup" => crate::extensions::open_popup(),
+        "vault.state" => crate::extensions::vault_state(),
+        "vault.lock" => crate::extensions::vault_lock(),
+        "vault.fill" => crate::extensions::vault_fill(param(query, "on").as_deref() == Some("1")),
+        "vault.open" => {
+            let view = param(query, "view").unwrap_or_default();
+            if matches!(view.as_str(), "" | "vault" | "generator") {
+                crate::extensions::open_popup_at(&view);
+            }
+        }
+        "ext.set" => {
+            if let Some(key) = param(query, "key") {
+                crate::extensions::set_on(&key, param(query, "on").as_deref() == Some("1"));
+                crate::settingsview::get();
+            }
+        }
         "log" => eprintln!("[ui] {}", param(query, "msg").unwrap_or_default()),
         other => eprintln!("[bridge] unknown command: {other}"),
     }

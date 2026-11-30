@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { on, send } from './bridge';
   import RimbaMark from './RimbaMark.svelte';
-  import type { CollectionInfo, EngineInfo, ImportBrowser } from './messages';
+  import type { CollectionInfo, EngineInfo, ExtensionInfo, ImportBrowser } from './messages';
 
   // The Settings page (DESIGN.md "Settings"), the concept's page: a section list on the left
   // and one section at a time on the right. Rust owns the values and the window; this page shows
@@ -14,9 +14,12 @@
     ['search', 'Search and Box'],
     ['privacy', 'Privacy'],
     ['memory', 'Memory'],
+    ['vault', 'Rimba Vault'],
+    ['extensions', 'Extensions'],
     ['about', 'About']
   ] as const;
   // The user agent gives the major version only (the rest reads 0.0.0).
+  const storageHint = 'Cloud: Bitwarden’s servers, encrypted, syncs to your phone. Local, on this PC only, comes in the next update.';
   const ENGINE = /Chrome\/(\d+)/.exec(navigator.userAgent)?.[1] ?? '';
   const THEMES: [string, string][] = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']];
   const PALETTES: [string, string][] = [['green', 'Green'], ['mono', 'Monochrome']];
@@ -40,6 +43,11 @@
   let section = $state<(typeof SECTIONS)[number][0]>('appearance');
   let theme = $state('system');
   let palette = $state('green');
+  let vaultOn = $state(false);
+  let extensions = $state<ExtensionInfo[]>([]);
+  // Rimba Vault's own state, read from the extension when the section is shown.
+  let vault = $state<{ signedIn: boolean; email: string; fill: boolean; locked: boolean; read: boolean }>({ signedIn: false, email: '', fill: true, locked: false, read: false });
+  let vaultNote = $state('');
   let search = $state('duckduckgo');
   let adblock = $state(true);
   let favInBar = $state(true);
@@ -107,6 +115,16 @@
     if (id === section) return;
     section = id;
     confirming = false;
+    if (id === 'vault' && vaultOn) send('vault.state');
+  }
+
+  function vaultLock() {
+    send('vault.lock');
+    vaultNote = 'Locking…';
+  }
+  function vaultFill(on: boolean) {
+    vault = { ...vault, fill: on };
+    send('vault.fill', { on: on ? '1' : '0' });
   }
 
   function seg(e: KeyboardEvent) {
@@ -139,6 +157,8 @@
       on('settings.changed', (d) => {
         theme = d.theme;
         palette = d.palette;
+        vaultOn = d.vault;
+        extensions = d.extensions;
         search = d.search;
         adblock = d.adblock;
         favInBar = d.favInBar;
@@ -171,7 +191,14 @@
         browsers = d.browsers;
         scanned = true;
       }),
-      on('settings.note', (d) => (notes = { ...notes, [d.what]: d.text }))
+      on('settings.note', (d) => (notes = { ...notes, [d.what]: d.text })),
+      // The vault's answers (from the extension's own page): state, or what an action did.
+      on('vault.state', (d) => {
+        if (d.signedIn !== undefined) {
+          vault = { signedIn: d.signedIn, email: d.email ?? '', fill: d.fill ?? true, locked: d.locked ?? false, read: true };
+          if (vaultNote === 'Locking…') vaultNote = vault.locked ? 'Locked' : 'Could not lock';
+        } else if (d.fill !== undefined) vault = { ...vault, fill: d.fill };
+      })
     ];
     send('settings.get');
     return () => offs.forEach((off) => off());
@@ -193,6 +220,10 @@
       <button class="seg__b" role="radio" aria-checked={current === v} tabindex={current === v ? 0 : -1} {...{ [attr]: v }} onclick={() => set(key, v)}>{text}</button>
     {/each}
   </div>
+{/snippet}
+
+{#snippet vaultToggle()}
+  <button class="sw" role="switch" aria-checked={vault.fill} aria-labelledby="lFill" data-vault-fill onclick={() => vaultFill(!vault.fill)}><span class="sw__k"></span></button>
 {/snippet}
 
 {#snippet toggle(id: string, on: boolean, key: string, disabled = false)}
@@ -281,6 +312,32 @@
         <dl class="keys">
           {#each KEYS as [k, what] (k)}<div><dt><kbd>{k}</kbd></dt><dd>{what}</dd></div>{/each}
         </dl>
+      {:else if section === 'vault'}
+        {#if !vaultOn}
+          <p class="set__hint">Rimba Vault is turned off. Turn it on in Extensions; it starts with Rimba.</p>
+        {:else}
+          <div class="set__row"><div class="set__l"><span class="set__label">Status</span></div><div class="set__c"><span class="set__num" data-vault-status>{!vault.read ? 'Checking…' : !vault.signedIn ? 'Signed out' : `${vault.locked ? 'Locked' : 'Unlocked'}${vault.email ? ' · ' + vault.email : ''}`}</span></div></div>
+          <div class="set__row"><div class="set__l"><span class="set__label">Your passwords</span><span class="set__hint">Sign in, fill, save and look up logins. Also from the key in the address bar.</span></div><div class="set__c"><button class="btn" data-vault-open onclick={() => send('vault.open', { view: 'vault' })}>Open Rimba Vault</button></div></div>
+          <div class="set__row"><div class="set__l"><span class="set__label">New password</span></div><div class="set__c"><button class="btn" data-vault-generate onclick={() => send('vault.open', { view: 'generator' })}>Generate password</button></div></div>
+          {#if vault.signedIn && !vault.locked}
+            <div class="set__row"><div class="set__l"><span class="set__label">Lock</span><span class="set__hint">Your master password is asked again.</span></div><div class="set__c"><button class="btn" data-vault-lock onclick={vaultLock}>Lock now</button><span class="set__done" role="status">{vaultNote}</span></div></div>
+          {/if}
+          <div class="set__row"><div class="set__l"><span class="set__label" id="lFill">Fill suggestions in pages</span><span class="set__hint">A Rimba Vault menu on login fields.</span></div><div class="set__c">{@render vaultToggle()}</div></div>
+          <div class="set__row"><div class="set__l"><span class="set__label" id="lStore">Where your vault is kept</span><span class="set__hint">{storageHint}</span></div><div class="set__c">
+            <div class="seg" role="radiogroup" aria-labelledby="lStore">
+              <button class="seg__b" role="radio" aria-checked="true" data-store="cloud">Cloud</button>
+              <button class="seg__b" role="radio" aria-checked="false" disabled title="Coming in the next update" data-store="local">Local</button>
+            </div>
+          </div></div>
+          <p class="set__credit">Rimba Vault is <a href="https://bitwarden.com" onclick={(e) => { e.preventDefault(); send('tab.open', { url: 'https://github.com/bitwarden/clients' }); }}>Bitwarden</a>’s open-source browser extension (GPL-3.0), built in. Bitwarden is a trademark of Bitwarden Inc.</p>
+        {/if}
+      {:else if section === 'extensions'}
+        {#each extensions as e (e.key)}
+          <div class="set__row"><div class="set__l"><span class="set__label" id={`lExt-${e.key}`}>{e.name}</span><span class="set__hint">{e.version}{e.builtin ? ' · built in' : ''}</span></div><div class="set__c"><button class="sw" role="switch" aria-checked={e.on} aria-labelledby={`lExt-${e.key}`} data-ext={e.key} onclick={() => send('ext.set', { key: e.key, on: e.on ? '0' : '1' })}><span class="sw__k"></span></button></div></div>
+        {:else}
+          <p class="set__hint">No extensions.</p>
+        {/each}
+        <p class="set__hint">Turning one on or off takes effect when Rimba starts again. Add your own by putting its unpacked folder in ~/.local/share/rimba/extensions.</p>
       {:else if section === 'about'}
         <div class="about">
           <RimbaMark size={72} />
@@ -311,6 +368,8 @@
   .set__main h1 { margin: 0 0 var(--s-5); font-family: var(--font-display); font-weight: var(--w-regular); font-size: 2.25rem; line-height: 1; letter-spacing: -0.01em; }
   .set__h2 { margin: var(--s-6) 0 var(--s-2); font-size: var(--text-ui); font-weight: var(--w-bold); color: var(--ink); }
   .set__h2--first { margin-top: 0; }
+  .set__credit { margin-top: var(--s-5); font-size: 0.8125rem; color: var(--ink-3); }
+  .set__credit a { color: var(--ink-2); }
   .about { display: flex; align-items: center; gap: var(--s-4); padding-block: var(--s-2) var(--s-5); border-bottom: 1px solid var(--line); }
   .about__name { display: flex; flex-direction: column; gap: 6px; }
   .about__word { font-size: 2rem; line-height: 1; font-weight: 700; letter-spacing: -0.02em; color: var(--ink); }

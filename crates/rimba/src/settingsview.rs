@@ -313,6 +313,17 @@ fn state_json() -> String {
         list_easyprivacy: st.list_easyprivacy,
         blocked_today: blocked_today(),
         collections: crate::box_store::collection_infos(),
+        vault: crate::extensions::vault_loaded(),
+        extensions: crate::extensions::installed()
+            .into_iter()
+            .map(|e| messages::ExtensionInfo {
+                key: e.key,
+                name: e.name,
+                version: e.version,
+                builtin: e.builtin,
+                on: e.on,
+            })
+            .collect(),
     })
 }
 

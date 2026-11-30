@@ -1,4 +1,6 @@
 <script lang="ts">
+  /** Rimba Vault is loaded: its key button shows in the address pill. */
+  let vault = $state(false);
   import { onMount, tick } from 'svelte';
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -8,6 +10,7 @@
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import Lock from '@lucide/svelte/icons/lock';
   import LockOpen from '@lucide/svelte/icons/lock-open';
+  import KeyRound from '@lucide/svelte/icons/key-round';
   import SettingsIcon from '@lucide/svelte/icons/settings';
   import Search from '@lucide/svelte/icons/search';
   import PanelLeft from '@lucide/svelte/icons/panel-left';
@@ -175,7 +178,10 @@
       on('favs.list', (d) => (favs = d.favs)),
       on('find.open', openFind),
       on('find.result', (d) => (findCount = d)),
-      on('settings.changed', () => queueMicrotask(reportDark)),
+      on('settings.changed', (d) => {
+        vault = d.vault;
+        queueMicrotask(reportDark);
+      }),
       on('toast', (d) => showToast(d.text, d.actionId)),
     ];
     const mq = matchMedia('(prefers-color-scheme: dark)');
@@ -259,7 +265,8 @@
     </div>
   {/if}
 
-  <button class="addr" title="Go to an address (Ctrl+L)" aria-label={`Address: ${url}`} onclick={() => send('cmd.open', { mode: 'here' })}>
+  <div class="addrw">
+  <button class="addr" class:has-key={vault} title="Go to an address (Ctrl+L)" aria-label={`Address: ${url}`} onclick={() => send('cmd.open', { mode: 'here' })}>
     {#if url}
       <span class="gl">{#if parts.secure}<Lock size={16} strokeWidth={1.8} />{:else}<LockOpen size={16} strokeWidth={1.8} />{/if}</span>
       <span class="addr__host">{parts.host}</span>
@@ -269,6 +276,11 @@
       <span class="addr__path">Search or enter address</span>
     {/if}
   </button>
+  {#if vault}
+    <!-- Rimba Vault (Bitwarden): fill, save or look up a login for the page shown. -->
+    <button class="addr__key" data-anim="open" aria-label="Rimba Vault" title="Rimba Vault" onclick={() => send('ext.popup')}><KeyRound size={16} strokeWidth={1.8} /></button>
+  {/if}
+  </div>
 
   <Favorites bind:this={grid} {favs} />
 
@@ -369,6 +381,21 @@
     min-width: 0;
     flex-shrink: 0;
   }
+  .addrw { position: relative; display: flex; flex-direction: column; flex-shrink: 0; min-width: 0; }
+  .addr.has-key { padding-inline-end: calc(var(--s-3) + 28px); }
+  .addr__key {
+    position: absolute;
+    inset-block: 0;
+    right: 6px;
+    margin-block: auto;
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--r-thumb);
+    color: var(--ink-3);
+  }
+  .addr__key:hover { color: var(--ink); background: var(--well); }
   .addr:hover { background: var(--well-2); transition: background-color var(--t-hover) var(--ease-out); }
   .addr__host { font-weight: var(--w-bold); color: var(--ink); overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
   .addr__path { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }

@@ -209,33 +209,6 @@ pub fn create_overlay_windows() {
     }
 }
 
-wrap_task! {
-    struct EnsureLoaded {
-        tab: u32,
-        url: String,
-    }
-
-    impl Task {
-        fn execute(&self) {
-            // Workaround: with an extension loaded at startup the page view's first
-            // navigation stays pending (blank page; Chromium reports it loading and hands the request
-            // on, but it never reaches the network) until something else navigates. Load it again
-            // once the extension system has settled. Nothing in CEF tells this apart from a page
-            // whose server is slow to answer, so such a page is requested twice; only with an
-            // extension installed (see `open_main_window`).
-            crate::tabs::with_tab_browser(self.tab, |b| {
-                let current = b.main_frame().map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
-                if current.is_empty() || current == "about:blank" {
-                    eprintln!("[window] first navigation did not start; loading {}", self.url);
-                    if let Some(f) = b.main_frame() {
-                        f.load_url(Some(&CefString::from(self.url.as_str())));
-                    }
-                }
-            });
-        }
-    }
-}
-
 /// Benchmark support: `--bench-sites=<file>` (one URL per line) opens every site after the
 /// first (the start page) as a background tab, so the benchmark has ten real tabs.
 fn open_bench_tabs() {
@@ -281,15 +254,8 @@ pub fn open_main_window() {
     create_main_window();
 }
 
-/// The window exists: the first page (the active tab), then the benchmark's tabs.
-pub fn first_page(active: Option<(u32, String)>) {
-    if let Some((id, url)) = &active {
-        // The workaround is for the extension case only; without one the first navigation is fine.
-        if crate::extensions::load_extension_arg().is_some() {
-            let mut task = EnsureLoaded::new(*id, url.clone());
-            post_delayed_task(ThreadId::UI, Some(&mut task), 2500);
-        }
-    }
+/// The window exists and its first page is on its way: the benchmark's tabs.
+pub fn first_page() {
     open_bench_tabs();
 }
 

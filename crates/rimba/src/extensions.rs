@@ -1,35 +1,173 @@
-//! Unpacked extensions (Bitwarden) from `~/.local/share/rimba/extensions/`.
+//! Extensions: the ones built in (Rimba Vault, Bitwarden's open-source extension, in the
+//! bundle's `extensions/`) and the ones a user adds to `~/.local/share/rimba/extensions/`.
 //!
-//! Chrome-style CEF loads them with `--load-extension`. Chrome shows an extension's action
-//! popup from its toolbar, which Rimba does not have, so the popup page is hosted in a small
-//! frameless Rimba window instead (see `open_popup`); the extension APIs work in it because
-//! it is an ordinary Chrome-style browser view.
+//! Chrome-style CEF loads them with `--load-extension` at start, so turning one off (Settings →
+//! Extensions) writes `extensions-off` in the data directory and takes effect at the next start.
+//! Chrome shows an extension's action popup from its toolbar, which Rimba does not have, so the
+//! popup page is hosted in a small frameless Rimba window instead (see `open_popup`); the
+//! extension APIs work in it because it is an ordinary Chrome-style browser view.
 
 use cef::*;
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::path::PathBuf;
 
+/// Rimba Vault's extension id: fixed by the public key the bundle puts in its manifest
+/// (`assets/extensions/rimba-vault.pubkey`), so its data survives a reinstall or a move.
+pub const VAULT_ID: &str = "gagabdjcheiaogihddpjjkcgdkhnkegp";
+/// Its folder name in the bundle's `extensions/`.
+pub const VAULT_DIR: &str = "rimba-vault";
+
 fn extensions_dir() -> PathBuf {
     crate::app::data_dir().join("extensions")
 }
 
-fn extension_dirs() -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = std::fs::read_dir(extensions_dir())
-        .map(|rd| {
-            rd.flatten()
-                .map(|e| e.path())
-                .filter(|p| p.join("manifest.json").exists())
-                .collect()
-        })
-        .unwrap_or_default();
-    found.sort();
-    found
+/// The bundle's own extensions, next to the binary.
+fn builtin_dir() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("extensions")))
 }
+
+fn off_file() -> PathBuf {
+    crate::app::data_dir().join("extensions-off")
+}
+
+/// Folder names turned off in Settings → Extensions.
+fn turned_off() -> Vec<String> {
+    std::fs::read_to_string(off_file())
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// One installed extension, as Settings lists it.
+#[derive(Clone, Debug)]
+pub struct Installed {
+    /// Its folder name (what `extensions-off` names).
+    pub key: String,
+    pub name: String,
+    pub version: String,
+    pub dir: PathBuf,
+    pub builtin: bool,
+    pub on: bool,
+}
+
+fn manifest(dir: &std::path::Path) -> serde_json::Value {
+    std::fs::read_to_string(dir.join("manifest.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// A manifest's name; `__MSG_x__` is looked up in its default locale.
+fn display_name(dir: &std::path::Path, m: &serde_json::Value) -> String {
+    let raw = m["name"].as_str().unwrap_or("").to_string();
+    let Some(msg) = raw
+        .strip_prefix("__MSG_")
+        .and_then(|r| r.strip_suffix("__"))
+    else {
+        return raw;
+    };
+    let locale = m["default_locale"].as_str().unwrap_or("en");
+    let messages: serde_json::Value =
+        std::fs::read_to_string(dir.join("_locales").join(locale).join("messages.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+    messages[msg]["message"]
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or(raw)
+}
+
+/// Every extension Rimba knows: built-in first, then the user's, each with its on/off state.
+/// A user folder with the same name as a built-in one is left out (the built-in one wins).
+pub fn installed() -> Vec<Installed> {
+    let off = turned_off();
+    let mut out: Vec<Installed> = Vec::new();
+    let mut scan = |root: Option<PathBuf>, builtin: bool| {
+        let Some(root) = root else { return };
+        let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.join("manifest.json").exists())
+                    .collect()
+            })
+            .unwrap_or_default();
+        dirs.sort();
+        for dir in dirs {
+            let key = dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if out.iter().any(|e| e.key == key) {
+                continue;
+            }
+            let m = manifest(&dir);
+            out.push(Installed {
+                name: if builtin && key == VAULT_DIR {
+                    "Rimba Vault".into()
+                } else {
+                    display_name(&dir, &m)
+                },
+                version: m["version"].as_str().unwrap_or("").to_string(),
+                on: !off.contains(&key),
+                key,
+                dir,
+                builtin,
+            });
+        }
+    };
+    scan(builtin_dir(), true);
+    scan(Some(extensions_dir()), false);
+    out
+}
+
+fn extension_dirs() -> Vec<PathBuf> {
+    installed()
+        .into_iter()
+        .filter(|e| e.on)
+        .map(|e| e.dir)
+        .collect()
+}
+
+/// Turn an extension on or off (from the next start).
+pub fn set_on(key: &str, on: bool) {
+    if !installed().iter().any(|e| e.key == key) {
+        return;
+    }
+    let mut off = turned_off();
+    off.retain(|k| k != key);
+    if !on {
+        off.push(key.to_string());
+    }
+    let body: String = off.iter().map(|k| format!("{k}\n")).collect();
+    if let Err(e) = std::fs::write(off_file(), body) {
+        eprintln!("[ext] cannot save extensions-off: {e}");
+    }
+}
+
+/// Whether Rimba Vault is loaded in this run.
+pub fn vault_loaded() -> bool {
+    LOADED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Set where the command line is made (before CEF starts, on the main thread).
+static LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Comma-separated extension directories for `--load-extension`, if any exist.
 pub fn load_extension_arg() -> Option<String> {
     let dirs = extension_dirs();
+    let builtin = builtin_dir().unwrap_or_default();
+    LOADED.store(
+        dirs.iter()
+            .any(|d| d.starts_with(&builtin) && d.file_name().is_some_and(|n| n == VAULT_DIR)),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     (!dirs.is_empty()).then(|| {
         dirs.iter()
             .map(|p| p.to_string_lossy())
@@ -41,6 +179,10 @@ pub fn load_extension_arg() -> Option<String> {
 /// Chrome derives an unpacked extension's id from its path: SHA-256, first 32 hex digits,
 /// each mapped onto `a`..`p`.
 fn extension_id(dir: &std::path::Path) -> String {
+    // A manifest with a "key" (Rimba Vault's, from the bundle) has the id of that key.
+    if dir.file_name().is_some_and(|n| n == VAULT_DIR) && manifest(dir)["key"].is_string() {
+        return VAULT_ID.to_string();
+    }
     let digest = Sha256::digest(dir.to_string_lossy().as_bytes());
     digest[..16]
         .iter()
@@ -78,7 +220,7 @@ wrap_window_delegate! {
             if let Some(view) = self.view.borrow().as_ref() {
                 window.add_child_view(Some(&mut View::from(view)));
             }
-            window.set_title(Some(&CefString::from("Extensions")));
+            window.set_title(Some(&CefString::from("Rimba Vault")));
             POPUP.with(|p| p.borrow_mut().window = Some(window.clone()));
             window.show();
             window.center_window(Some(&Size { width: 400, height: 620 }));
@@ -116,7 +258,13 @@ pub fn open_popup() {
     if POPUP.with(|p| p.borrow().window.is_some()) {
         return;
     }
-    let Some(dir) = extension_dirs().into_iter().next() else {
+    // Rimba Vault's popup (the address bar's key); another extension's only when it is alone.
+    let dirs = extension_dirs();
+    let vault = dirs
+        .iter()
+        .find(|d| d.file_name().is_some_and(|n| n == VAULT_DIR))
+        .cloned();
+    let Some(dir) = vault.or_else(|| dirs.into_iter().next()) else {
         eprintln!("[ext] no extension in {}", extensions_dir().display());
         return;
     };
@@ -127,14 +275,371 @@ pub fn open_popup() {
     let popup = manifest["action"]["default_popup"]
         .as_str()
         .unwrap_or("popup/index.html");
+    let route = take_popup_route();
     let url = format!(
-        "chrome-extension://{}/{popup}?uilocation=popout",
-        extension_id(&dir)
+        "chrome-extension://{}/{popup}?uilocation=popout{}",
+        extension_id(&dir),
+        if route.is_empty() {
+            String::new()
+        } else {
+            format!("#/{route}")
+        }
     );
     eprintln!("[ext] opening popup {url}");
-    let Some(view) = crate::views::create_plain_view(&url) else {
+    // The popup acts on the page shown now (fill, add a login for it).
+    let (page_url, page_title) = crate::tabs::shown_page()
+        .map(|(_, u, t, _)| (u, t))
+        .unwrap_or_default();
+    let mut client = PopupPageClient::new(page_url, page_title);
+    let Some(view) = crate::views::create_view_with(&url, &mut client) else {
         return;
     };
     let mut delegate = PopupWindowDelegate::new(RefCell::new(Some(view)));
     window_create_top_level(Some(&mut delegate));
+}
+
+// The popup in its own window has no tab of its own to act on; Chrome's toolbar would open it
+// for the page's tab. Bitwarden's popup takes that tab from `senderTabId` in its address, so
+// once it has loaded it asks `chrome.tabs` which tab is the page Rimba shows (by address, then
+// title) and reloads with that id. Rimba's pages are tabs to the extension (each in a window of
+// its own, all active), so the address is what tells them apart.
+wrap_load_handler! {
+    struct PopupPageLoad {
+        url: String,
+        title: String,
+    }
+
+    impl LoadHandler {
+        fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _status: i32) {
+            let Some(f) = frame else { return };
+            if f.is_main() != 1 || self.url.is_empty() {
+                return;
+            }
+            let lit = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into());
+            let code = format!(
+                "(()=>{{if(new URLSearchParams(location.search).has('senderTabId')||!chrome.tabs)return;\
+const u={},ti={};chrome.tabs.query({{}},ts=>{{const c=ts.filter(x=>x.url===u);\
+const t=c.find(x=>x.title===ti)||c[0];if(t)location.replace(location.pathname+\
+'?uilocation=popout&senderTabId='+t.id+location.hash);}});}})()",
+                lit(&self.url),
+                lit(&self.title)
+            );
+            f.execute_java_script(Some(&CefString::from(code.as_str())), None, 0);
+        }
+    }
+}
+
+wrap_client! {
+    struct PopupPageClient {
+        url: String,
+        title: String,
+    }
+
+    impl Client {
+        fn load_handler(&self) -> Option<LoadHandler> {
+            Some(PopupPageLoad::new(self.url.clone(), self.title.clone()))
+        }
+    }
+}
+
+/// The client of a browser window Chrome opened by itself (see `app.rs`, `default_client`).
+pub fn chrome_window_client() -> Client {
+    ChromeWindowClient::new()
+}
+
+wrap_life_span_handler! {
+    struct ChromeWindowLife;
+
+    impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            let Some(b) = browser else { return };
+            // Off the screen at once: its page is taken over below.
+            if let Some(h) = b.host() {
+                let xid = h.window_handle();
+                if xid != 0 {
+                    crate::xsurface::unmap(xid);
+                }
+            }
+            eprintln!("[ext] a Chrome window was opened: its page becomes a Rimba tab");
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct ChromeWindowRequests;
+
+    impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: i32,
+            _is_redirect: i32,
+        ) -> i32 {
+            let (Some(b), Some(f), Some(r)) = (browser, frame, request) else { return 0 };
+            if f.is_main() != 1 {
+                return 0;
+            }
+            let url = CefString::from(&r.url()).to_string();
+            let host = b.host();
+            crate::bridge::post_ui(move || {
+                // Bitwarden's first-run page is onboarding for its own extension: Rimba Vault
+                // is introduced in Settings instead, so it is not opened.
+                let onboarding = url.starts_with("https://bitwarden.com/browser-start");
+                if !onboarding && (crate::tabs::linkable(&url) || url.starts_with("chrome-extension://")) {
+                    crate::tabs::open(&url, true, None);
+                }
+                if let Some(h) = host {
+                    h.close_browser(1);
+                }
+            });
+            // Nothing loads in the Chrome window.
+            1
+        }
+    }
+}
+
+wrap_client! {
+    struct ChromeWindowClient;
+
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(ChromeWindowLife::new())
+        }
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(ChromeWindowRequests::new())
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Rimba Vault from Settings
+
+// Settings → Rimba Vault reads and changes the vault through a hidden page of the extension
+// itself: its empty side-panel page (`sidepanel-disabled.html`, no scripts of its own) has the
+// extension's APIs. It lives in a window that is never shown, made when Settings asks and closed
+// with Settings. Answers come back as console messages (`MSG_VAULT` + JSON), which a page cannot
+// send in the extension's name: only the extension's own page is listened to.
+
+/// Prefix of the helper page's answers.
+const MSG_VAULT: &str = "__rimba:vault:";
+
+/// Bitwarden 2026.11.0's storage keys (chrome.storage.local), checked against the pinned build.
+const KEY_ACTIVE: &str = "global_account_activeAccountId";
+const KEY_ACCOUNTS: &str = "global_account_accounts";
+const KEY_INLINE: &str = "global_autofillSettingsLocal_inlineMenuVisibility";
+
+#[derive(Default)]
+struct Helper {
+    window: Option<Window>,
+    browser: Option<Browser>,
+    loaded: bool,
+    queue: Vec<String>,
+}
+
+thread_local! {
+    static HELPER: RefCell<Helper> = RefCell::new(Helper::default());
+}
+
+/// Run `code` in the helper page (made first if needed; queued until it has loaded).
+fn in_vault(code: String) {
+    if !vault_loaded() {
+        return;
+    }
+    let ready = HELPER.with(|h| {
+        let h = h.borrow();
+        h.loaded.then(|| h.browser.clone()).flatten()
+    });
+    if let Some(b) = ready {
+        if let Some(f) = b.main_frame() {
+            f.execute_java_script(Some(&CefString::from(code.as_str())), None, 0);
+        }
+        return;
+    }
+    let make = HELPER.with(|h| {
+        let mut h = h.borrow_mut();
+        h.queue.push(code);
+        h.window.is_none()
+    });
+    if make {
+        let url = format!("chrome-extension://{VAULT_ID}/sidepanel-disabled.html");
+        let mut client = HelperClient::new();
+        let Some(view) = crate::views::create_view_with(&url, &mut client) else {
+            return;
+        };
+        let mut delegate = HelperWindowDelegate::new(RefCell::new(Some(view)));
+        window_create_top_level(Some(&mut delegate));
+    }
+}
+
+/// Settings closed: the helper goes.
+pub fn close_helper() {
+    let w = HELPER.with(|h| std::mem::take(&mut *h.borrow_mut()).window);
+    if let Some(w) = w {
+        w.close();
+    }
+}
+
+/// `vault.state`: what Settings shows: signed out, locked or unlocked, the account, fill
+/// suggestions. Bitwarden 2026.11.0 counts a vault unlocked while the user key is in its memory
+/// state; in MV3 that state is kept encrypted in `chrome.storage.local` as
+/// `session_user_<id>_crypto_userKey`, readable only with `session-key` in
+/// `chrome.storage.session` (gone when the browser quits). Both there: unlocked.
+fn state_code() -> String {
+    format!(
+        "chrome.storage.local.get([{KEY_ACTIVE:?},{KEY_ACCOUNTS:?},{KEY_INLINE:?}],s=>{{\
+const id=s[{KEY_ACTIVE:?}];const a=(s[{KEY_ACCOUNTS:?}]||{{}})[id]||null;\
+const fill=s[{KEY_INLINE:?}]===undefined?true:s[{KEY_INLINE:?}]!==0;\
+const say=o=>console.debug({MSG_VAULT:?}+JSON.stringify(o));\
+if(!(id&&a))return say({{signedIn:false,email:'',fill,locked:false}});\
+const uk='session_user_'+id+'_crypto_userKey';\
+chrome.storage.local.get(uk,l=>chrome.storage.session.get('session-key',k=>\
+say({{signedIn:true,email:a.email||'',fill,locked:!(l[uk]&&k['session-key'])}})));}})"
+    )
+}
+
+pub fn vault_state() {
+    in_vault(state_code());
+}
+
+/// `vault.lock`: lock the vault now (Bitwarden's own "lock all"), then read the state again so
+/// Settings shows what really happened.
+pub fn vault_lock() {
+    in_vault(format!(
+        "chrome.runtime.sendMessage({{command:'lockAll',source:'manual'}}).catch(()=>{{}})\
+.finally(()=>setTimeout(()=>{{{}}},800))",
+        state_code()
+    ));
+}
+
+/// `vault.fill`: Bitwarden's fill suggestions in pages on (shown when a login field is
+/// focused) or off.
+pub fn vault_fill(on: bool) {
+    let v = if on { 2 } else { 0 };
+    in_vault(format!(
+        "chrome.storage.local.set({{{KEY_INLINE:?}:{v}}},()=>console.debug({MSG_VAULT:?}+JSON.stringify({{fill:{on}}})))"
+    ));
+}
+
+/// The vault popup at one of its views (`generator`, `vault`), for the page shown.
+pub fn open_popup_at(view: &str) {
+    POPUP_ROUTE.with(|r| *r.borrow_mut() = view.to_string());
+    open_popup();
+}
+
+thread_local! {
+    /// The view the next popup opens at (empty: its own start).
+    static POPUP_ROUTE: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+fn take_popup_route() -> String {
+    POPUP_ROUTE.with(|r| std::mem::take(&mut *r.borrow_mut()))
+}
+
+wrap_window_delegate! {
+    struct HelperWindowDelegate {
+        view: RefCell<Option<BrowserView>>,
+    }
+
+    impl ViewDelegate {}
+
+    impl PanelDelegate {}
+
+    impl WindowDelegate {
+        fn on_window_created(&self, window: Option<&mut Window>) {
+            let Some(window) = window else { return };
+            window.set_to_fill_layout();
+            if let Some(view) = self.view.borrow().as_ref() {
+                window.add_child_view(Some(&mut View::from(view)));
+            }
+            // Never shown: the page only lends its extension APIs.
+            HELPER.with(|h| h.borrow_mut().window = Some(window.clone()));
+        }
+
+        fn on_window_destroyed(&self, _window: Option<&mut Window>) {
+            *self.view.borrow_mut() = None;
+        }
+
+        fn is_frameless(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn window_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::CHROME }
+    }
+}
+
+wrap_life_span_handler! {
+    struct HelperLife;
+
+    impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            if let Some(b) = browser {
+                HELPER.with(|h| h.borrow_mut().browser = Some(b.clone()));
+            }
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct HelperLoad;
+
+    impl LoadHandler {
+        fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _status: i32) {
+            let Some(f) = frame else { return };
+            if f.is_main() != 1 {
+                return;
+            }
+            let queue = HELPER.with(|h| {
+                let mut h = h.borrow_mut();
+                h.loaded = true;
+                std::mem::take(&mut h.queue)
+            });
+            for code in queue {
+                f.execute_java_script(Some(&CefString::from(code.as_str())), None, 0);
+            }
+        }
+    }
+}
+
+wrap_display_handler! {
+    struct HelperDisplay;
+
+    impl DisplayHandler {
+        fn on_console_message(
+            &self,
+            browser: Option<&mut Browser>,
+            _level: LogSeverity,
+            message: Option<&CefString>,
+            _source: Option<&CefString>,
+            _line: i32,
+        ) -> i32 {
+            let Some(text) = message.map(|m| m.to_string()) else { return 0 };
+            let Some(json) = text.strip_prefix(MSG_VAULT) else { return 0 };
+            // Only the helper page speaks for the vault.
+            let ours = browser.and_then(|b| b.main_frame()).is_some_and(|f| {
+                CefString::from(&f.url())
+                    .to_string()
+                    .starts_with(&format!("chrome-extension://{VAULT_ID}/"))
+            });
+            if !ours {
+                return 1;
+            }
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return 1 };
+            let state = crate::messages::VaultState {
+                signed_in: v["signedIn"].as_bool(),
+                email: v["email"].as_str().map(|e| e.chars().take(320).collect()),
+                fill: v["fill"].as_bool(),
+                locked: v["locked"].as_bool(),
+            };
+            crate::views::emit_settings("vault.state", &crate::messages::to_json(&state));
+            1
+        }
+    }
+}
+
+wrap_client! {
+    struct HelperClient;
+
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(HelperLife::new()) }
+        fn load_handler(&self) -> Option<LoadHandler> { Some(HelperLoad::new()) }
+        fn display_handler(&self) -> Option<DisplayHandler> { Some(HelperDisplay::new()) }
+    }
 }

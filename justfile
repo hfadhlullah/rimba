@@ -40,6 +40,32 @@ build profile="debug": ui
     else
       echo "warning: no filter lists (offline?): ad blocking is off in this bundle" >&2
     fi
+    # Rimba Vault: Bitwarden's open-source (GPL-3, "oss") browser extension, pinned and checked,
+    # fetched once into third_party/bitwarden. The bundle copy gets a fixed public key so its
+    # id (and the vault data Chromium keeps under it) is the same in every install.
+    bw_ver=2026.11.0
+    bw_zip_sha=407b741949bc8ba3ba2af425c6a3ef124454c7bd72eb0a1db0679dc3c2fd7713
+    bw_lic_sha=b98fbb37db5b23bc5cfdcd16793206a5a7120a7b01f75374e5e0888376e4691c
+    bw=third_party/bitwarden/$bw_ver
+    bw_url="https://github.com/bitwarden/clients/releases/download/browser-v$bw_ver/oss-dist-chrome-$bw_ver.zip"
+    bw_lic_url="https://raw.githubusercontent.com/bitwarden/clients/browser-v$bw_ver/LICENSE_GPL.txt"
+    mkdir -p "$bw"
+    [ -s "$bw/dist.zip" ] || { curl -fsSL --max-time 300 "$bw_url" -o "$bw/dist.zip.new" && mv "$bw/dist.zip.new" "$bw/dist.zip"; } || rm -f "$bw/dist.zip.new"
+    [ -s "$bw/LICENSE_GPL.txt" ] || { curl -fsSL --max-time 60 "$bw_lic_url" -o "$bw/lic.new" && mv "$bw/lic.new" "$bw/LICENSE_GPL.txt"; } || rm -f "$bw/lic.new"
+    if echo "$bw_zip_sha  $bw/dist.zip" | sha256sum -c --quiet - 2>/dev/null \
+       && echo "$bw_lic_sha  $bw/LICENSE_GPL.txt" | sha256sum -c --quiet - 2>/dev/null; then
+      ext=target/bundle/extensions/rimba-vault
+      mkdir -p "$ext" && unzip -q -o "$bw/dist.zip" -d "$ext"
+      python3 -I -c 'import json,sys; p=sys.argv[1]; m=json.load(open(p)); m["key"]=open(sys.argv[2]).read().strip(); json.dump(m,open(p,"w"),indent=2)' "$ext/manifest.json" assets/extensions/rimba-vault.pubkey
+      cp "$bw/LICENSE_GPL.txt" "$ext/LICENSE_GPL.txt"
+      printf '%s\n' "Rimba Vault is Bitwarden's browser extension $bw_ver, unmodified except for the" \
+        "\"key\" in manifest.json (a fixed extension id). Bitwarden is a trademark of Bitwarden Inc." \
+        "Licence: GPL-3.0, see LICENSE_GPL.txt. Source: https://github.com/bitwarden/clients/tree/browser-v$bw_ver" \
+        "(and $bw_url)." > "$ext/NOTICE-RIMBA.txt"
+    else
+      echo "warning: Bitwarden $bw_ver missing or its checksum is wrong: Rimba Vault is not in this bundle" >&2
+      rm -f "$bw/dist.zip" "$bw/LICENSE_GPL.txt"
+    fi
     echo "bundle ready: target/bundle/rimba"
 
 # Install a release build for daily use in ~/.local/opt/rimba-dev and add Rimba to the app

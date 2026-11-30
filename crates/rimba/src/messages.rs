@@ -158,6 +158,22 @@ pub struct SettingsState {
     pub list_easyprivacy: bool,
     pub blocked_today: u32,
     pub collections: Vec<CollectionInfo>,
+    /// Rimba Vault (the built-in Bitwarden) is loaded in this run.
+    pub vault: bool,
+    /// Every extension, built-in first (Settings → Extensions).
+    pub extensions: Vec<ExtensionInfo>,
+}
+
+/// One installed extension.
+#[derive(Serialize, TS, Clone)]
+pub struct ExtensionInfo {
+    /// Its folder name (what `ext.set` names).
+    pub key: String,
+    pub name: String,
+    pub version: String,
+    pub builtin: bool,
+    /// Turned on (takes effect at the next start).
+    pub on: bool,
 }
 
 /// One browser profile found for the bookmark import.
@@ -191,6 +207,24 @@ pub struct ImportScan {
 pub struct SettingsNote {
     pub what: String,
     pub text: String,
+}
+
+/// `vault.state`: what Rimba Vault's own page answered (extensions.rs). The state carries
+/// `signed_in`, `email` and `fill`; an action's answer carries only what it changed.
+#[derive(Serialize, TS)]
+pub struct VaultState {
+    #[serde(rename = "signedIn", skip_serializing_if = "Option::is_none")]
+    #[ts(rename = "signedIn", optional)]
+    pub signed_in: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fill: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub locked: Option<bool>,
 }
 
 /// One saved thing, as the Shelf shows it.
@@ -396,6 +430,7 @@ const EVENTS: &[(&str, &str)] = &[
     ("settings.open", "Empty"),
     ("settings.imports", "ImportScan"),
     ("settings.note", "SettingsNote"),
+    ("vault.state", "VaultState"),
 ];
 
 #[cfg(test)]
@@ -435,6 +470,8 @@ pub fn typescript() -> String {
         Toast::decl(),
         FindResult::decl(),
         EngineInfo::decl(),
+        ExtensionInfo::decl(),
+        VaultState::decl(),
         SettingsState::decl(),
         ImportProfile::decl(),
         ImportBrowser::decl(),

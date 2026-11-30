@@ -914,19 +914,18 @@ fn hide_page(tab: u32) {
 pub fn on_main_window_created(window: Window) {
     with_tabs(|t| t.window = Some(window.clone()));
     views::set_window(&window);
-    let first = with_tabs(|t| t.first.take());
-    match &first {
+    match with_tabs(|t| t.first.take()) {
         Some((id, url)) => {
             with_tabs(|t| {
-                if let Some(x) = t.tab(*id) {
+                if let Some(x) = t.tab(id) {
                     x.creating = true;
                 }
             });
-            create_page(url, *id, true);
+            create_page(&url, id, true);
         }
         None => show_empty(),
     }
-    crate::window::first_page(first);
+    crate::window::first_page();
 }
 
 pub fn on_main_window_destroyed() {

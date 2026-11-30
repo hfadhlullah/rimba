@@ -117,6 +117,18 @@ export type FindResult = { count: number, active: number, };
 
 export type EngineInfo = { id: string, name: string, };
 
+export type ExtensionInfo = { 
+/**
+ * Its folder name (what `ext.set` names).
+ */
+key: string, name: string, version: string, builtin: boolean, 
+/**
+ * Turned on (takes effect at the next start).
+ */
+on: boolean, };
+
+export type VaultState = { signedIn?: boolean, email?: string, fill?: boolean, locked?: boolean, };
+
 export type SettingsState = { theme: string, 
 /**
  * `green` or `mono`: the colour, in the light or dark the theme gives.
@@ -137,7 +149,15 @@ shelfCount: number,
 /**
  * The collection new saves go to (0 is Unsorted).
  */
-throwTo: number, shelfCollapsed: boolean, listEasylist: boolean, listEasyprivacy: boolean, blockedToday: number, collections: Array<CollectionInfo>, };
+throwTo: number, shelfCollapsed: boolean, listEasylist: boolean, listEasyprivacy: boolean, blockedToday: number, collections: Array<CollectionInfo>, 
+/**
+ * Rimba Vault (the built-in Bitwarden) is loaded in this run.
+ */
+vault: boolean, 
+/**
+ * Every extension, built-in first (Settings → Extensions).
+ */
+extensions: Array<ExtensionInfo>, };
 
 export type ImportProfile = { name: string, count: number, 
 /**
@@ -194,4 +214,5 @@ export interface Events {
   'settings.open': Empty;
   'settings.imports': ImportScan;
   'settings.note': SettingsNote;
+  'vault.state': VaultState;
 }

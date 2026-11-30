@@ -20,3 +20,4 @@ bench/work/
 
 # screenshots written by the scripted checks
 tools/e2e/g[0-9]*.png
+third_party/bitwarden/

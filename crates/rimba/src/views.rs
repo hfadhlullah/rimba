@@ -1155,6 +1155,8 @@ pub fn show_settings() -> bool {
 }
 
 pub fn hide_settings_window() {
+    // The vault helper page only lives while Settings is open.
+    crate::extensions::close_helper();
     let sw = with_ui(|ui| {
         ui.settings_open = false;
         ui.settings_win.clone()
@@ -1584,6 +1586,8 @@ pub fn sidebar_ready() {
     layout();
     start_edge_poll();
     crate::tabs::sync_sidebar();
+    // What the sidebar shows from the settings (Rimba Vault's key in the address bar).
+    crate::settingsview::emit_state();
 }
 
 // The hidden sidebar shows nothing at the left edge (design rule). Its overlay is invisible
@@ -2540,12 +2544,6 @@ wrap_life_span_handler! {
     }
 }
 
-wrap_client! {
-    pub struct PlainClient;
-
-    impl Client {}
-}
-
 // A popup (a sign-in window) is handled like a tab's page for what it opens and downloads:
 // popups and tabs from it, middle-clicks, downloads and ad blocking. It does not report its
 // address, title or loading state to the tab list; `tab` is the tab whose page opened it.
@@ -2818,8 +2816,9 @@ pub fn create_page_browser(url: &str, tab: u32, show: bool) -> bool {
 }
 
 /// A Chrome-style view that does not report to the sidebar (the extension popup).
-pub fn create_plain_view(url: &str) -> Option<BrowserView> {
-    let mut client = PlainClient::new();
+/// A Chrome-style view at `url` with its own client (an extension popup's).
+pub fn create_view_with(url: &str, client: &mut Client) -> Option<BrowserView> {
+    let mut client = client.clone();
     let mut delegate = ChromeBrowserViewDelegate::new(RuntimeStyle::CHROME);
     browser_view_create(
         Some(&mut client),

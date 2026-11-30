@@ -113,5 +113,12 @@ wrap_browser_process_handler! {
             crate::window::open_main_window();
             crate::tabs::start_sleep_timer();
         }
+
+        // A browser window Chrome makes by itself (an extension's `chrome.tabs.create` or
+        // `chrome.windows.create`, Bitwarden's "Getting started" page) gets this client: its
+        // page opens as a Rimba tab and the Chrome window, with its tab strip and toolbar, goes.
+        fn default_client(&self) -> Option<Client> {
+            Some(crate::extensions::chrome_window_client())
+        }
     }
 }
