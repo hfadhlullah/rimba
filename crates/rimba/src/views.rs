@@ -2088,7 +2088,7 @@ wrap_display_handler! {
                 crate::bridge::post_ui(move || unveil(tab));
                 return 1;
             }
-            if text == crate::drop::MSG_DRAG_START { crate::drop::drag_started_in_page(); return 1; }
+            if let Some(rest) = text.strip_prefix(crate::drop::MSG_DRAG_START) { crate::drop::drag_started_in_page(rest.trim()); return 1; }
             if text == crate::drop::MSG_DRAG_EXTERNAL { crate::drop::drag_external_entered_page(); return 1; }
             if text == crate::drop::MSG_DRAG_END { crate::drop::drag_ended_in_page(); return 1; }
             if let Some(json) = text.strip_prefix(crate::hint::MSG_HOVER) {

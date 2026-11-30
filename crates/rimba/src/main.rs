@@ -118,7 +118,7 @@ fn clear_stale_lock(profile: &std::path::Path) {
 }
 
 /// Started from a launcher, Rimba's messages went nowhere: keep them in
-/// `~/.local/state/rimba/rimba.log` (the run before in `rimba.log.1`).
+/// `~/.local/state/rimba/rimba.log`.
 fn log_to_file() {
     // Only when they would be lost (a launcher gives /dev/null): a terminal, a pipe or a file
     // the caller chose (the tests' logs) keeps them.
@@ -137,10 +137,14 @@ fn log_to_file() {
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
+    // Appended (a second start that fails must not wipe the running one's log), and kept
+    // small: over 5 MB it starts again.
     let path = dir.join("rimba.log");
-    let _ = std::fs::rename(&path, dir.join("rimba.log.1"));
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 5 * 1024 * 1024) {
+        let _ = std::fs::rename(&path, dir.join("rimba.log.1"));
+    }
     use std::os::unix::io::IntoRawFd;
-    if let Ok(f) = std::fs::File::create(&path) {
+    if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let fd = f.into_raw_fd();
         unsafe {
             libc::dup2(fd, 2);

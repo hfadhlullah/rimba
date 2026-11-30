@@ -24,7 +24,10 @@ pub const DRAG_SCRIPT: &str = r#"(()=>{
   if (window.__rimbaDrag) return; window.__rimbaDrag = 1;
   const d = document;
   let own = false;
-  d.addEventListener('dragstart', () => { own = true; console.debug('__rimba:dragstart__'); }, true);
+  // The link being dragged, as the page has it: Chromium can hand the zone about:blank#blocked
+  // in its place (seen on Reddit), and Rust then saves this address instead.
+  const linkOf = e => { for (const n of (e.composedPath ? e.composedPath() : [])) { if (n && n.href && typeof n.href === 'string') return n.href; } return ''; };
+  d.addEventListener('dragstart', e => { own = true; let u = ''; try { u = linkOf(e); } catch (x) {} console.debug('__rimba:dragstart__' + (u ? ' ' + u : '')); }, true);
   d.addEventListener('dragenter', e => { const t = e.dataTransfer && e.dataTransfer.types; if (t && Array.prototype.indexOf.call(t, 'Files') >= 0) console.debug('__rimba:dragexternal__'); }, true);
   d.addEventListener('dragend', () => { own = false; console.debug('__rimba:dragend__'); }, true);
   d.addEventListener('drop', () => console.debug('__rimba:dragend__'), true);
@@ -34,12 +37,18 @@ pub const DRAG_SCRIPT: &str = r#"(()=>{
   const editable = t => t && (t.isContentEditable || /^(INPUT|TEXTAREA)$/.test(t.tagName));
   const effect = dt => { const a = dt.effectAllowed; return /copy|all|uninitialized/i.test(a) ? 'copy' : /link/i.test(a) ? 'link' : 'move'; };
   window.addEventListener('dragover', e => {
-    if (!own || e.defaultPrevented || !e.dataTransfer || editable(e.target)) return;
+    const dt = e.dataTransfer;
+    if (e.defaultPrevented || !dt || editable(e.target)) return;
+    // Any drag but files from the desktop (those keep the page's own handling): the drag may
+    // have started in a frame or a part of the page that hides its dragstart.
+    if (!own && Array.prototype.indexOf.call(dt.types, 'Files') >= 0) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = effect(e.dataTransfer);
   });
   window.addEventListener('drop', e => {
-    if (own && !e.defaultPrevented && !editable(e.target)) e.preventDefault();
+    const dt = e.dataTransfer;
+    const files = dt && Array.prototype.indexOf.call(dt.types, 'Files') >= 0;
+    if ((own || !files) && !e.defaultPrevented && !editable(e.target)) e.preventDefault();
     own = false;
   });
 })();"#;
@@ -50,10 +59,33 @@ pub fn drag_external_entered_page() {
     crate::views::set_drop_visible(true);
 }
 
-/// A drag started inside the page: show the zone.
-pub fn drag_started_in_page() {
+thread_local! {
+    /// The address of the link the page said it is dragging (empty: none, or not a link).
+    static DRAG_LINK: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// A drag started inside the page: show the zone. `link`: the dragged link's address, if any.
+pub fn drag_started_in_page(link: &str) {
     eprintln!("[drop] drag started in page");
+    let link = if (link.starts_with("https://") || link.starts_with("http://")) && link.len() <= 8192 {
+        link.to_string()
+    } else {
+        String::new()
+    };
+    DRAG_LINK.with(|l| *l.borrow_mut() = link);
     crate::views::set_drop_visible(true);
+}
+
+/// The address to save for a dropped link: Chromium's `about:blank#blocked` stand-in (or any
+/// address that is not a web one) gives way to the link the page said it was dragging.
+fn real_link(data: &str) -> String {
+    let web = data.starts_with("https://") || data.starts_with("http://");
+    let page = DRAG_LINK.with(|l| l.borrow().clone());
+    if !web && data.starts_with("about:") && !page.is_empty() {
+        eprintln!("[drop] {data} replaced by the page's link");
+        return page;
+    }
+    data.to_string()
 }
 
 /// The page's drag ended (dropped on the page or cancelled). Moving onto the zone is not an
@@ -133,7 +165,7 @@ pub fn received(kind: &str, data: &str, title: &str, names: &str) {
             Some(tab) => crate::box_store::save_image(tab, data, title),
             None => eprintln!("[drop] a picture was dropped with no page shown"),
         },
-        "link" => crate::box_store::save_link(data, title),
+        "link" => crate::box_store::save_link(&real_link(data), title),
         "text" => crate::box_store::save_quote(data),
         "file" => crate::box_store::save_files(take_files(), names),
         other => eprintln!("[drop] unknown kind {other}"),

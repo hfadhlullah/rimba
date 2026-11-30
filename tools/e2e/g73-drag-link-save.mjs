@@ -1,0 +1,55 @@
+// G-73: a link dragged from a page onto the Save zone is saved with its real address.
+import { sleep, sh, cdp, startRimba, stopRimba, until, serve, webPages, sidebarTabs, bridge, dbRows, check, results } from './lib.mjs';
+
+const PORT = 8973;
+const page = `<!doctype html><title>Drag</title><body style="margin:0;height:100vh">
+<a id=a href="https://example.com/post/1" style="position:fixed;left:30%;top:30%;font:40px sans-serif">a link</a>
+<a id=b href="https://example.com/post/2" style="position:fixed;left:30%;top:50%;font:40px sans-serif">blocked link</a>
+<div id=own style="position:fixed;left:60%;top:60%;width:200px;height:120px;background:#ccc">own zone</div>
+<script>
+window.log = { over: 0, accepted: 0, drops: 0, ownDrops: 0 };
+addEventListener('dragover', e => { log.over++; if (e.defaultPrevented) log.accepted++; });
+addEventListener('drop', e => { log.drops++; log.effect = e.dataTransfer.dropEffect; });
+const o = document.getElementById('own');
+o.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; });
+o.addEventListener('drop', e => { e.preventDefault(); log.ownDrops++; });
+document.getElementById('b').addEventListener('dragstart', e => e.dataTransfer.setData('text/uri-list', 'about:blank#blocked'));
+</script></body>`;
+const srv = serve(PORT, { '/d.html': (_q, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(page); } });
+const h = startRimba({ args: [`http://localhost:${PORT}/d.html`] });
+const geo = (id) => { const o = sh(`xwininfo -id ${id}`); const g = (r) => +r.exec(o)[1]; return { x: g(/Absolute upper-left X:\s+(-?\d+)/), y: g(/Absolute upper-left Y:\s+(-?\d+)/), w: g(/Width: (\d+)/), h: g(/Height: (\d+)/) }; };
+const pid = (id) => +(/= (\d+)/.exec(sh(`xprop -id ${id} _NET_WM_PID 2>/dev/null || true`))?.[1] ?? 0);
+const win = () => sh('xprop -root _NET_CLIENT_LIST').replace(/^[^#]*# ?/, '').split(', ').filter((x) => x.startsWith('0x') && pid(x) === h.proc.pid)[0];
+const at = async (sel) => {
+  const g = geo(win());
+  const r = JSON.parse(await cdp('d.html', `JSON.stringify((() => { const b = document.querySelector('${sel}').getBoundingClientRect(); return { ix: b.x + b.width / 2, iy: b.y + b.height / 2, w: innerWidth, h: innerHeight }; })())`));
+  return { x: Math.round(g.x + g.w - r.w + r.ix), y: Math.round(g.y + g.h - r.h + r.iy) };
+};
+async function drag(from, to) {
+  sh(`xdotool mousemove ${from.x} ${from.y}`); await sleep(250);
+  sh('xdotool mousedown 1'); await sleep(150);
+  for (let i = 1; i <= 16; i++) { sh(`xdotool mousemove ${Math.round(from.x + (to.x - from.x) * i / 16)} ${Math.round(from.y + (to.y - from.y) * i / 16)}`); await sleep(50); }
+  await sleep(600);
+  sh('xdotool mouseup 1'); await sleep(900);
+}
+try {
+  await until(async () => (await webPages()).length === 1 && (await sidebarTabs()).length === 1, 'page', 30000);
+  await sleep(2000);
+  await bridge('sidebar.pin', { on: '0' }); await sleep(800);
+  const g = geo(win());
+  await drag(await at('#a'), { x: g.x + g.w - 70, y: g.y + Math.round(g.h / 2) });
+  await sleep(1500);
+  const rows = dbRows(h.data, 'SELECT kind, url FROM box_items ORDER BY id');
+  check('G-73 the dragged link is saved with its address', rows.some((r) => r[1] === 'https://example.com/post/1'), JSON.stringify(rows));
+  await sleep(1500);
+  await drag(await at('#b'), { x: g.x + g.w - 70, y: g.y + Math.round(g.h / 2) });
+  await sleep(1500);
+  const rows2 = dbRows(h.data, 'SELECT kind, url FROM box_items ORDER BY id');
+  check('G-73 a link Chromium hands over as about:blank#blocked is saved with its real address', rows2.some((r) => r[1] === 'https://example.com/post/2'), JSON.stringify(rows2));
+} catch (e) {
+  check('ran to the end', false, String(e));
+} finally {
+  await stopRimba(h);
+  srv.close();
+}
+process.exit(results.every((r) => r.ok) ? 0 : 1);
