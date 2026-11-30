@@ -66,6 +66,27 @@ build profile="debug": ui
       echo "warning: Bitwarden $bw_ver missing or its checksum is wrong: Rimba Vault is not in this bundle" >&2
       rm -f "$bw/dist.zip" "$bw/LICENSE_GPL.txt"
     fi
+    # Rimba Vault Local: Vaultwarden (AGPL-3.0), built once from its pinned source into
+    # third_party/vaultwarden (several minutes the first time), shipped next to Rimba.
+    vw_ver=1.37.5
+    vw_rev=6ed6921cc2b0e03b4d74189574d2a5e71c512e97
+    vw=third_party/vaultwarden/$vw_ver
+    if [ ! -x "$vw/bin/vaultwarden" ]; then
+      cargo install --git https://github.com/dani-garcia/vaultwarden --rev "$vw_rev" --features sqlite --locked --root "$vw" \
+        || echo "warning: Vaultwarden did not build: Rimba Vault Local is not in this bundle" >&2
+    fi
+    if [ -x "$vw/bin/vaultwarden" ]; then
+      mkdir -p target/bundle/vaultwarden && cp -f "$vw/bin/vaultwarden" target/bundle/vaultwarden/vaultwarden
+      [ -s "$vw/LICENSE.txt" ] || curl -fsSL --max-time 60 "https://raw.githubusercontent.com/dani-garcia/vaultwarden/$vw_rev/LICENSE.txt" -o "$vw/LICENSE.txt" || true
+      if [ -s "$vw/LICENSE.txt" ]; then
+        cp -f "$vw/LICENSE.txt" target/bundle/vaultwarden/LICENSE.txt
+      else
+        echo "warning: Vaultwarden's licence could not be fetched: this bundle must not be shared until it has LICENSE.txt" >&2
+      fi
+      printf '%s\n' "Vaultwarden $vw_ver (AGPL-3.0, see LICENSE.txt), unmodified, built with --features sqlite." \
+        "Source: https://github.com/dani-garcia/vaultwarden/tree/$vw_rev" \
+        "Rimba runs it for Rimba Vault's Local storage, on 127.0.0.1 only." > target/bundle/vaultwarden/NOTICE-RIMBA.txt
+    fi
     echo "bundle ready: target/bundle/rimba"
 
 # Install a release build for daily use in ~/.local/opt/rimba-dev and add Rimba to the app

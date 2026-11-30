@@ -1573,3 +1573,42 @@ mod tests {
         assert_eq!(s.load_tabs().unwrap().len(), 1);
     }
 }
+
+/// Rimba Vault's local server (Vaultwarden) keeps its own SQLite database; Rimba only reads how
+/// many accounts it has (to close signups once there is one) and copies it for a backup.
+pub mod vault_db {
+    use std::path::Path;
+
+    /// How many accounts the server's database has (0 when it does not exist yet).
+    pub fn users(db: &Path) -> Result<i64, String> {
+        if !db.exists() {
+            return Ok(0);
+        }
+        let c =
+            rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(|e| e.to_string())?;
+        let has: bool = c
+            .query_row(
+                "SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'users'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !has {
+            return Ok(0);
+        }
+        c.query_row("SELECT count(*) FROM users", [], |r| r.get(0))
+            .map_err(|e| e.to_string())
+    }
+
+    /// A consistent copy of the database at `to` (SQLite's `VACUUM INTO`, safe while the server
+    /// runs); `to` must not exist.
+    pub fn copy(db: &Path, to: &Path) -> Result<(), String> {
+        let c =
+            rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(|e| e.to_string())?;
+        c.execute("VACUUM INTO ?1", [to.to_string_lossy().as_ref()])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+}

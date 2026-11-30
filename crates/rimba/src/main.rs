@@ -24,6 +24,7 @@ mod scheme;
 mod settingsview;
 mod tabs;
 mod toast;
+mod vault_server;
 mod views;
 mod window;
 mod xsurface;
@@ -40,6 +41,11 @@ fn main() {
     };
 
     let is_browser = cmd_line.has_switch(Some(&CefString::from("type"))) != 1;
+    // Rimba Vault Local's certificate exists before the engine reads its command line (in
+    // `execute_process`): the pin to it is passed only then.
+    if is_browser {
+        vault_server::ensure_identity();
+    }
     let mut app = app::RimbaApp::new();
     let ret = execute_process(
         Some(args.as_main_args()),

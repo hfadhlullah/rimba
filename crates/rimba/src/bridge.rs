@@ -407,7 +407,22 @@ fn dispatch(cmd: &str, query: &str) {
             }
         }
         "ext.popup" => crate::extensions::open_popup(),
-        "vault.state" => crate::extensions::vault_state(),
+        "vault.state" => {
+            crate::vault_server::close_signups_if_needed();
+            crate::extensions::vault_state();
+            // The local vault's accounts and backup age, as Settings shows them.
+            crate::settingsview::emit_state();
+        }
+        "vault.export" => crate::vault_server::export_ask(),
+        "vault.signup" => {
+            crate::vault_server::open_signup_window();
+            crate::settingsview::emit_state();
+        }
+        "vault.export_to" => {
+            if let Some(f) = param(query, "folder") {
+                crate::vault_server::export_to(&f);
+            }
+        }
         "vault.lock" => crate::extensions::vault_lock(),
         "vault.fill" => crate::extensions::vault_fill(param(query, "on").as_deref() == Some("1")),
         "vault.open" => {

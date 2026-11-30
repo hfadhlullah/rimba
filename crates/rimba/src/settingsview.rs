@@ -40,6 +40,7 @@ pub const ENGINES: [(&str, &str, &str); 4] = [
 struct State {
     theme: String,
     palette: String,
+    vault_storage: String,
     search: String,
     adblock: bool,
     fav_in_bar: bool,
@@ -56,6 +57,7 @@ struct State {
 static STATE: Mutex<State> = Mutex::new(State {
     theme: String::new(),
     palette: String::new(),
+    vault_storage: String::new(),
     search: String::new(),
     adblock: true,
     fav_in_bar: true,
@@ -74,6 +76,9 @@ fn state() -> State {
     // Before `load` (and without a database) the defaults apply.
     if s.theme.is_empty() {
         s.theme = "system".into();
+    }
+    if s.vault_storage.is_empty() {
+        s.vault_storage = "cloud".into();
     }
     if s.palette.is_empty() {
         s.palette = "green".into();
@@ -102,6 +107,7 @@ pub fn load() {
         match k.as_str() {
             "theme" => st.theme = v,
             "palette" => st.palette = v,
+            "vault_storage" => st.vault_storage = v,
             "search" => st.search = v,
             "adblock" => st.adblock = v == "1",
             "fav_in_bar" => st.fav_in_bar = v == "1",
@@ -137,6 +143,23 @@ pub fn theme() -> String {
 /// `green` or `mono`.
 pub fn palette() -> String {
     state().palette
+}
+
+/// Rimba Vault keeps the vault on this PC (Local) rather than Bitwarden's cloud.
+pub fn vault_local() -> bool {
+    state().vault_storage == "local"
+}
+
+/// Storage changed: start or stop the local server and point Rimba Vault at it or at the cloud.
+fn apply_vault_storage(local: bool) {
+    if local {
+        // A first account may sign up for the next 15 minutes (nothing once one exists).
+        crate::vault_server::open_signup_window();
+        crate::extensions::vault_point(crate::vault_server::base_url());
+    } else {
+        crate::extensions::vault_point(None);
+        crate::vault_server::stop();
+    }
 }
 
 /// Minutes a tab may stay in the background before it sleeps (0: never).
@@ -291,6 +314,12 @@ fn state_json() -> String {
     messages::to_json(&SettingsState {
         theme: st.theme,
         palette: st.palette,
+        vault_storage: st.vault_storage,
+        vault_local_available: crate::vault_server::available(),
+        vault_local_running: crate::vault_server::running(),
+        vault_local_users: crate::vault_server::users() as u32,
+        vault_signup_open: crate::vault_server::signups_open(),
+        vault_backup_days: crate::vault_server::backup_age_days().map_or(-1, |d| d as i64),
         search: st.search,
         adblock: st.adblock,
         fav_in_bar: st.fav_in_bar,
@@ -376,6 +405,7 @@ pub fn set(key: &str, value: &str) {
         match key {
             "theme" => st.theme = value.into(),
             "palette" => st.palette = value.into(),
+            "vault_storage" => st.vault_storage = value.into(),
             "search" => st.search = value.into(),
             "adblock" => st.adblock = value == "1",
             "fav_in_bar" => st.fav_in_bar = value == "1",
@@ -398,6 +428,9 @@ pub fn set(key: &str, value: &str) {
     }
     if key == "theme" {
         apply_web_theme();
+    }
+    if key == "vault_storage" {
+        apply_vault_storage(value == "local");
     }
     if key == "palette" {
         // The windows' own background (seen before a view paints) takes the new colour.

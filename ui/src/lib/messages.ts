@@ -133,7 +133,31 @@ export type SettingsState = { theme: string,
 /**
  * `green` or `mono`: the colour, in the light or dark the theme gives.
  */
-palette: string, search: string, adblock: boolean, favInBar: boolean, 
+palette: string, 
+/**
+ * Rimba Vault's storage: `cloud` (Bitwarden's servers) or `local` (Vaultwarden on this PC).
+ */
+vaultStorage: string, 
+/**
+ * The bundle has the local server.
+ */
+vaultLocalAvailable: boolean, 
+/**
+ * The local server is running.
+ */
+vaultLocalRunning: boolean, 
+/**
+ * Accounts in the local vault.
+ */
+vaultLocalUsers: number, 
+/**
+ * A first account may sign up now (no account yet, inside the 15-minute window).
+ */
+vaultSignupOpen: boolean, 
+/**
+ * Days since the last Export backup; -1: never.
+ */
+vaultBackupDays: number, search: string, adblock: boolean, favInBar: boolean, 
 /**
  * Minutes in the background before a tab sleeps; 0 is never.
  */

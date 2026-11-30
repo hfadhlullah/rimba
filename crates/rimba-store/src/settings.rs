@@ -8,7 +8,7 @@ use rusqlite::params;
 pub const ENGINES: [&str; 4] = ["duckduckgo", "google", "brave", "startpage"];
 
 /// Every setting key.
-pub const KEYS: [&str; 12] = [
+pub const KEYS: [&str; 13] = [
     "theme",
     "search",
     "adblock",
@@ -21,6 +21,7 @@ pub const KEYS: [&str; 12] = [
     "list_easylist",
     "list_easyprivacy",
     "palette",
+    "vault_storage",
 ];
 
 /// Is `value` allowed for `key`?
@@ -29,6 +30,8 @@ pub fn valid(key: &str, value: &str) -> bool {
         "theme" => matches!(value, "system" | "light" | "dark"),
         // The colour: Rimba's green, or monochrome (each in light and dark).
         "palette" => matches!(value, "green" | "mono"),
+        // Where Rimba Vault keeps the vault: Bitwarden's cloud, or the server Rimba runs here.
+        "vault_storage" => matches!(value, "cloud" | "local"),
         "search" => ENGINES.contains(&value),
         "adblock" | "fav_in_bar" => matches!(value, "0" | "1"),
         // Minutes in the background before a tab sleeps; 0 is never.
@@ -54,6 +57,7 @@ pub fn default_of(key: &str) -> &'static str {
     match key {
         "theme" => "system",
         "palette" => "green",
+        "vault_storage" => "cloud",
         "search" => "duckduckgo",
         "sleep_min" => "15",
         "reveal" => "instant",

@@ -930,6 +930,7 @@ pub fn on_main_window_created(window: Window) {
 
 pub fn on_main_window_destroyed() {
     eprintln!("[tabs] window closed: quitting");
+    crate::vault_server::stop();
     with_tabs(|t| t.window = None);
     views::close_overlays();
     quit_message_loop();

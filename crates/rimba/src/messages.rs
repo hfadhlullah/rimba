@@ -138,6 +138,19 @@ pub struct SettingsState {
     pub theme: String,
     /// `green` or `mono`: the colour, in the light or dark the theme gives.
     pub palette: String,
+    /// Rimba Vault's storage: `cloud` (Bitwarden's servers) or `local` (Vaultwarden on this PC).
+    pub vault_storage: String,
+    /// The bundle has the local server.
+    pub vault_local_available: bool,
+    /// The local server is running.
+    pub vault_local_running: bool,
+    /// Accounts in the local vault.
+    pub vault_local_users: u32,
+    /// A first account may sign up now (no account yet, inside the 15-minute window).
+    pub vault_signup_open: bool,
+    /// Days since the last Export backup; -1: never.
+    #[ts(type = "number")]
+    pub vault_backup_days: i64,
     pub search: String,
     pub adblock: bool,
     pub fav_in_bar: bool,

@@ -429,6 +429,10 @@ const KEY_ACTIVE: &str = "global_account_activeAccountId";
 const KEY_ACCOUNTS: &str = "global_account_accounts";
 const KEY_INLINE: &str = "global_autofillSettingsLocal_inlineMenuVisibility";
 
+/// Bitwarden stores every value in `chrome.storage.local` wrapped as
+/// `{"__json__":true,"value":"<JSON text>"}`: these JS helpers read (`U`) and wrap (`W`) one.
+const JS_WRAP: &str = "const U=v=>(v&&v.__json__)?JSON.parse(v.value):v;const W=v=>({__json__:true,value:JSON.stringify(v)});";
+
 #[derive(Default)]
 struct Helper {
     window: Option<Window>,
@@ -446,6 +450,9 @@ fn in_vault(code: String) {
     if !vault_loaded() {
         return;
     }
+    // Each snippet in its own block: the page keeps top-level `const`s between snippets, so a
+    // second snippet declaring the same helper would fail.
+    let code = format!("{{\n{code}\n}}");
     let ready = HELPER.with(|h| {
         let h = h.borrow();
         h.loaded.then(|| h.browser.clone()).flatten()
@@ -487,9 +494,9 @@ pub fn close_helper() {
 /// `chrome.storage.session` (gone when the browser quits). Both there: unlocked.
 fn state_code() -> String {
     format!(
-        "chrome.storage.local.get([{KEY_ACTIVE:?},{KEY_ACCOUNTS:?},{KEY_INLINE:?}],s=>{{\
-const id=s[{KEY_ACTIVE:?}];const a=(s[{KEY_ACCOUNTS:?}]||{{}})[id]||null;\
-const fill=s[{KEY_INLINE:?}]===undefined?true:s[{KEY_INLINE:?}]!==0;\
+        "{JS_WRAP}chrome.storage.local.get([{KEY_ACTIVE:?},{KEY_ACCOUNTS:?},{KEY_INLINE:?}],s=>{{\
+const id=U(s[{KEY_ACTIVE:?}]);const a=(U(s[{KEY_ACCOUNTS:?}])||{{}})[id]||null;\
+const iv=U(s[{KEY_INLINE:?}]);const fill=iv===undefined||iv===null?true:iv!==0;\
 const say=o=>console.debug({MSG_VAULT:?}+JSON.stringify(o));\
 if(!(id&&a))return say({{signedIn:false,email:'',fill,locked:false}});\
 const uk='session_user_'+id+'_crypto_userKey';\
@@ -512,12 +519,35 @@ pub fn vault_lock() {
     ));
 }
 
+/// Point Rimba Vault at a server: `Some(base)` is the local one (Bitwarden's "self-hosted"),
+/// `None` Bitwarden's cloud. Bitwarden 2026.11.0 keeps it in `global_environment_environment`
+/// (`setEnvironment`) and follows a change to it at once (its storage service watches
+/// `chrome.storage.onChanged`; its login screen then reads "Accessing: self-hosted"). No reload:
+/// `chrome.runtime.reload()` unloads an extension loaded with `--load-extension` until the next
+/// start. Your account on the other server is not touched: you sign in again on this one.
+pub fn vault_point(base: Option<String>) {
+    let env = match &base {
+        Some(b) => serde_json::json!({ "region": "Self-hosted", "urls": {
+            "base": b, "api": null, "identity": null, "webVault": null, "icons": null,
+            "notifications": null, "events": null, "keyConnector": null, "send": null } }),
+        None => serde_json::json!({ "region": "US", "urls": null }),
+    };
+    eprintln!(
+        "[vault] pointing Rimba Vault at {}",
+        base.as_deref().unwrap_or("Bitwarden's cloud")
+    );
+    in_vault(format!(
+        "{JS_WRAP}chrome.storage.local.set({{'global_environment_environment':W({env})}},()=>{{\
+console.debug({MSG_VAULT:?}+JSON.stringify({{pointed:true}}));}})"
+    ));
+}
+
 /// `vault.fill`: Bitwarden's fill suggestions in pages on (shown when a login field is
 /// focused) or off.
 pub fn vault_fill(on: bool) {
     let v = if on { 2 } else { 0 };
     in_vault(format!(
-        "chrome.storage.local.set({{{KEY_INLINE:?}:{v}}},()=>console.debug({MSG_VAULT:?}+JSON.stringify({{fill:{on}}})))"
+        "{JS_WRAP}chrome.storage.local.set({{{KEY_INLINE:?}:W({v})}},()=>console.debug({MSG_VAULT:?}+JSON.stringify({{fill:{on}}})))"
     ));
 }
 
@@ -622,6 +652,10 @@ wrap_display_handler! {
                 return 1;
             }
             let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return 1 };
+            if v["pointed"].as_bool() == Some(true) {
+                eprintln!("[vault] Rimba Vault now uses the chosen server");
+                return 1;
+            }
             let state = crate::messages::VaultState {
                 signed_in: v["signedIn"].as_bool(),
                 email: v["email"].as_str().map(|e| e.chars().take(320).collect()),

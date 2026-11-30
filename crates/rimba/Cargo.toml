@@ -18,5 +18,7 @@ serde_json.workspace = true
 sha2 = "=0.10.8"
 x11-dl = "=2.21.0"
 libc = "=0.2.191"
+# Rimba Vault Local: the local server's own certificate (vault_server.rs).
+rcgen = "=0.13.2"
 rimba-store = { path = "../rimba-store" }
 ts-rs.workspace = true

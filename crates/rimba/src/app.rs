@@ -87,6 +87,15 @@ wrap_app! {
             }
             cl.append_switch_with_value(Some(&features), Some(&CefString::from(list.as_str())));
             cl.append_switch(Some(&CefString::from("ignore-gpu-blocklist")));
+            // Rimba Vault Local: trust the local server's own certificate, by its key, in this
+            // process only (vault_server.rs). Nothing else is trusted and nothing system-wide changes.
+            if let Some(c) = crate::vault_server::conf().filter(|c| !c.spki.is_empty()) {
+                eprintln!("[vault] trusting the local server's key");
+                cl.append_switch_with_value(
+                    Some(&CefString::from("ignore-certificate-errors-spki-list")),
+                    Some(&CefString::from(c.spki.as_str())),
+                );
+            }
             // Unpacked extension directory (Bitwarden), see extensions.rs.
             if let Some(dirs) = crate::extensions::load_extension_arg() {
                 cl.append_switch_with_value(

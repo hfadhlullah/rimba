@@ -243,6 +243,11 @@ pub fn open_main_window() {
     );
     crate::box_store::init();
     crate::settingsview::load();
+    // Rimba Vault Local: its server runs while Rimba does.
+    if crate::settingsview::vault_local() {
+        crate::vault_server::start();
+        crate::vault_server::remind_backup();
+    }
     // Pages follow Rimba's theme from the first one on.
     crate::settingsview::apply_web_theme();
     // The filter lists are chosen in Settings, so the engine is built once they are read.

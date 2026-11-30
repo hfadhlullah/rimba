@@ -19,7 +19,6 @@
     ['about', 'About']
   ] as const;
   // The user agent gives the major version only (the rest reads 0.0.0).
-  const storageHint = 'Cloud: Bitwarden’s servers, encrypted, syncs to your phone. Local, on this PC only, comes in the next update.';
   const ENGINE = /Chrome\/(\d+)/.exec(navigator.userAgent)?.[1] ?? '';
   const THEMES: [string, string][] = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']];
   const PALETTES: [string, string][] = [['green', 'Green'], ['mono', 'Monochrome']];
@@ -44,6 +43,19 @@
   let theme = $state('system');
   let palette = $state('green');
   let vaultOn = $state(false);
+  let storage = $state('cloud');
+  let localAvailable = $state(false);
+  let localRunning = $state(false);
+  let localUsers = $state(0);
+  let signupOpen = $state(false);
+  let backupDays = $state(-1);
+  const storageHint = $derived(
+    storage === 'local'
+      ? 'On this PC only, encrypted with your master password. Back it up: it is your only copy.'
+      : 'Bitwarden’s servers, encrypted with your master password, syncs to your phone.'
+  );
+  const backupText = $derived(backupDays < 0 ? 'Never backed up' : backupDays === 0 ? 'Backed up today' : `Last backup ${backupDays} day${backupDays === 1 ? '' : 's'} ago`);
+  const backupDue = $derived(storage === 'local' && localUsers > 0 && (backupDays < 0 || backupDays >= 30));
   let extensions = $state<ExtensionInfo[]>([]);
   // Rimba Vault's own state, read from the extension when the section is shown.
   let vault = $state<{ signedIn: boolean; email: string; fill: boolean; locked: boolean; read: boolean }>({ signedIn: false, email: '', fill: true, locked: false, read: false });
@@ -158,6 +170,12 @@
         theme = d.theme;
         palette = d.palette;
         vaultOn = d.vault;
+        storage = d.vaultStorage;
+        localAvailable = d.vaultLocalAvailable;
+        localRunning = d.vaultLocalRunning;
+        localUsers = d.vaultLocalUsers;
+        signupOpen = d.vaultSignupOpen;
+        backupDays = d.vaultBackupDays;
         extensions = d.extensions;
         search = d.search;
         adblock = d.adblock;
@@ -325,10 +343,15 @@
           <div class="set__row"><div class="set__l"><span class="set__label" id="lFill">Fill suggestions in pages</span><span class="set__hint">A Rimba Vault menu on login fields.</span></div><div class="set__c">{@render vaultToggle()}</div></div>
           <div class="set__row"><div class="set__l"><span class="set__label" id="lStore">Where your vault is kept</span><span class="set__hint">{storageHint}</span></div><div class="set__c">
             <div class="seg" role="radiogroup" aria-labelledby="lStore">
-              <button class="seg__b" role="radio" aria-checked="true" data-store="cloud">Cloud</button>
-              <button class="seg__b" role="radio" aria-checked="false" disabled title="Coming in the next update" data-store="local">Local</button>
+              <button class="seg__b" role="radio" aria-checked={storage === 'cloud'} data-store="cloud" onclick={() => set('vault_storage', 'cloud')}>Cloud</button>
+              <button class="seg__b" role="radio" aria-checked={storage === 'local'} data-store="local" disabled={!localAvailable} title={localAvailable ? 'On this PC only' : 'Not in this build'} onclick={() => set('vault_storage', 'local')}>Local</button>
             </div>
           </div></div>
+          <p class="set__hint" data-store-note>Switching signs you in again on the other side; nothing is deleted. To move your logins, export them in Rimba Vault (Settings → Export vault) and import them on the other side.</p>
+          {#if storage === 'local'}
+            <div class="set__row"><div class="set__l"><span class="set__label">Local vault</span><span class="set__hint" data-local-status>{localRunning ? 'Running on this PC' : 'Starting…'}{localUsers > 0 ? '' : signupOpen ? ' · create your account in Rimba Vault (open for 15 minutes)' : ' · sign-up is closed'}</span></div><div class="set__c">{#if localUsers === 0 && !signupOpen}<button class="btn" data-vault-signup onclick={() => send('vault.signup')}>Allow sign-up for 15 minutes</button>{/if}</div></div>
+            <div class="set__row"><div class="set__l"><span class="set__label">Backup</span><span class="set__hint" class:set__warn={backupDue} data-backup>{backupDue ? `${backupText}: back up now, it is your only copy` : backupText}</span></div><div class="set__c"><button class="btn" data-vault-export disabled={localUsers === 0} onclick={() => send('vault.export')}>Export backup…</button></div></div>
+          {/if}
           <p class="set__credit">Rimba Vault is <a href="https://bitwarden.com" onclick={(e) => { e.preventDefault(); send('tab.open', { url: 'https://github.com/bitwarden/clients' }); }}>Bitwarden</a>’s open-source browser extension (GPL-3.0), built in. Bitwarden is a trademark of Bitwarden Inc.</p>
         {/if}
       {:else if section === 'extensions'}
@@ -368,6 +391,7 @@
   .set__main h1 { margin: 0 0 var(--s-5); font-family: var(--font-display); font-weight: var(--w-regular); font-size: 2.25rem; line-height: 1; letter-spacing: -0.01em; }
   .set__h2 { margin: var(--s-6) 0 var(--s-2); font-size: var(--text-ui); font-weight: var(--w-bold); color: var(--ink); }
   .set__h2--first { margin-top: 0; }
+  .set__warn { color: var(--wc-close); font-weight: var(--w-bold); }
   .set__credit { margin-top: var(--s-5); font-size: 0.8125rem; color: var(--ink-3); }
   .set__credit a { color: var(--ink-2); }
   .about { display: flex; align-items: center; gap: var(--s-4); padding-block: var(--s-2) var(--s-5); border-bottom: 1px solid var(--line); }

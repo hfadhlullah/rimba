@@ -70,7 +70,7 @@ try {
   const gen = await popup();
   check('G-08 Generate password opens the vault at its generator', !!gen?.url.includes('#/generator'), gen?.url);
   const fill = gen ? await cdp('uilocation=popout', `new Promise(r => chrome.storage.local.get('global_autofillSettingsLocal_inlineMenuVisibility', s => r(JSON.stringify(s))))`) : '';
-  check('G-08 the fill switch turns Bitwarden\'s fill menu off (its setting is 0)', /:0\}/.test(fill), fill);
+  check('G-08 the fill switch turns Bitwarden\'s fill menu off (its setting is 0, in Bitwarden\'s wrapped form)', /"__json__":true,"value":"0"/.test(fill), fill);
   // Status reading, with a pretend account written into this throwaway profile's extension
   // storage (Bitwarden's own keys): unlocked while the user key and the session key are there.
   const status2 = async () => {
@@ -81,7 +81,7 @@ try {
   };
   await closePopup();
   await status2();
-  await cdp('sidepanel-disabled', `new Promise(r => chrome.storage.local.set({ global_account_activeAccountId: 'u1', global_account_accounts: { u1: { email: 'test@example.com' } }, session_user_u1_crypto_userKey: 'x' }, () => chrome.storage.session.set({ 'session-key': 'k' }, () => r(1))))`);
+  await cdp('sidepanel-disabled', `new Promise(r => chrome.storage.local.set({ global_account_activeAccountId: { __json__: true, value: JSON.stringify('u1') }, global_account_accounts: { __json__: true, value: JSON.stringify({ u1: { email: 'test@example.com' } }) }, session_user_u1_crypto_userKey: 'x' }, () => chrome.storage.session.set({ 'session-key': 'k' }, () => r(1))))`);
   const unlocked = await status2();
   await cdp('sidepanel-disabled', `new Promise(r => chrome.storage.session.remove('session-key', () => r(1)))`);
   const locked = await status2();
