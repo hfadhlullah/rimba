@@ -27,7 +27,27 @@ pub const DRAG_SCRIPT: &str = r#"(()=>{
   // The link being dragged, as the page has it: Chromium can hand the zone about:blank#blocked
   // in its place (seen on Reddit), and Rust then saves this address instead.
   const linkOf = e => { for (const n of (e.composedPath ? e.composedPath() : [])) { if (n && n.href && typeof n.href === 'string') return n.href; } return ''; };
-  d.addEventListener('dragstart', e => { own = true; let u = ''; try { u = linkOf(e); } catch (x) {} console.debug('__rimba:dragstart__' + (u ? ' ' + u : '')); }, true);
+  // The picture shown with the dragged link (a post's image or video poster), for a site like
+  // Reddit that gives Rimba's own request no og:image: the largest one in the nearest block
+  // around the link that has one, never climbing past a screen-high block.
+  const picOf = e => {
+    let n = e.composedPath ? e.composedPath()[0] : e.target;
+    for (let i = 0; n && i < 10; i++) {
+      if (n.nodeType === 1) {
+        if (n === d.body || n === d.documentElement || n.getBoundingClientRect().height > innerHeight * 1.2) break;
+        let best = '', area = 0;
+        for (const m of n.querySelectorAll('img,[poster]')) {
+          const r = m.getBoundingClientRect(), a = r.width * r.height;
+          const src = m.tagName === 'IMG' ? (m.currentSrc || m.src) : new URL(m.getAttribute('poster'), location.href).href;
+          if (r.width >= 100 && r.height >= 60 && a > area && /^https?:/.test(src)) { best = src; area = a; }
+        }
+        if (best) return best;
+      }
+      n = n.parentNode || n.host;
+    }
+    return '';
+  };
+  d.addEventListener('dragstart', e => { own = true; let u = '', p = ''; try { u = linkOf(e); if (u) p = picOf(e); } catch (x) {} console.debug('__rimba:dragstart__' + (u ? ' ' + u + (p ? '\t' + p : '') : '')); }, true);
   d.addEventListener('dragenter', e => { const t = e.dataTransfer && e.dataTransfer.types; if (t && Array.prototype.indexOf.call(t, 'Files') >= 0) console.debug('__rimba:dragexternal__'); }, true);
   d.addEventListener('dragend', () => { own = false; console.debug('__rimba:dragend__'); }, true);
   d.addEventListener('drop', () => console.debug('__rimba:dragend__'), true);
@@ -65,8 +85,16 @@ thread_local! {
 }
 
 /// A drag started inside the page: show the zone. `link`: the dragged link's address, if any.
-pub fn drag_started_in_page(link: &str) {
+pub fn drag_started_in_page(said: &str) {
     eprintln!("[drop] drag started in page");
+    let (link, pic) = said.split_once('\t').unwrap_or((said, ""));
+    let pic = if (pic.starts_with("https://") || pic.starts_with("http://")) && pic.len() <= 8192 {
+        pic.to_string()
+    } else {
+        String::new()
+    };
+    crate::box_store::set_drag_picture(link.trim(), pic);
+    let link = link.trim();
     let link = if (link.starts_with("https://") || link.starts_with("http://")) && link.len() <= 8192 {
         link.to_string()
     } else {

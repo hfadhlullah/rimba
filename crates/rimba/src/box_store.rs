@@ -608,6 +608,23 @@ thread_local! {
     static PREVIEW_TOKEN: Cell<u32> = const { Cell::new(0) };
 }
 
+thread_local! {
+    /// The link a page drag started on and the picture shown with it there (see drop.rs).
+    static DRAG_PICTURE: RefCell<(String, String)> = const { RefCell::new((String::new(), String::new())) };
+}
+
+pub fn set_drag_picture(link: &str, pic: String) {
+    DRAG_PICTURE.with(|d| *d.borrow_mut() = (link.to_string(), pic));
+}
+
+/// The picture the page showed with `url` when it was dragged, if it was.
+fn drag_picture(url: &str) -> Option<String> {
+    DRAG_PICTURE.with(|d| {
+        let d = d.borrow();
+        (d.0 == url && !d.1.is_empty()).then(|| d.1.clone())
+    })
+}
+
 /// The page's head is in (or the time is up): its picture, else the link alone.
 fn preview_done(state: &std::rc::Rc<RefCell<Preview>>) {
     let (tab, item, src) = {
@@ -617,7 +634,8 @@ fn preview_done(state: &std::rc::Rc<RefCell<Preview>>) {
         }
         st.done = true;
         let base = st.item.url.clone();
-        let src = page_picture(&String::from_utf8_lossy(&st.body), &base);
+        let src = page_picture(&String::from_utf8_lossy(&st.body), &base)
+            .or_else(|| drag_picture(&base));
         st.body = Vec::new();
         (st.tab, st.item.clone(), src)
     };
