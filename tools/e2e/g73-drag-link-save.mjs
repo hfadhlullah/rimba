@@ -6,6 +6,8 @@ const page = `<!doctype html><title>Drag</title><body style="margin:0;height:100
 <a id=a href="https://example.com/post/1" style="position:fixed;left:30%;top:30%;font:40px sans-serif">a link</a>
 <a id=b href="https://example.com/post/2" style="position:fixed;left:30%;top:50%;font:40px sans-serif">blocked link</a>
 <div id=card style="position:fixed;left:5%;top:70%;width:300px"><img src="/pic.png" width=200 height=120><br><a id=c href="http://localhost:8973/bare.html" style="font:30px sans-serif">post</a></div>
+<a id=v href="http://localhost:8973/bare.html?v=next" style="position:fixed;left:60%;top:5%"><img id=vi src="/pic.png?t" width=200 height=110></a>
+<img id=solo src="/pic.png?solo" width=120 height=80 style="position:fixed;left:5%;top:5%">
 <div id=own style="position:fixed;left:60%;top:60%;width:200px;height:120px;background:#ccc">own zone</div>
 <script>
 window.log = { over: 0, accepted: 0, drops: 0, ownDrops: 0 };
@@ -61,6 +63,17 @@ try {
   await until(() => dbRows(h.data, "SELECT 1 FROM box_items WHERE url LIKE '%/bare.html'").length > 0, 'card saved', 10000);
   const card = dbRows(h.data, "SELECT url, image FROM box_items WHERE url LIKE '%/bare.html'")[0];
   check('G-73 a link whose page gives no picture takes the one shown with it in the page', !!card?.[1], JSON.stringify(card));
+  // YouTube's list: a video's thumbnail dragged from beside the one playing saves that video.
+  await sleep(1500);
+  await drag(await at('#vi'), { x: g.x + g.w - 70, y: g.y + Math.round(g.h / 2) });
+  await until(() => dbRows(h.data, "SELECT 1 FROM box_items WHERE url LIKE '%v=next'").length > 0, 'thumbnail link saved', 10000).catch(() => {});
+  const vid = dbRows(h.data, "SELECT kind, url FROM box_items WHERE url LIKE '%v=next'")[0];
+  check('G-73 a thumbnail inside a link saves the link it opens, not the page or the picture', vid?.[0] === 'link', JSON.stringify(dbRows(h.data, 'SELECT kind, url FROM box_items ORDER BY id')));
+  await sleep(1500);
+  await drag(await at('#solo'), { x: g.x + g.w - 70, y: g.y + Math.round(g.h / 2) });
+  await sleep(2500);
+  const last = dbRows(h.data, 'SELECT kind, url FROM box_items ORDER BY id DESC LIMIT 1')[0];
+  check('G-73 a picture in no link is still saved as a picture', last?.[0] === 'image', JSON.stringify(last));
 } catch (e) {
   check('ran to the end', false, String(e));
 } finally {

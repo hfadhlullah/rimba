@@ -117,6 +117,25 @@ fn real_link(data: &str) -> String {
     data.to_string()
 }
 
+/// The link to save for a dropped picture the page said sits inside a link (`page_link`), unless
+/// that link only opens the picture itself (a gallery's full-size image).
+fn picture_link(page_link: &str, src: &str) -> Option<String> {
+    if page_link.is_empty() || page_link == src {
+        return None;
+    }
+    let path = page_link
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let image = [
+        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".svg", ".bmp",
+    ]
+    .iter()
+    .any(|e| path.ends_with(e));
+    (!image).then(|| page_link.to_string())
+}
+
 /// The page's drag ended (dropped on the page or cancelled). Moving onto the zone is not an
 /// end: the page sees `dragleave`, but the drag goes on.
 pub fn drag_ended_in_page() {
@@ -190,13 +209,41 @@ pub fn received(kind: &str, data: &str, title: &str, names: &str) {
     // The zone stays for the catch, then goes.
     crate::bridge::post_ui_delayed(CATCH_MS, || crate::views::set_drop_visible(false));
     match kind {
-        "image" => match crate::views::shown_tab() {
-            Some(tab) => crate::box_store::save_image(tab, data, title),
-            None => eprintln!("[drop] a picture was dropped with no page shown"),
+        // A thumbnail inside a link (a video in YouTube's list, a post's picture): the thing
+        // dragged is what the link opens, not the picture or the page it sits on.
+        "image" => match DRAG_LINK.with(|l| picture_link(&l.borrow(), data)) {
+            Some(link) => {
+                eprintln!("[drop] picture inside a link: saving the link");
+                crate::box_store::save_link(&link, title)
+            }
+            None => match crate::views::shown_tab() {
+                Some(tab) => crate::box_store::save_image(tab, data, title),
+                None => eprintln!("[drop] a picture was dropped with no page shown"),
+            },
         },
         "link" => crate::box_store::save_link(&real_link(data), title),
         "text" => crate::box_store::save_quote(data),
         "file" => crate::box_store::save_files(take_files(), names),
         other => eprintln!("[drop] unknown kind {other}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::picture_link;
+
+    #[test]
+    fn a_picture_inside_a_link_saves_the_link() {
+        let v = "https://www.youtube.com/watch?v=abc";
+        assert_eq!(
+            picture_link(v, "https://i.ytimg.com/vi/abc/hq.jpg").as_deref(),
+            Some(v)
+        );
+        assert_eq!(picture_link("", "https://x/a.jpg"), None);
+        assert_eq!(
+            picture_link("https://x/full.JPG?w=2", "https://x/a.jpg"),
+            None
+        );
+        assert_eq!(picture_link("https://x/a.jpg", "https://x/a.jpg"), None);
     }
 }
