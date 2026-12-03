@@ -2,8 +2,9 @@
 //!
 //! Everything runs on the CEF UI thread. Each tab's page is a Chrome-style browser whose window
 //! is a child of Rimba's one window (see `window.rs` for why); a switch maps the new page's
-//! window and unmaps the old one, so the window manager sees no window come or go. An unmapped
-//! page is hidden for Chromium (`visibilityState` hidden, timers throttled). A restored tab has
+//! window and unmaps the old one, so the window manager sees no window come or go. The old page's
+//! window is also marked `_NET_WM_STATE_HIDDEN` (`xsurface::set_net_hidden`): that, not the unmap,
+//! makes it hidden for Chromium (`visibilityState` hidden, timers throttled, no frames drawn). A restored tab has
 //! no browser until it is first opened (lazy loading).
 //!
 //! A favorite's page is a tab too (same park and present path), but it lives in
@@ -906,8 +907,8 @@ pub fn page_xids() -> Vec<u64> {
     })
 }
 
-/// A page that is not the shown one: its window is unmapped, so Chromium counts it hidden and
-/// throttles it. CEF maps a new page's window after `on_after_created`, so the hide is repeated
+/// A page that is not the shown one: its window is marked hidden and unmapped, so Chromium counts
+/// it hidden and throttles it. CEF maps a new page's window after `on_after_created`, so the hide is repeated
 /// once that has happened (the window was made outside the visible area, it never covers the
 /// shown page).
 fn park(tab: u32) {
@@ -925,6 +926,7 @@ fn park(tab: u32) {
 fn hide_page(tab: u32) {
     let xid = with_tabs(|t| t.tab(tab).map_or(0, |x| x.xid));
     if xid != 0 {
+        crate::xsurface::set_net_hidden(xid, true);
         crate::xsurface::unmap(xid);
     }
 }
@@ -1139,6 +1141,7 @@ fn present(id: Option<u32>) {
         views::on_host_restack();
     }
     if old_xid != 0 && old_xid != xid {
+        crate::xsurface::set_net_hidden(old_xid, true);
         crate::xsurface::unmap(old_xid);
     }
     with_tabs(|t| {

@@ -1,0 +1,1797 @@
+{
+  "runs": [
+    {
+      "browser": "rimba",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 272.3
+        },
+        "gpu-or-utility": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 98.8
+        },
+        "renderer": {
+          "processes_mean": 22.0,
+          "pss_mib_mean": 1257.6
+        },
+        "utility": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 78.4
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 27.4
+        }
+      },
+      "cpu_percent_of_one_core": 6.8,
+      "first_window_ms": 600,
+      "load_times": [
+        {
+          "timing": {
+            "dcl": 563,
+            "fcp": 836,
+            "load": 783
+          },
+          "url": "https://en.wikipedia.org/wiki/Moss"
+        },
+        {
+          "timing": {
+            "dcl": 984,
+            "fcp": 0,
+            "load": 1301
+          },
+          "url": "https://www.openstreetmap.org/#map=5/-2.55/118.02"
+        },
+        {
+          "timing": {
+            "dcl": 2021,
+            "fcp": 0,
+            "load": 2027
+          },
+          "url": "https://paulgraham.com/greatwork.html"
+        },
+        {
+          "timing": {
+            "dcl": 1659,
+            "fcp": 0,
+            "load": 1662
+          },
+          "url": "https://account.proton.me/mail"
+        },
+        {
+          "timing": {
+            "dcl": 1174,
+            "fcp": 0,
+            "load": 1358
+          },
+          "url": "https://news.ycombinator.com/"
+        },
+        {
+          "timing": {
+            "dcl": 561,
+            "fcp": 0,
+            "load": 609
+          },
+          "url": "https://www.ebay.com/"
+        },
+        {
+          "timing": {
+            "dcl": 588,
+            "fcp": 0,
+            "load": 874
+          },
+          "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript"
+        },
+        {
+          "timing": {
+            "dcl": 1249,
+            "fcp": 0,
+            "load": 1644
+          },
+          "url": "https://github.com/torvalds/linux"
+        },
+        {
+          "timing": {
+            "dcl": 875,
+            "fcp": 0,
+            "load": 977
+          },
+          "url": "https://www.youtube.com/"
+        },
+        {
+          "timing": {
+            "dcl": 1271,
+            "fcp": 0,
+            "load": 1397
+          },
+          "url": "https://www.bbc.com/news"
+        }
+      ],
+      "processes_max": 28,
+      "pss_mib_mean": 1734.5,
+      "pss_mib_samples": [
+        1748,
+        1750,
+        1762,
+        1761,
+        1720,
+        1722,
+        1725,
+        1722,
+        1715,
+        1716
+      ],
+      "rep": 1,
+      "tabs_slept": 0
+    },
+    {
+      "browser": "rimba",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 275.6
+        },
+        "gpu-or-utility": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 99.0
+        },
+        "renderer": {
+          "processes_mean": 22.0,
+          "pss_mib_mean": 1203.3
+        },
+        "utility": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 78.9
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 27.1
+        }
+      },
+      "cpu_percent_of_one_core": 7.3,
+      "first_window_ms": 667,
+      "load_times": [
+        {
+          "timing": {
+            "dcl": 315,
+            "fcp": 612,
+            "load": 565
+          },
+          "url": "https://en.wikipedia.org/wiki/Moss"
+        },
+        {
+          "timing": {
+            "dcl": 2592,
+            "fcp": 0,
+            "load": 2842
+          },
+          "url": "https://www.openstreetmap.org/#map=5/-2.55/118.02"
+        },
+        {
+          "timing": {
+            "dcl": 2317,
+            "fcp": 0,
+            "load": 3090
+          },
+          "url": "https://paulgraham.com/greatwork.html"
+        },
+        {
+          "timing": {
+            "dcl": 1625,
+            "fcp": 0,
+            "load": 1628
+          },
+          "url": "https://account.proton.me/mail"
+        },
+        {
+          "timing": {
+            "dcl": 1287,
+            "fcp": 0,
+            "load": 1503
+          },
+          "url": "https://news.ycombinator.com/"
+        },
+        {
+          "timing": {
+            "dcl": 2675,
+            "fcp": 0,
+            "load": 2689
+          },
+          "url": "https://www.ebay.com/"
+        },
+        {
+          "timing": {
+            "dcl": 452,
+            "fcp": 0,
+            "load": 721
+          },
+          "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript"
+        },
+        {
+          "timing": {
+            "dcl": 1323,
+            "fcp": 0,
+            "load": 1671
+          },
+          "url": "https://github.com/torvalds/linux"
+        },
+        {
+          "timing": {
+            "dcl": 787,
+            "fcp": 0,
+            "load": 1361
+          },
+          "url": "https://www.youtube.com/"
+        },
+        {
+          "timing": {
+            "dcl": 2138,
+            "fcp": 0,
+            "load": 2407
+          },
+          "url": "https://www.bbc.com/news"
+        }
+      ],
+      "processes_max": 28,
+      "pss_mib_mean": 1683.8,
+      "pss_mib_samples": [
+        1687,
+        1687,
+        1689,
+        1711,
+        1692,
+        1676,
+        1676,
+        1677,
+        1669,
+        1670
+      ],
+      "rep": 2,
+      "tabs_slept": 0
+    },
+    {
+      "browser": "rimba",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 274.5
+        },
+        "gpu-or-utility": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 98.9
+        },
+        "renderer": {
+          "processes_mean": 22.0,
+          "pss_mib_mean": 1282.0
+        },
+        "utility": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 67.9
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 27.1
+        }
+      },
+      "cpu_percent_of_one_core": 6.7,
+      "first_window_ms": 647,
+      "load_times": [
+        {
+          "timing": {
+            "dcl": 313,
+            "fcp": 676,
+            "load": 621
+          },
+          "url": "https://en.wikipedia.org/wiki/Moss"
+        },
+        {
+          "timing": {
+            "dcl": 632,
+            "fcp": 0,
+            "load": 893
+          },
+          "url": "https://www.openstreetmap.org/#map=5/-2.55/118.02"
+        },
+        {
+          "timing": {
+            "dcl": 1488,
+            "fcp": 0,
+            "load": 1516
+          },
+          "url": "https://paulgraham.com/greatwork.html"
+        },
+        {
+          "timing": {
+            "dcl": 1504,
+            "fcp": 0,
+            "load": 1506
+          },
+          "url": "https://account.proton.me/mail"
+        },
+        {
+          "timing": {
+            "dcl": 1285,
+            "fcp": 0,
+            "load": 1510
+          },
+          "url": "https://news.ycombinator.com/"
+        },
+        {
+          "timing": {
+            "dcl": 2817,
+            "fcp": 0,
+            "load": 2860
+          },
+          "url": "https://www.ebay.com/"
+        },
+        {
+          "timing": {
+            "dcl": 440,
+            "fcp": 0,
+            "load": 759
+          },
+          "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript"
+        },
+        {
+          "timing": {
+            "dcl": 828,
+            "fcp": 0,
+            "load": 1079
+          },
+          "url": "https://github.com/torvalds/linux"
+        },
+        {
+          "timing": {
+            "dcl": 759,
+            "fcp": 0,
+            "load": 1075
+          },
+          "url": "https://www.youtube.com/"
+        },
+        {
+          "timing": {
+            "dcl": 4820,
+            "fcp": 0,
+            "load": 5288
+          },
+          "url": "https://www.bbc.com/news"
+        }
+      ],
+      "processes_max": 28,
+      "pss_mib_mean": 1750.4,
+      "pss_mib_samples": [
+        1755,
+        1757,
+        1757,
+        1758,
+        1762,
+        1745,
+        1745,
+        1746,
+        1736,
+        1738
+      ],
+      "rep": 3,
+      "tabs_slept": 0
+    },
+    {
+      "browser": "rimba-noblock",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 248.2
+        },
+        "gpu-or-utility": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 98.9
+        },
+        "renderer": {
+          "processes_mean": 23.0,
+          "pss_mib_mean": 1339.3
+        },
+        "utility": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 79.4
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 27.1
+        }
+      },
+      "cpu_percent_of_one_core": 7.1,
+      "first_window_ms": 586,
+      "load_times": [
+        {
+          "timing": {
+            "dcl": 306,
+            "fcp": 576,
+            "load": 530
+          },
+          "url": "https://en.wikipedia.org/wiki/Moss"
+        },
+        {
+          "timing": {
+            "dcl": 860,
+            "fcp": 0,
+            "load": 1782
+          },
+          "url": "https://www.openstreetmap.org/#map=5/-2.55/118.02"
+        },
+        {
+          "timing": {
+            "dcl": 3204,
+            "fcp": 0,
+            "load": 3211
+          },
+          "url": "https://paulgraham.com/greatwork.html"
+        },
+        {
+          "timing": {
+            "dcl": 1870,
+            "fcp": 0,
+            "load": 1872
+          },
+          "url": "https://account.proton.me/mail"
+        },
+        {
+          "timing": {
+            "dcl": 1197,
+            "fcp": 0,
+            "load": 1405
+          },
+          "url": "https://news.ycombinator.com/"
+        },
+        {
+          "timing": {
+            "dcl": 2313,
+            "fcp": 0,
+            "load": 2337
+          },
+          "url": "https://www.ebay.com/"
+        },
+        {
+          "timing": {
+            "dcl": 1245,
+            "fcp": 0,
+            "load": 1863
+          },
+          "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript"
+        },
+        {
+          "timing": {
+            "dcl": 2739,
+            "fcp": 0,
+            "load": 2974
+          },
+          "url": "https://github.com/torvalds/linux"
+        },
+        {
+          "timing": {
+            "dcl": 824,
+            "fcp": 0,
+            "load": 1190
+          },
+          "url": "https://www.youtube.com/"
+        },
+        {
+          "timing": {
+            "dcl": 1698,
+            "fcp": 0,
+            "load": 2623
+          },
+          "url": "https://www.bbc.com/news"
+        }
+      ],
+      "processes_max": 29,
+      "pss_mib_mean": 1792.8,
+      "pss_mib_samples": [
+        1807,
+        1810,
+        1812,
+        1829,
+        1772,
+        1779,
+        1781,
+        1782,
+        1775,
+        1775
+      ],
+      "rep": 1,
+      "tabs_slept": 0
+    },
+    {
+      "browser": "rimba-noblock",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 256.9
+        },
+        "gpu-or-utility": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 98.7
+        },
+        "renderer": {
+          "processes_mean": 23.0,
+          "pss_mib_mean": 1354.2
+        },
+        "utility": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 80.5
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 26.9
+        }
+      },
+      "cpu_percent_of_one_core": 7.2,
+      "first_window_ms": 583,
+      "load_times": [
+        {
+          "timing": {
+            "dcl": 947,
+            "fcp": 1216,
+            "load": 1165
+          },
+          "url": "https://en.wikipedia.org/wiki/Moss"
+        },
+        {
+          "timing": {
+            "dcl": 965,
+            "fcp": 0,
+            "load": 2206
+          },
+          "url": "https://www.openstreetmap.org/#map=5/-2.55/118.02"
+        },
+        {
+          "timing": {
+            "dcl": 2951,
+            "fcp": 0,
+            "load": 2956
+          },
+          "url": "https://paulgraham.com/greatwork.html"
+        },
+        {
+          "timing": {
+            "dcl": 2251,
+            "fcp": 0,
+            "load": 2253
+          },
+          "url": "https://account.proton.me/mail"
+        },
+        {
+          "timing": {
+            "dcl": 1284,
+            "fcp": 0,
+            "load": 1490
+          },
+          "url": "https://news.ycombinator.com/"
+        },
+        {
+          "timing": {
+            "dcl": 2461,
+            "fcp": 0,
+            "load": 2477
+          },
+          "url": "https://www.ebay.com/"
+        },
+        {
+          "timing": {
+            "dcl": 436,
+            "fcp": 0,
+            "load": 685
+          },
+          "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript"
+        },
+        {
+          "timing": {
+            "dcl": 1662,
+            "fcp": 0,
+            "load": 1927
+          },
+          "url": "https://github.com/torvalds/linux"
+        },
+        {
+          "timing": {
+            "dcl": 833,
+            "fcp": 0,
+            "load": 1186
+          },
+          "url": "https://www.youtube.com/"
+        },
+        {
+          "timing": {
+            "dcl": 2449,
+            "fcp": 0,
+            "load": 2910
+          },
+          "url": "https://www.bbc.com/news"
+        }
+      ],
+      "processes_max": 29,
+      "pss_mib_mean": 1818.5,
+      "pss_mib_samples": [
+        1827,
+        1828,
+        1830,
+        1832,
+        1842,
+        1807,
+        1807,
+        1806,
+        1799,
+        1801
+      ],
+      "rep": 2,
+      "tabs_slept": 0
+    },
+    {
+      "browser": "rimba-noblock",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 271.7
+        },
+        "gpu-or-utility": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 98.9
+        },
+        "renderer": {
+          "processes_mean": 23.0,
+          "pss_mib_mean": 1439.1
+        },
+        "utility": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 79.9
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 26.8
+        }
+      },
+      "cpu_percent_of_one_core": 8.3,
+      "first_window_ms": 584,
+      "load_times": [
+        {
+          "timing": {
+            "dcl": 319,
+            "fcp": 604,
+            "load": 553
+          },
+          "url": "https://en.wikipedia.org/wiki/Moss"
+        },
+        {
+          "timing": {
+            "dcl": 622,
+            "fcp": 0,
+            "load": 6629
+          },
+          "url": "https://www.openstreetmap.org/#map=5/-2.55/118.02"
+        },
+        {
+          "timing": {
+            "dcl": 6399,
+            "fcp": 0,
+            "load": 6532
+          },
+          "url": "https://paulgraham.com/greatwork.html"
+        },
+        {
+          "timing": {
+            "dcl": 1543,
+            "fcp": 0,
+            "load": 1545
+          },
+          "url": "https://account.proton.me/mail"
+        },
+        {
+          "timing": {
+            "dcl": 1420,
+            "fcp": 0,
+            "load": 1621
+          },
+          "url": "https://news.ycombinator.com/"
+        },
+        {
+          "timing": {
+            "dcl": 1295,
+            "fcp": 0,
+            "load": 1316
+          },
+          "url": "https://www.ebay.com/"
+        },
+        {
+          "timing": {
+            "dcl": 474,
+            "fcp": 0,
+            "load": 740
+          },
+          "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript"
+        },
+        {
+          "timing": {
+            "dcl": 1262,
+            "fcp": 0,
+            "load": 1617
+          },
+          "url": "https://github.com/torvalds/linux"
+        },
+        {
+          "timing": {
+            "dcl": 875,
+            "fcp": 0,
+            "load": 959
+          },
+          "url": "https://www.youtube.com/"
+        },
+        {
+          "timing": {
+            "dcl": 5925,
+            "fcp": 0,
+            "load": 6371
+          },
+          "url": "https://www.bbc.com/news"
+        }
+      ],
+      "processes_max": 29,
+      "pss_mib_mean": 1915.7,
+      "pss_mib_samples": [
+        1929,
+        1931,
+        1932,
+        1931,
+        1916,
+        1918,
+        1906,
+        1901,
+        1894,
+        1894
+      ],
+      "rep": 3,
+      "tabs_slept": 0
+    },
+    {
+      "browser": "rimba-sleep",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 273.3
+        },
+        "gpu-or-utility": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 44.4
+        },
+        "renderer": {
+          "processes_mean": 15.0,
+          "pss_mib_mean": 561.8
+        },
+        "utility": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 68.3
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 28.2
+        }
+      },
+      "cpu_percent_of_one_core": 6.7,
+      "first_window_ms": 647,
+      "load_times": [
+        {
+          "timing": {
+            "dcl": 353,
+            "fcp": 636,
+            "load": 583
+          },
+          "url": "https://en.wikipedia.org/wiki/Moss"
+        },
+        {
+          "timing": {
+            "dcl": 950,
+            "fcp": 0,
+            "load": 1193
+          },
+          "url": "https://www.openstreetmap.org/#map=5/-2.55/118.02"
+        },
+        {
+          "timing": {
+            "dcl": 5249,
+            "fcp": 0,
+            "load": 5274
+          },
+          "url": "https://www.ebay.com/"
+        }
+      ],
+      "processes_max": 21,
+      "pss_mib_mean": 976.0,
+      "pss_mib_samples": [
+        957,
+        959,
+        979,
+        991,
+        987,
+        976,
+        977,
+        977,
+        977,
+        977
+      ],
+      "rep": 1,
+      "tabs_slept": 7
+    },
+    {
+      "browser": "rimba-sleep",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 272.8
+        },
+        "gpu-or-utility": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 44.6
+        },
+        "renderer": {
+          "processes_mean": 15.0,
+          "pss_mib_mean": 552.2
+        },
+        "utility": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 81.3
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 28.2
+        }
+      },
+      "cpu_percent_of_one_core": 6.1,
+      "first_window_ms": 672,
+      "load_times": [
+        {
+          "timing": {
+            "dcl": 317,
+            "fcp": 672,
+            "load": 611
+          },
+          "url": "https://en.wikipedia.org/wiki/Moss"
+        },
+        {
+          "timing": {
+            "dcl": 1219,
+            "fcp": 0,
+            "load": 3096
+          },
+          "url": "https://www.openstreetmap.org/#map=5/-2.55/118.02"
+        },
+        {
+          "timing": {
+            "dcl": 1620,
+            "fcp": 0,
+            "load": 1643
+          },
+          "url": "https://www.ebay.com/"
+        }
+      ],
+      "processes_max": 22,
+      "pss_mib_mean": 979.4,
+      "pss_mib_samples": [
+        956,
+        980,
+        983,
+        997,
+        979,
+        979,
+        979,
+        979,
+        979,
+        979
+      ],
+      "rep": 2,
+      "tabs_slept": 7
+    },
+    {
+      "browser": "rimba-sleep",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 272.7
+        },
+        "gpu-or-utility": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 44.4
+        },
+        "renderer": {
+          "processes_mean": 15.0,
+          "pss_mib_mean": 558.0
+        },
+        "utility": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 80.6
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 28.3
+        }
+      },
+      "cpu_percent_of_one_core": 6.3,
+      "first_window_ms": 622,
+      "load_times": [
+        {
+          "timing": {
+            "dcl": 319,
+            "fcp": 1440,
+            "load": 1390
+          },
+          "url": "https://en.wikipedia.org/wiki/Moss"
+        },
+        {
+          "timing": {
+            "dcl": 1658,
+            "fcp": 0,
+            "load": 1928
+          },
+          "url": "https://www.openstreetmap.org/#map=5/-2.55/118.02"
+        },
+        {
+          "timing": {
+            "dcl": 2248,
+            "fcp": 0,
+            "load": 2263
+          },
+          "url": "https://www.ebay.com/"
+        }
+      ],
+      "processes_max": 21,
+      "pss_mib_mean": 985.1,
+      "pss_mib_samples": [
+        964,
+        965,
+        965,
+        984,
+        1003,
+        993,
+        993,
+        993,
+        992,
+        992
+      ],
+      "rep": 3,
+      "tabs_slept": 7
+    },
+    {
+      "browser": "chrome",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 196.9
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 23.3
+        },
+        "renderer": {
+          "processes_mean": 12.0,
+          "pss_mib_mean": 562.6
+        },
+        "utility": {
+          "processes_mean": 3.0,
+          "pss_mib_mean": 77.4
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 30.4
+        }
+      },
+      "cpu_percent_of_one_core": 5.1,
+      "first_window_ms": 307,
+      "load_times": [
+        {
+          "timing": {
+            "dcl": 302,
+            "fcp": 312,
+            "load": 555
+          },
+          "url": "https://en.wikipedia.org/wiki/Moss"
+        },
+        {
+          "timing": {
+            "dcl": 511,
+            "fcp": 0,
+            "load": 1526
+          },
+          "url": "https://www.openstreetmap.org/#map=5/-2.55/118.02"
+        },
+        {
+          "timing": {
+            "dcl": 1466,
+            "fcp": 0,
+            "load": 1470
+          },
+          "url": "https://paulgraham.com/greatwork.html"
+        },
+        {
+          "timing": {
+            "dcl": 2449,
+            "fcp": 0,
+            "load": 2451
+          },
+          "url": "https://account.proton.me/mail"
+        },
+        {
+          "timing": {
+            "dcl": 1421,
+            "fcp": 0,
+            "load": 1606
+          },
+          "url": "https://news.ycombinator.com/"
+        },
+        {
+          "timing": {
+            "dcl": 779,
+            "fcp": 0,
+            "load": 1225
+          },
+          "url": "https://www.ebay.com/"
+        },
+        {
+          "timing": {
+            "dcl": 326,
+            "fcp": 0,
+            "load": 552
+          },
+          "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript"
+        },
+        {
+          "timing": {
+            "dcl": 1156,
+            "fcp": 0,
+            "load": 1369
+          },
+          "url": "https://github.com/torvalds/linux"
+        },
+        {
+          "timing": {
+            "dcl": 2438,
+            "fcp": 0,
+            "load": 2806
+          },
+          "url": "https://www.youtube.com/"
+        },
+        {
+          "timing": {
+            "dcl": 1714,
+            "fcp": 0,
+            "load": 2041
+          },
+          "url": "https://www.bbc.com/news"
+        }
+      ],
+      "processes_max": 19,
+      "pss_mib_mean": 890.5,
+      "pss_mib_samples": [
+        884,
+        886,
+        914,
+        912,
+        900,
+        886,
+        885,
+        883,
+        875,
+        875
+      ],
+      "rep": 1,
+      "tabs_slept": 0
+    },
+    {
+      "browser": "chrome",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 200.1
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 23.3
+        },
+        "renderer": {
+          "processes_mean": 12.0,
+          "pss_mib_mean": 556.2
+        },
+        "utility": {
+          "processes_mean": 3.0,
+          "pss_mib_mean": 76.5
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 30.5
+        }
+      },
+      "cpu_percent_of_one_core": 4.6,
+      "first_window_ms": 142,
+      "load_times": [
+        {
+          "timing": {
+            "dcl": 852,
+            "fcp": 852,
+            "load": 880
+          },
+          "url": "https://en.wikipedia.org/wiki/Moss"
+        },
+        {
+          "timing": {
+            "dcl": 1484,
+            "fcp": 0,
+            "load": 2266
+          },
+          "url": "https://www.openstreetmap.org/#map=5/-2.55/118.02"
+        },
+        {
+          "timing": {
+            "dcl": 3298,
+            "fcp": 0,
+            "load": 3303
+          },
+          "url": "https://paulgraham.com/greatwork.html"
+        },
+        {
+          "timing": {
+            "dcl": 1558,
+            "fcp": 0,
+            "load": 1560
+          },
+          "url": "https://account.proton.me/mail"
+        },
+        {
+          "timing": {
+            "dcl": 1381,
+            "fcp": 0,
+            "load": 1563
+          },
+          "url": "https://news.ycombinator.com/"
+        },
+        {
+          "timing": {
+            "dcl": 780,
+            "fcp": 0,
+            "load": 2160
+          },
+          "url": "https://www.ebay.com/"
+        },
+        {
+          "timing": {
+            "dcl": 767,
+            "fcp": 0,
+            "load": 1276
+          },
+          "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript"
+        },
+        {
+          "timing": {
+            "dcl": 1280,
+            "fcp": 0,
+            "load": 1539
+          },
+          "url": "https://github.com/torvalds/linux"
+        },
+        {
+          "timing": {
+            "dcl": 808,
+            "fcp": 0,
+            "load": 1180
+          },
+          "url": "https://www.youtube.com/"
+        },
+        {
+          "timing": {
+            "dcl": 2298,
+            "fcp": 0,
+            "load": 2795
+          },
+          "url": "https://www.bbc.com/news"
+        }
+      ],
+      "processes_max": 19,
+      "pss_mib_mean": 887.2,
+      "pss_mib_samples": [
+        886,
+        910,
+        911,
+        913,
+        881,
+        878,
+        876,
+        877,
+        868,
+        867
+      ],
+      "rep": 2,
+      "tabs_slept": 0
+    },
+    {
+      "browser": "chrome",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 195.3
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 23.5
+        },
+        "renderer": {
+          "processes_mean": 12.0,
+          "pss_mib_mean": 558.9
+        },
+        "utility": {
+          "processes_mean": 3.0,
+          "pss_mib_mean": 77.3
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 30.6
+        }
+      },
+      "cpu_percent_of_one_core": 4.9,
+      "first_window_ms": 144,
+      "load_times": [
+        {
+          "timing": {
+            "dcl": 947,
+            "fcp": 944,
+            "load": 983
+          },
+          "url": "https://en.wikipedia.org/wiki/Moss"
+        },
+        {
+          "timing": {
+            "dcl": 2040,
+            "fcp": 0,
+            "load": 4275
+          },
+          "url": "https://www.openstreetmap.org/#map=5/-2.55/118.02"
+        },
+        {
+          "timing": {
+            "dcl": 1059,
+            "fcp": 0,
+            "load": 1063
+          },
+          "url": "https://paulgraham.com/greatwork.html"
+        },
+        {
+          "timing": {
+            "dcl": 2373,
+            "fcp": 0,
+            "load": 2374
+          },
+          "url": "https://account.proton.me/mail"
+        },
+        {
+          "timing": {
+            "dcl": 2544,
+            "fcp": 0,
+            "load": 2728
+          },
+          "url": "https://news.ycombinator.com/"
+        },
+        {
+          "timing": {
+            "dcl": 699,
+            "fcp": 0,
+            "load": 1336
+          },
+          "url": "https://www.ebay.com/"
+        },
+        {
+          "timing": {
+            "dcl": 325,
+            "fcp": 0,
+            "load": 518
+          },
+          "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript"
+        },
+        {
+          "timing": {
+            "dcl": 1166,
+            "fcp": 0,
+            "load": 1402
+          },
+          "url": "https://github.com/torvalds/linux"
+        },
+        {
+          "timing": {
+            "dcl": 704,
+            "fcp": 0,
+            "load": 1139
+          },
+          "url": "https://www.youtube.com/"
+        },
+        {
+          "timing": {
+            "dcl": 3303,
+            "fcp": 0,
+            "load": 5167
+          },
+          "url": "https://www.bbc.com/news"
+        }
+      ],
+      "processes_max": 19,
+      "pss_mib_mean": 885.6,
+      "pss_mib_samples": [
+        887,
+        884,
+        887,
+        913,
+        896,
+        885,
+        883,
+        878,
+        869,
+        869
+      ],
+      "rep": 3,
+      "tabs_slept": 0
+    },
+    {
+      "browser": "brave",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 216.9
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 24.7
+        },
+        "renderer": {
+          "processes_mean": 12.0,
+          "pss_mib_mean": 635.2
+        },
+        "utility": {
+          "processes_mean": 3.0,
+          "pss_mib_mean": 84.9
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 30.8
+        }
+      },
+      "cpu_percent_of_one_core": 6.7,
+      "first_window_ms": 137,
+      "load_times": [
+        {
+          "timing": {
+            "dcl": 318,
+            "fcp": 320,
+            "load": 594
+          },
+          "url": "https://en.wikipedia.org/wiki/Moss"
+        },
+        {
+          "timing": {
+            "dcl": 495,
+            "fcp": 0,
+            "load": 1273
+          },
+          "url": "https://www.openstreetmap.org/#map=4/-2.55/118.02"
+        },
+        {
+          "timing": {
+            "dcl": 2032,
+            "fcp": 0,
+            "load": 2995
+          },
+          "url": "https://paulgraham.com/greatwork.html"
+        },
+        {
+          "timing": {
+            "dcl": 1858,
+            "fcp": 0,
+            "load": 1860
+          },
+          "url": "https://account.proton.me/mail"
+        },
+        {
+          "timing": {
+            "dcl": 2180,
+            "fcp": 0,
+            "load": 2455
+          },
+          "url": "https://news.ycombinator.com/"
+        },
+        {
+          "timing": {
+            "dcl": 1367,
+            "fcp": 0,
+            "load": 1381
+          },
+          "url": "https://www.ebay.com/"
+        },
+        {
+          "timing": {
+            "dcl": 1829,
+            "fcp": 0,
+            "load": 2025
+          },
+          "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript"
+        },
+        {
+          "timing": {
+            "dcl": 1188,
+            "fcp": 0,
+            "load": 1434
+          },
+          "url": "https://github.com/torvalds/linux"
+        },
+        {
+          "timing": {
+            "dcl": 731,
+            "fcp": 0,
+            "load": 1103
+          },
+          "url": "https://www.youtube.com/"
+        },
+        {
+          "timing": {
+            "dcl": 1333,
+            "fcp": 0,
+            "load": 1526
+          },
+          "url": "https://www.bbc.com/news"
+        }
+      ],
+      "processes_max": 19,
+      "pss_mib_mean": 991.5,
+      "pss_mib_samples": [
+        1011,
+        1026,
+        1011,
+        1011,
+        987,
+        976,
+        975,
+        977,
+        968,
+        968
+      ],
+      "rep": 1,
+      "tabs_slept": 0
+    },
+    {
+      "browser": "brave",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 204.8
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 24.7
+        },
+        "renderer": {
+          "processes_mean": 12.0,
+          "pss_mib_mean": 634.5
+        },
+        "utility": {
+          "processes_mean": 3.0,
+          "pss_mib_mean": 85.2
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 30.7
+        }
+      },
+      "cpu_percent_of_one_core": 4.6,
+      "first_window_ms": 166,
+      "load_times": [
+        {
+          "timing": {
+            "dcl": 464,
+            "fcp": 472,
+            "load": 582
+          },
+          "url": "https://en.wikipedia.org/wiki/Moss"
+        },
+        {
+          "timing": {
+            "dcl": 1711,
+            "fcp": 0,
+            "load": 2763
+          },
+          "url": "https://www.openstreetmap.org/#map=4/-2.55/118.02"
+        },
+        {
+          "timing": {
+            "dcl": 1158,
+            "fcp": 0,
+            "load": 1162
+          },
+          "url": "https://paulgraham.com/greatwork.html"
+        },
+        {
+          "timing": {
+            "dcl": 1889,
+            "fcp": 0,
+            "load": 1891
+          },
+          "url": "https://account.proton.me/mail"
+        },
+        {
+          "timing": {
+            "dcl": 1213,
+            "fcp": 0,
+            "load": 1442
+          },
+          "url": "https://news.ycombinator.com/"
+        },
+        {
+          "timing": {
+            "dcl": 3820,
+            "fcp": 0,
+            "load": 3832
+          },
+          "url": "https://www.ebay.com/"
+        },
+        {
+          "timing": {
+            "dcl": 351,
+            "fcp": 0,
+            "load": 578
+          },
+          "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript"
+        },
+        {
+          "timing": {
+            "dcl": 1136,
+            "fcp": 0,
+            "load": 1380
+          },
+          "url": "https://github.com/torvalds/linux"
+        },
+        {
+          "timing": {
+            "dcl": 724,
+            "fcp": 0,
+            "load": 1090
+          },
+          "url": "https://www.youtube.com/"
+        },
+        {
+          "timing": {
+            "dcl": 2700,
+            "fcp": 0,
+            "load": 3005
+          },
+          "url": "https://www.bbc.com/news"
+        }
+      ],
+      "processes_max": 19,
+      "pss_mib_mean": 980.0,
+      "pss_mib_samples": [
+        999,
+        1001,
+        1002,
+        1003,
+        979,
+        967,
+        966,
+        966,
+        956,
+        956
+      ],
+      "rep": 2,
+      "tabs_slept": 0
+    },
+    {
+      "browser": "brave",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 207.0
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 24.6
+        },
+        "renderer": {
+          "processes_mean": 12.0,
+          "pss_mib_mean": 631.2
+        },
+        "utility": {
+          "processes_mean": 3.0,
+          "pss_mib_mean": 83.8
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 30.8
+        }
+      },
+      "cpu_percent_of_one_core": 5.1,
+      "first_window_ms": 172,
+      "load_times": [
+        {
+          "timing": {
+            "dcl": 298,
+            "fcp": 312,
+            "load": 387
+          },
+          "url": "https://en.wikipedia.org/wiki/Moss"
+        },
+        {
+          "timing": {
+            "dcl": 862,
+            "fcp": 0,
+            "load": 2328
+          },
+          "url": "https://www.openstreetmap.org/#map=4/-2.55/118.02"
+        },
+        {
+          "timing": {
+            "dcl": 1521,
+            "fcp": 0,
+            "load": 1525
+          },
+          "url": "https://paulgraham.com/greatwork.html"
+        },
+        {
+          "timing": {
+            "dcl": 2965,
+            "fcp": 0,
+            "load": 2966
+          },
+          "url": "https://account.proton.me/mail"
+        },
+        {
+          "timing": {
+            "dcl": 1197,
+            "fcp": 0,
+            "load": 1385
+          },
+          "url": "https://news.ycombinator.com/"
+        },
+        {
+          "timing": {
+            "dcl": 1687,
+            "fcp": 0,
+            "load": 1704
+          },
+          "url": "https://www.ebay.com/"
+        },
+        {
+          "timing": {
+            "dcl": 372,
+            "fcp": 0,
+            "load": 604
+          },
+          "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript"
+        },
+        {
+          "timing": {
+            "dcl": 1318,
+            "fcp": 0,
+            "load": 1552
+          },
+          "url": "https://github.com/torvalds/linux"
+        },
+        {
+          "timing": {
+            "dcl": 286,
+            "fcp": 0,
+            "load": 869
+          },
+          "url": "https://www.youtube.com/"
+        },
+        {
+          "timing": {
+            "dcl": 3764,
+            "fcp": 0,
+            "load": 3980
+          },
+          "url": "https://www.bbc.com/news"
+        }
+      ],
+      "processes_max": 19,
+      "pss_mib_mean": 977.6,
+      "pss_mib_samples": [
+        1003,
+        1003,
+        1001,
+        994,
+        966,
+        957,
+        959,
+        958,
+        964,
+        966
+      ],
+      "rep": 3,
+      "tabs_slept": 0
+    },
+    {
+      "browser": "firefox",
+      "by_type": {
+        "browser": {
+          "processes_mean": 25.3,
+          "pss_mib_mean": 1601.4
+        }
+      },
+      "cpu_percent_of_one_core": 13.6,
+      "first_window_ms": 2697,
+      "load_times": [],
+      "processes_max": 26,
+      "pss_mib_mean": 1601.4,
+      "pss_mib_samples": [
+        1610,
+        1609,
+        1609,
+        1610,
+        1598,
+        1588,
+        1594,
+        1600,
+        1596,
+        1595
+      ],
+      "rep": 1,
+      "tabs_slept": 0
+    },
+    {
+      "browser": "firefox",
+      "by_type": {
+        "browser": {
+          "processes_mean": 21.5,
+          "pss_mib_mean": 1421.3
+        }
+      },
+      "cpu_percent_of_one_core": 12.3,
+      "first_window_ms": 888,
+      "load_times": [],
+      "processes_max": 23,
+      "pss_mib_mean": 1421.1,
+      "pss_mib_samples": [
+        1425,
+        1424,
+        1425,
+        1417,
+        1418,
+        1420,
+        1423,
+        1420,
+        1417,
+        1417
+      ],
+      "rep": 2,
+      "tabs_slept": 0
+    },
+    {
+      "browser": "firefox",
+      "by_type": {
+        "browser": {
+          "processes_mean": 26.4,
+          "pss_mib_mean": 1559.9
+        }
+      },
+      "cpu_percent_of_one_core": 13.5,
+      "first_window_ms": 974,
+      "load_times": [],
+      "processes_max": 27,
+      "pss_mib_mean": 1560.6,
+      "pss_mib_samples": [
+        1572,
+        1576,
+        1576,
+        1571,
+        1562,
+        1540,
+        1549,
+        1552,
+        1552,
+        1551
+      ],
+      "rep": 3,
+      "tabs_slept": 0
+    }
+  ],
+  "sample_s": 30,
+  "settle_s": 60
+}

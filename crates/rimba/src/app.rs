@@ -119,6 +119,8 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             crate::scheme::register();
+            // Only the Rimba that owns the profile gets here (see extensions::prune_slim).
+            crate::extensions::prune_slim();
             crate::window::open_main_window();
             crate::tabs::start_sleep_timer();
         }

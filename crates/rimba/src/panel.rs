@@ -54,6 +54,13 @@ const ALL: [Kind; 9] = [
 /// and 56 px below, `--lift-shadow` 30 and 52.
 const MARGIN: i32 = 56;
 
+/// How long Settings, the Box and the page menu keep their page once hidden (run
+/// 2026-12-03-lighter-faster: about 20 MB each while it lives).
+const CLOSE_AFTER_MS: i64 = 60_000;
+
+/// The most messages a panel whose page is not loaded keeps for it (oldest dropped).
+const QUEUE_MAX: usize = 64;
+
 impl Kind {
     /// The name in `RIMBA_PANELS=osr:<list>`.
     fn name(self) -> &'static str {
@@ -68,6 +75,18 @@ impl Kind {
             Kind::Box => "box",
             Kind::Menu => "menu",
         }
+    }
+
+    /// Made at start (seen in the first seconds); the others are made the first time they are
+    /// shown (`show`), so a start does not pay for pages that may never open.
+    pub fn eager(self) -> bool {
+        matches!(self, Kind::Sidebar | Kind::Cmd | Kind::Toast)
+    }
+
+    /// Rarely open and heavy: its page is closed `CLOSE_AFTER_MS` after it was hidden, and made
+    /// again at the next show.
+    fn closes(self) -> bool {
+        matches!(self, Kind::Settings | Kind::Box | Kind::Menu)
     }
 
     /// The page's route (`rimba://ui/index.html#<route>`).
@@ -250,7 +269,17 @@ struct Inner {
     /// A `<select>` list open in the page: where (CSS pixels) and its last frame.
     popup: Cell<Option<(i32, i32, i32, i32)>>,
     popup_frame: RefCell<(Vec<u8>, i32, i32)>,
+    /// The page has loaded (`on_load_end`): messages go straight to it.
+    loaded: Cell<bool>,
+    /// Its browser is being made.
+    creating: Cell<bool>,
+    /// Messages sent before the page loaded, sent once it has (a panel made lazily).
+    queue: RefCell<std::collections::VecDeque<(String, String)>>,
+    /// A `show` asked for before the page loaded: (rect, parent, clip).
+    pending: Cell<Option<PendingShow>>,
 }
+
+type PendingShow = ((i32, i32, i32, i32), u64, (i32, i32, i32, i32));
 
 thread_local! {
     static PANELS: RefCell<Vec<Rc<Inner>>> = const { RefCell::new(Vec::new()) };
@@ -268,9 +297,10 @@ fn debug() -> bool {
     std::env::var_os("RIMBA_DEBUG").is_some()
 }
 
-/// Start the panel's browser. Its page loads now; it is shown (drawn, mapped) by `show`.
+/// Register the panel. An eager one (`Kind::eager`) starts its browser now; the others the
+/// first time they are shown. It is shown (drawn, mapped) by `show`.
 pub fn create(kind: Kind) {
-    if !xsurface::open() {
+    if !xsurface::open() || inner(kind).is_some() {
         return;
     }
     PANELS.with(|p| {
@@ -310,8 +340,30 @@ pub fn create(kind: Kind) {
             placed: Cell::new((0, 0)),
             popup: Cell::new(None),
             popup_frame: RefCell::new((Vec::new(), 0, 0)),
+            loaded: Cell::new(false),
+            creating: Cell::new(false),
+            queue: RefCell::new(std::collections::VecDeque::new()),
+            pending: Cell::new(None),
         }))
     });
+    if kind.eager() {
+        start_browser(kind);
+    }
+}
+
+/// Whether the panel can be shown (registered; its page may still have to be made).
+pub fn available(kind: Kind) -> bool {
+    inner(kind).is_some()
+}
+
+/// Make the panel's browser; its page loads now.
+fn start_browser(kind: Kind) {
+    let Some(i) = inner(kind) else { return };
+    if i.creating.get() || i.browser.borrow().is_some() {
+        return;
+    }
+    i.creating.set(true);
+    i.loaded.set(false);
     let mut client = PanelClient::new(kind);
     let info = WindowInfo::default().set_as_windowless(0);
     let settings = BrowserSettings {
@@ -335,8 +387,80 @@ pub fn create(kind: Kind) {
         None,
     );
     if ok != 1 {
+        i.creating.set(false);
         eprintln!("[panel] cannot create the {} browser", kind.name());
     }
+}
+
+/// The panel's page has loaded: give it the current settings (a lazily made page missed every
+/// `settings.changed` sent before it existed), what was sent to it before, and the show asked for.
+fn on_loaded(kind: Kind) {
+    let Some(i) = inner(kind) else { return };
+    i.creating.set(false);
+    i.loaded.set(true);
+    if !kind.eager() {
+        let code = format!(
+            "window.rimba&&window.rimba.emit({:?},{})",
+            "settings.changed",
+            crate::settingsview::state_json()
+        );
+        run_js(&i, &code);
+    }
+    let queued: Vec<_> = i.queue.borrow_mut().drain(..).collect();
+    for (name, json) in queued {
+        emit(kind, &name, &json);
+    }
+    if let Some((rect, parent, clip)) = i.pending.take() {
+        if debug() {
+            if let Some(t) = i.shown_at.get() {
+                eprintln!(
+                    "[panel] {} page ready {} ms after show",
+                    kind.name(),
+                    t.elapsed().as_millis()
+                );
+            }
+        }
+        show(kind, rect, parent, clip);
+    }
+}
+
+fn run_js(i: &Inner, code: &str) -> bool {
+    let Some(frame) = i.browser.borrow().as_ref().and_then(|b| b.main_frame()) else {
+        return false;
+    };
+    frame.execute_java_script(Some(&CefString::from(code)), None, 0);
+    true
+}
+
+/// Close a hidden panel's page `CLOSE_AFTER_MS` after it was hidden (`Kind::closes`), unless it
+/// was shown again since.
+fn close_later(i: &Rc<Inner>) {
+    if !i.kind.closes() {
+        return;
+    }
+    let (kind, gen_then) = (i.kind, i.generation.get());
+    crate::bridge::post_ui_delayed(CLOSE_AFTER_MS, move || {
+        let Some(i) = inner(kind) else { return };
+        if i.shown.get() || i.generation.get() != gen_then || !i.loaded.get() {
+            return;
+        }
+        if let Some(b) = i.browser.borrow_mut().take() {
+            if debug() {
+                eprintln!(
+                    "[panel] {} closed after {} s hidden",
+                    kind.name(),
+                    CLOSE_AFTER_MS / 1000
+                );
+            }
+            if let Some(host) = b.host() {
+                host.close_browser(1);
+            }
+        }
+        i.loaded.set(false);
+        i.creating.set(false);
+        *i.cache.borrow_mut() = (Vec::new(), 0, 0);
+        i.css.set((false, -1));
+    });
 }
 
 /// The panel's browser, once it exists.
@@ -345,14 +469,29 @@ pub fn browser(kind: Kind) -> Option<Browser> {
 }
 
 /// Run `window.rimba.emit(name, json)` in the panel's page. False when it has no browser yet.
+/// A panel made lazily whose page has not loaded keeps the message and gets it once it has.
 pub fn emit(kind: Kind, name: &str, json: &str) -> bool {
     let Some(i) = inner(kind) else { return false };
-    let Some(frame) = i.browser.borrow().as_ref().and_then(|b| b.main_frame()) else {
-        return false;
-    };
+    if !kind.eager() && !i.loaded.get() {
+        let mut q = i.queue.borrow_mut();
+        if q.len() >= QUEUE_MAX {
+            q.pop_front();
+        }
+        q.push_back((name.to_string(), json.to_string()));
+        return true;
+    }
     let code = format!("window.rimba&&window.rimba.emit({:?},{json})", name);
-    frame.execute_java_script(Some(&CefString::from(code.as_str())), None, 0);
-    true
+    run_js(&i, &code)
+}
+
+/// Start making a lazily made panel's page now, before its `show` (the page menu shows only once
+/// its page has measured the menu). It also cancels a pending `close_later`: the page is about to
+/// be sent what to show, and must not be closed under it.
+pub fn prepare(kind: Kind) {
+    if let Some(i) = inner(kind) {
+        i.generation.set(i.generation.get().wrapping_add(1));
+    }
+    start_browser(kind);
 }
 
 /// The page renders only while it is awake: wake it before sending it something to show.
@@ -382,6 +521,15 @@ pub fn show(
     clip: (i32, i32, i32, i32),
 ) -> bool {
     let Some(i) = inner(kind) else { return false };
+    if !kind.eager() && !i.loaded.get() {
+        // Made on first use (or again after `close_later`): shown once its page has loaded.
+        if !i.shown.get() && i.pending.get().is_none() {
+            i.shown_at.set(Some(Instant::now()));
+        }
+        i.pending.set(Some((rect, parent, clip)));
+        start_browser(kind);
+        return true;
+    }
     if i.browser.borrow().is_none() {
         return false;
     }
@@ -772,6 +920,7 @@ fn map_now(i: &Rc<Inner>) {
 
 pub fn hide(kind: Kind) {
     let Some(i) = inner(kind) else { return };
+    i.pending.set(None);
     i.shown.set(false);
     i.content_h.set(0);
     let had_keys = i.focused.replace(false);
@@ -784,6 +933,7 @@ pub fn hide(kind: Kind) {
     if let Some(host) = i.browser.borrow().as_ref().and_then(|b| b.host()) {
         host.was_hidden(1);
     }
+    close_later(&i);
     // The keyboard was in the panel: unmapped, it falls to the root window.
     if had_keys {
         // Later, not now: the caller may hold the UI state, which the refocus reads.
@@ -1331,6 +1481,7 @@ wrap_client! {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(PanelLifeSpan::new(self.kind)) }
         fn render_handler(&self) -> Option<RenderHandler> { Some(PanelRender::new(self.kind)) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(PanelDisplay::new(self.kind)) }
+        fn load_handler(&self) -> Option<LoadHandler> { Some(PanelLoad::new(self.kind)) }
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(PanelNoMenu::new()) }
         // Settings asks for a folder (Rimba Vault's backup) with `run_file_dialog`.
         fn dialog_handler(&self) -> Option<DialogHandler> { Some(crate::file_chooser::PageDialogHandler::new()) }
@@ -1369,6 +1520,20 @@ wrap_life_span_handler! {
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             if let Some(b) = browser {
                 crate::scheme::untrust_browser(b.identifier());
+            }
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct PanelLoad {
+        kind: Kind,
+    }
+
+    impl LoadHandler {
+        fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _status: i32) {
+            if frame.is_some_and(|f| f.is_main() == 1) {
+                on_loaded(self.kind);
             }
         }
     }

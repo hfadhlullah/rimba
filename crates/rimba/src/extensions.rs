@@ -170,10 +170,131 @@ pub fn load_extension_arg() -> Option<String> {
     );
     (!dirs.is_empty()).then(|| {
         dirs.iter()
-            .map(|p| p.to_string_lossy())
+            .map(|d| {
+                if d.starts_with(&builtin) && d.file_name().is_some_and(|n| n == VAULT_DIR) {
+                    slim_vault(d).unwrap_or_else(|| d.clone())
+                } else {
+                    d.clone()
+                }
+            })
+            .map(|p| p.to_string_lossy().into_owned())
             .collect::<Vec<_>>()
             .join(",")
     })
+}
+
+/// The system language (`id` of `id_ID.UTF-8`), as Chromium picks its own: `LANGUAGE`'s first
+/// entry, then `LC_ALL`, `LC_MESSAGES`, `LANG`. None for C / POSIX or unset.
+fn system_language() -> Option<String> {
+    ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .filter_map(|k| std::env::var(k).ok())
+        .map(|v| v.split(':').next().unwrap_or("").to_string())
+        .find(|v| !v.is_empty())
+        .map(|v| {
+            v.split(['_', '.', '@', '-'])
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase()
+        })
+        .filter(|l| !l.is_empty() && l != "c" && l != "posix")
+}
+
+/// Whether a `_locales` folder is kept: English (the manifest's `default_locale`) and every
+/// folder of the system language (`pt` keeps `pt_BR` and `pt_PT`).
+fn keep_locale(folder: &str, lang: Option<&str>) -> bool {
+    let base = folder.split('_').next().unwrap_or("").to_ascii_lowercase();
+    base == "en" || lang.is_some_and(|l| l == base)
+}
+
+/// Rimba Vault without the languages nobody here reads. Chromium checks an unpacked extension
+/// given with `--load-extension` before the profile (and so the window) exists, reading every
+/// `_locales/*/messages.json`: Bitwarden's 64 (20 MB) held the first window back by about 420 ms.
+/// So Rimba loads a copy (hard links where it can) in `data_dir/extensions-slim/` with English
+/// and the system language only, made once per version and language set; older copies are
+/// removed by `prune_slim` (the profile owner only). The extension id comes from the manifest's
+/// key, not the path, so its data stays.
+/// None (load the bundle's folder) when the copy cannot be made.
+fn slim_vault(src: &std::path::Path) -> Option<PathBuf> {
+    let lang = system_language();
+    let version = manifest(src)["version"].as_str().unwrap_or("0").to_string();
+    let parent = crate::app::data_dir().join("extensions-slim");
+    let name = format!(
+        "{VAULT_DIR}-{version}-en-{}",
+        lang.as_deref().unwrap_or("en")
+    );
+    let dest = parent.join(&name);
+    let _ = SLIM_IN_USE.set(name.clone());
+    if dest.join("manifest.json").is_file() {
+        return Some(dest);
+    }
+    // Per process: a second launch (which hands its URL to the running Rimba) may make one too.
+    let tmp = parent.join(format!(".{name}.{}.part", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let made =
+        copy_slim(src, &tmp, lang.as_deref(), true).and_then(|()| std::fs::rename(&tmp, &dest));
+    if let Err(e) = made {
+        eprintln!("[ext] cannot make the slim copy of Rimba Vault: {e}; loading the bundle's");
+        let _ = std::fs::remove_dir_all(&tmp);
+        return None;
+    }
+    eprintln!(
+        "[ext] Rimba Vault: made a copy with English and {}",
+        lang.as_deref().unwrap_or("no other language")
+    );
+    Some(dest)
+}
+
+/// The slim copy this process loads (its folder name), for `prune_slim`.
+static SLIM_IN_USE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Remove the slim copies this Rimba does not load. Only from `on_context_initialized`, in the
+/// Rimba that owns the profile: a second launch runs `load_extension_arg` too (before it hands its
+/// URL over) and must never delete the copy the running Rimba has loaded.
+pub fn prune_slim() {
+    let Some(keep) = SLIM_IN_USE.get() else {
+        return;
+    };
+    let parent = crate::app::data_dir().join("extensions-slim");
+    if let Ok(rd) = std::fs::read_dir(&parent) {
+        for e in rd.flatten() {
+            if e.file_name() != keep.as_str() {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+}
+
+/// Copy `src` to `dst` (hard links, else copies), leaving out the `_locales` folders
+/// `keep_locale` does not keep. `top` is true for the extension's own folder.
+fn copy_slim(
+    src: &std::path::Path,
+    dst: &std::path::Path,
+    lang: Option<&str>,
+    top: bool,
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for e in std::fs::read_dir(src)? {
+        let e = e?;
+        let name = e.file_name();
+        let (from, to) = (e.path(), dst.join(&name));
+        if e.file_type()?.is_dir() {
+            if top && name == "_locales" {
+                std::fs::create_dir_all(&to)?;
+                for l in std::fs::read_dir(&from)? {
+                    let l = l?;
+                    if keep_locale(&l.file_name().to_string_lossy(), lang) {
+                        copy_slim(&l.path(), &to.join(l.file_name()), lang, false)?;
+                    }
+                }
+            } else {
+                copy_slim(&from, &to, lang, false)?;
+            }
+        } else if std::fs::hard_link(&from, &to).is_err() {
+            std::fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
 }
 
 /// Chrome derives an unpacked extension's id from its path: SHA-256, first 32 hex digits,
@@ -729,5 +850,22 @@ wrap_request_handler! {
                 crate::bridge::post_ui_delayed(HELPER_RESTART_MS, vault_watch);
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod slim_tests {
+    use super::keep_locale;
+
+    #[test]
+    fn keeps_english_and_the_system_language() {
+        assert!(keep_locale("en", Some("id")));
+        assert!(keep_locale("en_GB", Some("id")));
+        assert!(keep_locale("id", Some("id")));
+        assert!(keep_locale("pt_BR", Some("pt")));
+        assert!(keep_locale("pt_PT", Some("pt")));
+        assert!(!keep_locale("de", Some("id")));
+        assert!(!keep_locale("de", None));
+        assert!(keep_locale("en", None));
     }
 }

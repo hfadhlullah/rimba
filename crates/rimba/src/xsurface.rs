@@ -1162,6 +1162,7 @@ pub fn set_relay_page(page: u64) {
 
 /// Show a page's window (a child of the main window) on top of its siblings.
 pub fn show_child(xid: u64) {
+    set_net_hidden(xid, false);
     with(|xlib, _, display| unsafe {
         (xlib.XMapRaised)(display, xid);
         (xlib.XFlush)(display);
@@ -1586,6 +1587,27 @@ pub fn map(xid: u64) {
             2,
         );
         (xlib.XMapWindow)(display, xid);
+        (xlib.XFlush)(display);
+    });
+}
+
+/// Mark a page window `_NET_WM_STATE_HIDDEN` (or clear it). CEF's own X window turns that state
+/// into a hidden browser widget: the page is hidden for Chromium (`visibilityState`, throttled
+/// timers, no frames) and its compositor lets go of its drawing buffers. Unmapping alone does
+/// none of this for a child window (g31). Rimba's pages are children, so no window manager reads it.
+pub fn set_net_hidden(xid: u64, hidden: bool) {
+    with(|xlib, _, display| unsafe {
+        let state: [c_long; 1] = [atom(xlib, display, "_NET_WM_STATE_HIDDEN") as c_long];
+        (xlib.XChangeProperty)(
+            display,
+            xid,
+            atom(xlib, display, "_NET_WM_STATE"),
+            xlib::XA_ATOM,
+            32,
+            PropModeReplace,
+            state.as_ptr() as *const c_uchar,
+            if hidden { 1 } else { 0 },
+        );
         (xlib.XFlush)(display);
     });
 }

@@ -5,7 +5,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
-import { sleep, sh, move, check, startRimba, stopRimba, until, serve, sidebarTabs, dbRows, logText, ROOT, TMP, DISPLAY, mainWin, geometry, cdp } from './lib.mjs';
+import { sleep, sh, move, check, startRimba, stopRimba, until, serve, sidebarTabs, dbRows, logText, ROOT, TMP, DISPLAY, mainWin, geometry, cdp, targets } from './lib.mjs';
 
 const srv = serve(8172, { '/p.html': (q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<title>P</title><body>page'); } });
 const data = mkdtempSync(join(TMP, 'rimba-g51-'));
@@ -25,6 +25,18 @@ try {
   await sleep(700);
   const on = await cdp('#dropzone', "document.querySelector('.drop').classList.contains('is-on')");
   check('the drop zone shows when a file enters the window', on === true, String(on));
+  // G-18 (moved here from g18, run 2026-12-03-lighter-faster: the zone is made at the first drag):
+  // the drop zone loads only rimba:// and data: resources.
+  {
+    const t = (await targets()).find((x) => x.url.includes('#dropzone'));
+    const ws = new globalThis.WebSocket(t.webSocketDebuggerUrl);
+    await new Promise((r) => (ws.onopen = r));
+    const tree = await new Promise((r) => { ws.onmessage = (e) => { const d = JSON.parse(e.data); if (d.id === 1) r(d.result); }; ws.send(JSON.stringify({ id: 1, method: 'Page.getResourceTree' })); });
+    ws.close();
+    const urls = [tree.frameTree.frame.url, ...tree.frameTree.resources.map((x) => x.url)];
+    const bad = urls.filter((u) => !u.startsWith('rimba://') && !u.startsWith('data:'));
+    check(`G-18 the dropzone overlay loaded ${urls.length} resources, all from rimba:// or data:`, urls.length > 0 && bad.length === 0, bad.join(', '));
+  }
   sh('xdotool mouseup 1'); await sleep(1500);
   console.log('source said:', srcOut.replace(/\n/g, ' '));
   const log = logText(h);

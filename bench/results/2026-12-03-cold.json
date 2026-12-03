@@ -1,0 +1,29 @@
+{
+  "cold_start": [
+    {
+      "first_paint_ms": 763.0,
+      "first_window_ms": 603,
+      "run": 1
+    },
+    {
+      "first_paint_ms": 787.0,
+      "first_window_ms": 648,
+      "run": 2
+    },
+    {
+      "first_paint_ms": 797.0,
+      "first_window_ms": 648,
+      "run": 3
+    },
+    {
+      "first_paint_ms": 749.0,
+      "first_window_ms": 597,
+      "run": 4
+    },
+    {
+      "first_paint_ms": 740.0,
+      "first_window_ms": 577,
+      "run": 5
+    }
+  ]
+}

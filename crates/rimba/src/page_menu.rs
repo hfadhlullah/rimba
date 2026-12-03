@@ -297,6 +297,7 @@ pub fn run(
         );
         f.execute_java_script(Some(&CefString::from(js.as_str())), None, 0);
     }
+    panel::prepare(Kind::Menu);
     panel::wake(Kind::Menu);
     panel::emit(
         Kind::Menu,

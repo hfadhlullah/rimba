@@ -113,8 +113,8 @@ const ROW = ['back', 'forward', 'reload', 'page.box'];
 
 try {
   await until(async () => (await webPages()).length === 1, 'page', 30000);
-  await until(() => targets().then((t) => t.some((x) => x.url.includes('#menu'))), 'the menu panel', 15000);
-  await until(() => menuEval(`document.readyState === 'complete' && !!window.rimba`).catch(() => false), 'the menu page to load', 15000);
+  // The menu's page is made at the first right-click (run 2026-12-03-lighter-faster).
+  await until(() => targets().then((t) => t.some((x) => x.url.includes('#sidebar'))), 'the sidebar', 15000);
   await sleep(2000);
   // The Shelf reports where a throw lands once the sidebar has shown it: shown pinned, then unpinned.
   await bridge('sidebar.pin', { on: '1' }); await sleep(1200);
@@ -427,8 +427,8 @@ try {
   await portFree();
   h = startRimba({ args: [`http://localhost:${PORT}/m.html`], env: NO_BUS });
   await until(async () => (await webPages()).length === 1, 'page', 30000);
-  await until(() => targets().then((t) => t.some((x) => x.url.includes('#menu'))), 'the menu panel', 15000);
-  await until(() => menuEval(`document.readyState === 'complete' && !!window.rimba`).catch(() => false), 'the menu page to load', 15000);
+  // The menu's page is made at the first right-click (run 2026-12-03-lighter-faster).
+  await until(() => targets().then((t) => t.some((x) => x.url.includes('#sidebar'))), 'the sidebar', 15000);
   await sleep(2000);
   await bridge('sidebar.pin', { on: '0' }); await sleep(800);
   await openOn('#blank'); await choose('saveas');

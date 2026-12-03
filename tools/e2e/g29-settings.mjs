@@ -11,7 +11,7 @@
 // Usage: node g29-settings.mjs     (see run.sh; needs `just build`)
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep, cdp, sh, geometry, click, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, rustTabs, mainWin, named, boxWin, dbRows, dbExec, screenOfEl, attach, logText, TMP, wmQuit } from './lib.mjs';
+import { sleep, cdp, targets, sh, geometry, click, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, rustTabs, mainWin, named, boxWin, dbRows, dbExec, screenOfEl, attach, logText, TMP, wmQuit } from './lib.mjs';
 
 const PORT = 8171;
 const data = mkdtempSync(join(TMP, 'rimba-g29-'));
@@ -45,10 +45,13 @@ const focused = () => sh('xdotool getwindowfocus -f getwindowname 2>/dev/null ||
 const openSettings = async () => { if (!setWin()) { await key('ctrl+comma', 100); await until(() => setWin(), 'Settings', 5000); } await sleep(700); };
 const leaveSettings = async () => { if (setWin()) { await key('Escape', 100); await until(() => !setWin(), 'Settings to close', 5000); } await sleep(300); };
 const focusPage = async () => { const g = geometry(mainWin()); await click(g.x + 700, g.y + 500); await sleep(300); };
+// Every Rimba view that exists now: the hint, Box, drop zone, menu and flyer are made when first
+// used (run 2026-12-03-lighter-faster); g84 checks that a view made later has the theme.
 const ROUTES = ['#sidebar', '#cmdbar', '#toast', '#hint', '#box', '#settings', '#dropzone'];
 const look = async () => {
   const out = {};
-  for (const r of ROUTES) out[r] = await cdp(r, `[document.documentElement.dataset.theme || '', getComputedStyle(document.documentElement).getPropertyValue('--ink').trim()].join('|')`);
+  const have = (await targets()).map((t) => t.url);
+  for (const r of ROUTES.filter((x) => have.some((u) => u.includes(x)))) out[r] = await cdp(r, `[document.documentElement.dataset.theme || '', getComputedStyle(document.documentElement).getPropertyValue('--ink').trim()].join('|')`);
   return out;
 };
 const addr = () => cdp('#sidebar', 'document.querySelector(".addr").getAttribute("aria-label")');
@@ -140,7 +143,7 @@ try {
   await focusPage();
   await openSettings();
   const theme0 = await look();
-  check('G-02 the default is System (no theme on <html> in any view)', ROUTES.every((r) => theme0[r].split('|')[0] === ''), JSON.stringify(theme0['#sidebar']));
+  check('G-02 the default is System (no theme on <html> in any view)', Object.keys(theme0).every((r) => theme0[r].split('|')[0] === ''), JSON.stringify(theme0['#sidebar']));
   await clickAt('[data-theme-id="dark"]');
   await sleep(500);
   const dark = await look();
@@ -148,8 +151,8 @@ try {
   await sleep(500);
   const light = await look();
   const inkOf = (o, r) => o[r].split('|')[1];
-  check('G-02 Dark sets data-theme=dark on every view (sidebar, bar, toast, hint, Box, Settings, drop zone)', ROUTES.every((r) => dark[r].startsWith('dark|')), JSON.stringify(dark));
-  check('G-02 Light sets data-theme=light on every view and the colours differ from Dark', ROUTES.every((r) => light[r].startsWith('light|') && inkOf(light, r) !== inkOf(dark, r)), JSON.stringify(light));
+  check('G-02 Dark sets data-theme=dark on every view (sidebar, bar, toast, hint, Box, Settings, drop zone)', Object.keys(dark).every((r) => dark[r].startsWith('dark|')), JSON.stringify(dark));
+  check('G-02 Light sets data-theme=light on every view and the colours differ from Dark', Object.keys(light).every((r) => light[r].startsWith('light|') && inkOf(light, r) !== inkOf(dark, r)), JSON.stringify(light));
   check('G-02 the choice is stored (settings.theme = light) and a real click on the page chose it', settingsRows().theme === 'light');
   await clickAt('[data-theme-id="system"]');
   await sleep(500);
@@ -159,7 +162,7 @@ try {
   await st.emulate([{ name: 'prefers-color-scheme', value: 'light' }]);
   const sysLight = await stEval(`getComputedStyle(document.documentElement).getPropertyValue('--ink').trim()`);
   await st.emulate([]);
-  check('G-02 System takes the attribute off and follows the system value', ROUTES.every((r) => sysAttr[r].split('|')[0] === '') && sysDark === inkOf(dark, '#settings') && sysLight === inkOf(light, '#settings'), `dark ${sysDark} light ${sysLight}`);
+  check('G-02 System takes the attribute off and follows the system value', Object.keys(sysAttr).every((r) => sysAttr[r].split('|')[0] === '') && sysDark === inkOf(dark, '#settings') && sysLight === inkOf(light, '#settings'), `dark ${sysDark} light ${sysLight}`);
   await leaveSettings();
 
   // ===== G-03: search engine =====
@@ -317,7 +320,7 @@ try {
   await until(async () => (await sidebarTabs()).length >= 1, 'the restored tabs', 20000);
   await sleep(2500);
   const after2 = await look();
-  check('G-08 after a restart the theme is still Dark in every view (painted from the first frame)', ROUTES.every((r) => after2[r].startsWith('dark|')), JSON.stringify(after2));
+  check('G-08 after a restart the theme is still Dark in every view (painted from the first frame)', Object.keys(after2).every((r) => after2[r].startsWith('dark|')), JSON.stringify(after2));
   await focusPage();
   await openSettings();
   st = await attach('#settings');

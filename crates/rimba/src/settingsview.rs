@@ -309,7 +309,7 @@ fn current_site() -> String {
         .unwrap_or_default()
 }
 
-fn state_json() -> String {
+pub fn state_json() -> String {
     let st = state();
     messages::to_json(&SettingsState {
         theme: st.theme,
@@ -514,7 +514,7 @@ fn set_listed(on: bool) {
 /// Show Settings.
 pub fn open() {
     let ready = if crate::panel::enabled(crate::panel::Kind::Settings) {
-        crate::panel::browser(crate::panel::Kind::Settings).is_some()
+        crate::panel::available(crate::panel::Kind::Settings)
     } else {
         views::with_ui(|ui| ui.settings_win.is_some() && ui.settings_view.is_some())
     };

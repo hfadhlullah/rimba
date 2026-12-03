@@ -182,7 +182,8 @@ wrap_window_delegate! {
     }
 }
 
-/// Create the sidebar, drop-zone, command-bar, toast, hint and Box windows (not shown).
+/// Register the panels (not shown). Only the sidebar, command bar and toast make their page now;
+/// the others make it the first time they are shown (`panel::create`).
 pub fn create_overlay_windows() {
     for kind in [
         views::Overlay::Sidebar,

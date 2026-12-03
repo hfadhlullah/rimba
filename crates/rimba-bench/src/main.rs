@@ -18,7 +18,10 @@
 //!
 //! Other Rimba rows: `rimba-sleep` (inactive tabs sleep after `--sleep-secs`, shorter than
 //! `--settle`, so the sample is "tabs already asleep"), `rimba-psite` (`--process-per-site`) and
-//! `rimba-limit6` (`--renderer-process-limit=6`), the last two experiments only.
+//! `rimba-limit6` (`--renderer-process-limit=6`), the last two experiments only. `rimba-novault`
+//! (Rimba Vault off, as Chrome and Brave have no password manager), `rimba-nospare` (no warm spare
+//! renderer) and `rimba-pps10` (same-site pages share a renderer up to 10 main frames) are
+//! experiments too; `COLD_NOVAULT=1` runs `--cold-start` with Rimba Vault off.
 //! The JSON also holds the mean PSS and process count by process type (`by_type`).
 //! `--cold-start N` instead starts Rimba N times on a fresh profile with a local page and prints
 //! the time to the first mapped window and to the first contentful paint.
@@ -284,7 +287,9 @@ impl Drop for Run {
         let _ = self.browser.wait();
         let _ = self.xvfb.kill();
         let _ = self.xvfb.wait();
-        let _ = fs::remove_dir_all(&self.profile);
+        if std::env::var_os("COLD_PROFILE").map(PathBuf::from).as_ref() != Some(&self.profile) {
+            let _ = fs::remove_dir_all(&self.profile);
+        }
     }
 }
 
@@ -389,6 +394,11 @@ fn launch(kind: &str, o: &Opts, n: usize, port: u16) -> (Run, Instant) {
             if let Some(src) = std::env::var_os("RIMBA_FILTERS") {
                 let _ = std::os::unix::fs::symlink(src, rimba_dir.join("filters"));
             }
+            // Rimba Vault (Bitwarden) off, as Settings → Extensions writes it: Chrome and Brave
+            // run with no password manager.
+            if kind.contains("novault") {
+                fs::write(rimba_dir.join("extensions-off"), "rimba-vault\n").unwrap();
+            }
             let mut c = Command::new(o.rimba.join("rimba"));
             c.current_dir(&o.rimba)
                 .env("DISPLAY", &display)
@@ -409,6 +419,14 @@ fn launch(kind: &str, o: &Opts, n: usize, port: u16) -> (Run, Instant) {
                 }
                 "rimba-limit6" => {
                     c.arg("--renderer-process-limit=6");
+                }
+                // Experiments (explore run 2026-12-03-lighter-faster): no warm spare renderer;
+                // same-site pages share a renderer up to 10 main frames (sites stay apart).
+                "rimba-nospare" => {
+                    c.arg("--disable-features=SpareRendererForSitePerProcess");
+                }
+                "rimba-pps10" => {
+                    c.arg("--enable-features=ProcessPerSiteUpToMainFrameThreshold:ProcessPerSiteMainFrameThreshold/10");
                 }
                 _ => {}
             }
@@ -599,14 +617,26 @@ fn cold_start(o: &Opts) {
     for i in 1..=o.cold_start {
         let display = format!(":{}", 90 + i % 5);
         let xvfb = start_xvfb(&display);
-        let profile = std::env::temp_dir().join(format!("rimba-bench-cold-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&profile);
+        // COLD_PROFILE=<dir>: the same profile every time, kept (a start after the first, as a user
+        // has it: Bitwarden installed, its first-run page already shown). Run once to warm it up.
+        let kept = std::env::var_os("COLD_PROFILE").map(PathBuf::from);
+        let profile = kept.clone().unwrap_or_else(|| {
+            std::env::temp_dir().join(format!("rimba-bench-cold-{}", std::process::id()))
+        });
+        if kept.is_none() {
+            let _ = fs::remove_dir_all(&profile);
+        }
         fs::create_dir_all(&profile).unwrap();
         // With the filter lists in place, as in daily use (parsing them is part of the start).
         if let Some(src) = std::env::var_os("RIMBA_FILTERS") {
             let dir = profile.join("rimba");
             fs::create_dir_all(&dir).unwrap();
             let _ = std::os::unix::fs::symlink(src, dir.join("filters"));
+        }
+        if std::env::var_os("COLD_NOVAULT").is_some() {
+            let dir = profile.join("rimba");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("extensions-off"), "rimba-vault\n").unwrap();
         }
         let port = 9500 + i as u16;
         let epoch0 = std::time::SystemTime::now()
