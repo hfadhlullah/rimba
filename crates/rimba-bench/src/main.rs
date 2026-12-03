@@ -8,6 +8,7 @@
 //! Load times come from the page's navigation timing over the DevTools protocol, so they
 //! exist for Chromium-based browsers only. Results go to `bench/results/<name>.json`.
 //!
+//! `brave` is Brave (Shields on, its default) with ten tabs, launched like `chrome`.
 //! `chrome-windows` is Chrome with each site in its own window (the same arrangement as
 //! Rimba's ten windows); `chrome` is the usual ten tabs in one window.
 //! The `rimba` configuration needs ad-block filter lists: set `RIMBA_FILTERS` to a folder
@@ -22,9 +23,9 @@
 //! `--cold-start N` instead starts Rimba N times on a fresh profile with a local page and prints
 //! the time to the first mapped window and to the first contentful paint.
 //!
-//! Usage: rimba-bench [--only rimba,rimba-noblock,chrome,chrome-windows,firefox] [--reps 3] [--settle 60]
+//! Usage: rimba-bench [--only rimba,rimba-noblock,chrome,chrome-windows,firefox,brave] [--reps 3] [--settle 60]
 //!        [--sample 30] [--out bench/results/run] [--rimba target/bundle] [--chrome PATH]
-//!        [--firefox PATH] [--sites bench/sites.txt] [--sleep-secs 20] [--cold-start N]
+//!        [--firefox PATH] [--brave PATH] [--sites bench/sites.txt] [--sleep-secs 20] [--cold-start N]
 
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -45,6 +46,7 @@ struct Opts {
     rimba: PathBuf,
     chrome: PathBuf,
     firefox: PathBuf,
+    brave: PathBuf,
     sites: PathBuf,
     sleep_secs: u64,
     cold_start: usize,
@@ -66,6 +68,7 @@ fn parse() -> Opts {
         rimba: PathBuf::from("target/bundle"),
         chrome: PathBuf::from("bench/work/chrome/opt/google/chrome/chrome"),
         firefox: PathBuf::from("bench/work/firefox/firefox"),
+        brave: PathBuf::from("bench/work/brave/brave"),
         sites: PathBuf::from("bench/sites.txt"),
         sleep_secs: 20,
         cold_start: 0,
@@ -83,6 +86,7 @@ fn parse() -> Opts {
             "--rimba" => o.rimba = next().into(),
             "--chrome" => o.chrome = next().into(),
             "--firefox" => o.firefox = next().into(),
+            "--brave" => o.brave = next().into(),
             "--sites" => o.sites = next().into(),
             "--sleep-secs" => o.sleep_secs = next().parse().unwrap(),
             "--cold-start" => o.cold_start = next().parse().unwrap(),
@@ -92,6 +96,7 @@ fn parse() -> Opts {
     o.rimba = abs(&o.rimba);
     o.chrome = abs(&o.chrome);
     o.firefox = abs(&o.firefox);
+    o.brave = abs(&o.brave);
     o
 }
 
@@ -409,8 +414,10 @@ fn launch(kind: &str, o: &Opts, n: usize, port: u16) -> (Run, Instant) {
             }
             c
         }
-        "chrome" | "chrome-windows" => {
-            let mut c = Command::new(&o.chrome);
+        "chrome" | "chrome-windows" | "brave" => {
+            // Brave: its own build (Shields, its ad and tracker blocking, on by default), run
+            // exactly like Chrome's ten tabs.
+            let mut c = Command::new(if kind == "brave" { &o.brave } else { &o.chrome });
             c.env("DISPLAY", &display)
                 .arg(format!("--user-data-dir={}", profile.display()))
                 .args(["--no-first-run", "--no-default-browser-check", "--no-sandbox", "--disable-gpu", "--ozone-platform=x11", "--password-store=basic", "--use-mock-keychain"])
