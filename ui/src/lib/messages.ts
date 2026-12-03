@@ -129,6 +129,8 @@ on: boolean, };
 
 export type VaultState = { signedIn?: boolean, email?: string, fill?: boolean, locked?: boolean, };
 
+export type VaultLock = { locked: boolean, };
+
 export type SettingsState = { theme: string, 
 /**
  * `green` or `mono`: the colour, in the light or dark the theme gives.
@@ -248,6 +250,7 @@ export interface Events {
   'settings.imports': ImportScan;
   'settings.note': SettingsNote;
   'vault.state': VaultState;
+  'vault.lock': VaultLock;
   'menu.open': MenuOpen;
   'menu.closed': Empty;
 }

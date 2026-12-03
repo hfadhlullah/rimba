@@ -241,6 +241,13 @@ pub struct VaultState {
     pub locked: Option<bool>,
 }
 
+/// `vault.lock`: Rimba Vault is signed in and locked (the address bar's key wears a padlock).
+/// Only this one flag reaches the sidebar: no account, key or stored value.
+#[derive(Serialize, TS)]
+pub struct VaultLock {
+    pub locked: bool,
+}
+
 /// One saved thing, as the Shelf shows it.
 #[derive(Serialize, TS, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -467,6 +474,7 @@ const EVENTS: &[(&str, &str)] = &[
     ("settings.imports", "ImportScan"),
     ("settings.note", "SettingsNote"),
     ("vault.state", "VaultState"),
+    ("vault.lock", "VaultLock"),
     ("menu.open", "MenuOpen"),
     ("menu.closed", "Empty"),
 ];
@@ -510,6 +518,7 @@ pub fn typescript() -> String {
         EngineInfo::decl(),
         ExtensionInfo::decl(),
         VaultState::decl(),
+        VaultLock::decl(),
         SettingsState::decl(),
         ImportProfile::decl(),
         ImportBrowser::decl(),

@@ -447,9 +447,12 @@ thread_local! {
     static HELPER: RefCell<Helper> = RefCell::new(Helper::default());
 }
 
+/// Rimba is quitting: the helper page is not made again.
+static WINDOWS_CLOSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Run `code` in the helper page (made first if needed; queued until it has loaded).
 fn in_vault(code: String) {
-    if !vault_loaded() {
+    if !vault_loaded() || WINDOWS_CLOSED.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
     // Each snippet in its own block: the page keeps top-level `const`s between snippets, so a
@@ -484,6 +487,8 @@ fn in_vault(code: String) {
 /// Rimba quits: the vault's popup window and the hidden helper window go too (the engine waits
 /// for every window before it ends, and these are not tabs or panels).
 pub fn close_windows() {
+    // Nothing makes the helper again after this (a late `vault_watch` would hold the quit).
+    WINDOWS_CLOSED.store(true, std::sync::atomic::Ordering::Relaxed);
     close_helper();
     let popup = POPUP.with(|p| p.borrow_mut().window.take());
     if let Some(w) = popup {
@@ -491,7 +496,7 @@ pub fn close_windows() {
     }
 }
 
-/// Settings closed: the helper goes.
+/// Rimba quits: the helper goes (`close_windows`).
 pub fn close_helper() {
     let h = HELPER.with(|h| std::mem::take(&mut *h.borrow_mut()));
     // Its window was never shown: closing only the window leaves the page's browser open (and
@@ -506,9 +511,11 @@ pub fn close_helper() {
 
 /// `vault.state`: what Settings shows: signed out, locked or unlocked, the account, fill
 /// suggestions. Bitwarden 2026.11.0 counts a vault unlocked while the user key is in its memory
-/// state; in MV3 that state is kept encrypted in `chrome.storage.local` as
-/// `session_user_<id>_crypto_userKey`, readable only with `session-key` in
-/// `chrome.storage.session` (gone when the browser quits). Both there: unlocked.
+/// state (`UserKeyDefinition` crypto/memory "userKey", cleared on lock and logout). In MV3 its
+/// memory state is `chrome.storage.session` itself, so the key is there as
+/// `user_<id>_crypto_userKey` (gone at lock and when the browser quits). Only the large-object
+/// memory states go to `chrome.storage.local` encrypted, as `session_user_...`; the user key is
+/// not one of them. Present: unlocked.
 fn state_code() -> String {
     format!(
         "{JS_WRAP}chrome.storage.local.get([{KEY_ACTIVE:?},{KEY_ACCOUNTS:?},{KEY_INLINE:?}],s=>{{\
@@ -516,14 +523,40 @@ const id=U(s[{KEY_ACTIVE:?}]);const a=(U(s[{KEY_ACCOUNTS:?}])||{{}})[id]||null;\
 const iv=U(s[{KEY_INLINE:?}]);const fill=iv===undefined||iv===null?true:iv!==0;\
 const say=o=>console.debug({MSG_VAULT:?}+JSON.stringify(o));\
 if(!(id&&a))return say({{signedIn:false,email:'',fill,locked:false}});\
-const uk='session_user_'+id+'_crypto_userKey';\
-chrome.storage.local.get(uk,l=>chrome.storage.session.get('session-key',k=>\
-say({{signedIn:true,email:a.email||'',fill,locked:!(l[uk]&&k['session-key'])}})));}})"
+const uk='user_'+id+'_crypto_userKey';\
+chrome.storage.session.get(uk,k=>say({{signedIn:true,email:a.email||'',fill,locked:!k[uk]}}));}})"
     )
 }
 
 pub fn vault_state() {
     in_vault(state_code());
+}
+
+/// Read the state now, then again whenever Bitwarden locks or unlocks, signs in or out (the
+/// keys `state_code` reads change; a short debounce folds a burst of writes into one read).
+/// The listener is added once per helper page; no timer runs between changes. Each answer
+/// also goes to the sidebar as `vault.lock` (the address bar's key wears a small padlock).
+fn watch_code() -> String {
+    let state = state_code();
+    format!(
+        "{state}\nif(!window.__rimbaVaultWatch){{window.__rimbaVaultWatch=1;let t=0;\
+chrome.storage.onChanged.addListener((c,area)=>{{\
+if(!Object.keys(c).some(k=>area==='session'?k.startsWith('user_')&&k.endsWith('_crypto_userKey'):\
+area==='local'&&(k==={KEY_ACTIVE:?}||k==={KEY_ACCOUNTS:?})))return;\
+clearTimeout(t);t=setTimeout(()=>{{{state}}},150);}});}}"
+    )
+}
+
+/// Keep the address bar's key in step with the vault's lock: the helper page stays open while
+/// Rimba runs (from the sidebar's first load until quit) and reports every lock and unlock.
+pub fn vault_watch() {
+    in_vault(watch_code());
+}
+
+/// A sidebar that loads again gets the state from `vault_watch` (`views::sidebar_ready`).
+fn emit_lock(locked: bool) {
+    let msg = crate::messages::VaultLock { locked };
+    crate::views::emit_sidebar("vault.lock", &crate::messages::to_json(&msg));
 }
 
 /// `vault.lock`: lock the vault now (Bitwarden's own "lock all"), then read the state again so
@@ -651,6 +684,10 @@ wrap_display_handler! {
                 fill: v["fill"].as_bool(),
                 locked: v["locked"].as_bool(),
             };
+            // A full state read (not an action's partial answer): the sidebar's key follows it.
+            if let (Some(signed_in), Some(locked)) = (state.signed_in, state.locked) {
+                emit_lock(signed_in && locked);
+            }
             crate::views::emit_settings("vault.state", &crate::messages::to_json(&state));
             1
         }
@@ -664,5 +701,33 @@ wrap_client! {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(HelperLife::new()) }
         fn load_handler(&self) -> Option<LoadHandler> { Some(HelperLoad::new()) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(HelperDisplay::new()) }
+        fn request_handler(&self) -> Option<RequestHandler> { Some(HelperRequests::new()) }
+    }
+}
+
+/// How long after the helper's page process died it is made again (Bitwarden's extension
+/// process starts again with its service worker).
+const HELPER_RESTART_MS: i64 = 2000;
+
+wrap_request_handler! {
+    struct HelperRequests;
+
+    impl RequestHandler {
+        // The helper's page process died (it is Bitwarden's extension process): its lock
+        // listener is gone with it. Close what is left and make it again, listening again, so
+        // the address bar's key does not keep a stale state.
+        fn on_render_process_terminated(
+            &self,
+            _browser: Option<&mut Browser>,
+            _status: TerminationStatus,
+            _error_code: std::os::raw::c_int,
+            _error_string: Option<&CefString>,
+        ) {
+            eprintln!("[vault] the helper page's process ended: making it again");
+            crate::bridge::post_ui(|| {
+                close_helper();
+                crate::bridge::post_ui_delayed(HELPER_RESTART_MS, vault_watch);
+            });
+        }
     }
 }

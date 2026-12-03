@@ -1,6 +1,8 @@
 <script lang="ts">
   /** Rimba Vault is loaded: its key button shows in the address pill. */
   let vault = $state(false);
+  /** Rimba Vault is signed in and locked: its key shows a padlock. */
+  let vaultLocked = $state(false);
   import { onMount, tick } from 'svelte';
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -182,6 +184,7 @@
         vault = d.vault;
         queueMicrotask(reportDark);
       }),
+      on('vault.lock', (d) => (vaultLocked = d.locked)),
       on('toast', (d) => showToast(d.text, d.actionId)),
     ];
     const mq = matchMedia('(prefers-color-scheme: dark)');
@@ -277,8 +280,10 @@
     {/if}
   </button>
   {#if vault}
-    <!-- Rimba Vault (Bitwarden): fill, save or look up a login for the page shown. -->
-    <button class="addr__key" data-anim="open" aria-label="Rimba Vault" title="Rimba Vault" onclick={() => send('ext.popup')}><KeyRound size={16} strokeWidth={1.8} /></button>
+    <!-- Rimba Vault (Bitwarden): fill, save or look up a login for the page shown. A small
+         padlock on the key while it is locked (`vault.lock`; a plain padlock would read as the
+         site's own at the pill's start); a click opens it to unlock. -->
+    <button class="addr__key" class:locked={vaultLocked} data-anim="open" aria-label={vaultLocked ? 'Rimba Vault — locked' : 'Rimba Vault'} title={vaultLocked ? 'Rimba Vault — locked' : 'Rimba Vault'} onclick={() => send('ext.popup')}><KeyRound size={16} strokeWidth={1.8} />{#if vaultLocked}<span class="addr__badge" aria-hidden="true"><Lock size={9} strokeWidth={2.6} /></span>{/if}</button>
   {/if}
   </div>
 
@@ -396,6 +401,18 @@
     color: var(--ink-3);
   }
   .addr__key:hover { color: var(--ink); background: var(--well); }
+  /* The vault is locked: a small padlock on the key's lower right, cut out of the pill. */
+  .addr__badge {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    display: grid;
+    place-items: center;
+    padding: 1px;
+    border-radius: 3px;
+    background: var(--well);
+    line-height: 0;
+  }
   .addr:hover { background: var(--well-2); transition: background-color var(--t-hover) var(--ease-out); }
   .addr__host { font-weight: var(--w-bold); color: var(--ink); overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
   .addr__path { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }

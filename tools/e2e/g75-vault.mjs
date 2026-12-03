@@ -72,7 +72,7 @@ try {
   const fill = gen ? await cdp('uilocation=popout', `new Promise(r => chrome.storage.local.get('global_autofillSettingsLocal_inlineMenuVisibility', s => r(JSON.stringify(s))))`) : '';
   check('G-08 the fill switch turns Bitwarden\'s fill menu off (its setting is 0, in Bitwarden\'s wrapped form)', /"__json__":true,"value":"0"/.test(fill), fill);
   // Status reading, with a pretend account written into this throwaway profile's extension
-  // storage (Bitwarden's own keys): unlocked while the user key and the session key are there.
+  // storage (Bitwarden's own keys): unlocked while the user key is in its session storage.
   const status2 = async () => {
     await bridge('settings.open'); await sleep(600);
     await cdp('#settings', `document.querySelector('[data-sec=appearance]').click()`); await sleep(200);
@@ -81,12 +81,12 @@ try {
   };
   await closePopup();
   await status2();
-  await cdp('sidepanel-disabled', `new Promise(r => chrome.storage.local.set({ global_account_activeAccountId: { __json__: true, value: JSON.stringify('u1') }, global_account_accounts: { __json__: true, value: JSON.stringify({ u1: { email: 'test@example.com' } }) }, session_user_u1_crypto_userKey: 'x' }, () => chrome.storage.session.set({ 'session-key': 'k' }, () => r(1))))`);
+  await cdp('sidepanel-disabled', `new Promise(r => chrome.storage.local.set({ global_account_activeAccountId: { __json__: true, value: JSON.stringify('u1') }, global_account_accounts: { __json__: true, value: JSON.stringify({ u1: { email: 'test@example.com' } }) } }, () => chrome.storage.session.set({ user_u1_crypto_userKey: 'x' }, () => r(1))))`);
   const unlocked = await status2();
-  await cdp('sidepanel-disabled', `new Promise(r => chrome.storage.session.remove('session-key', () => r(1)))`);
+  await cdp('sidepanel-disabled', `new Promise(r => chrome.storage.session.remove('user_u1_crypto_userKey', () => r(1)))`);
   const locked = await status2();
-  check('G-08 Status reads Unlocked with the user key and session key there, Locked without the session key', unlocked === 'Unlocked · test@example.com' && locked === 'Locked · test@example.com', `${unlocked} / ${locked}`);
-  await cdp('sidepanel-disabled', `new Promise(r => chrome.storage.local.remove(['global_account_activeAccountId', 'global_account_accounts', 'session_user_u1_crypto_userKey'], () => r(1)))`);
+  check('G-08 Status reads Unlocked with the user key in session storage, Locked without it', unlocked === 'Unlocked · test@example.com' && locked === 'Locked · test@example.com', `${unlocked} / ${locked}`);
+  await cdp('sidepanel-disabled', `new Promise(r => chrome.storage.local.remove(['global_account_activeAccountId', 'global_account_accounts'], () => r(1)))`);
 
   // Settings → Extensions: off from the next start.
   await bridge('settings.open'); await sleep(800);

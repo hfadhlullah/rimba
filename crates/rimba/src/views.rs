@@ -1163,8 +1163,8 @@ pub fn show_settings() -> bool {
 }
 
 pub fn hide_settings_window() {
-    // The vault helper page only lives while Settings is open.
-    crate::extensions::close_helper();
+    // The vault helper page stays open (it reports the vault's lock to the address bar's key);
+    // it is closed at quit (`extensions::close_windows`).
     let sw = with_ui(|ui| {
         ui.settings_open = false;
         ui.settings_win.clone()
@@ -1598,6 +1598,8 @@ pub fn sidebar_ready() {
     crate::tabs::sync_sidebar();
     // What the sidebar shows from the settings (Rimba Vault's key in the address bar).
     crate::settingsview::emit_state();
+    // ...and whether the vault is locked (the key wears a small padlock): read now, then followed.
+    crate::extensions::vault_watch();
 }
 
 // The hidden sidebar shows nothing at the left edge (design rule). Its overlay is invisible
