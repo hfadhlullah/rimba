@@ -170,6 +170,11 @@ pub struct SettingsState {
     pub shelf_collapsed: bool,
     pub list_easylist: bool,
     pub list_easyprivacy: bool,
+    pub list_fanboy: bool,
+    /// Hide ad boxes (cosmetic filtering).
+    pub cosmetic: bool,
+    /// Open the command bar's likely site early.
+    pub predict: bool,
     pub blocked_today: u32,
     pub collections: Vec<CollectionInfo>,
     /// Rimba Vault (the built-in Bitwarden) is loaded in this run.

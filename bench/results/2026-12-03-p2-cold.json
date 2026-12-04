@@ -1,0 +1,39 @@
+{
+  "cold_start": [
+    {
+      "first_paint_ms": 259.0,
+      "first_window_ms": 139,
+      "run": 1
+    },
+    {
+      "first_paint_ms": 301.0,
+      "first_window_ms": 163,
+      "run": 2
+    },
+    {
+      "first_paint_ms": 279.0,
+      "first_window_ms": 165,
+      "run": 3
+    },
+    {
+      "first_paint_ms": 289.0,
+      "first_window_ms": 163,
+      "run": 4
+    },
+    {
+      "first_paint_ms": 287.0,
+      "first_window_ms": 162,
+      "run": 5
+    },
+    {
+      "first_paint_ms": 298.0,
+      "first_window_ms": 165,
+      "run": 6
+    },
+    {
+      "first_paint_ms": 288.0,
+      "first_window_ms": 163,
+      "run": 7
+    }
+  ]
+}

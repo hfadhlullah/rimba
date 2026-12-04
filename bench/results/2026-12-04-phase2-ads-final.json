@@ -1,0 +1,1779 @@
+{
+  "runs": [
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": true,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/environment/2026/dec/03/how-shower-heat-recovery-belfast-switzerland",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": true,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": true,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "rimba",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 322.6
+        },
+        "gpu-or-utility": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 36.0
+        },
+        "renderer": {
+          "processes_mean": 21.0,
+          "pss_mib_mean": 1761.9
+        },
+        "utility": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 91.2
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 27.0
+        }
+      },
+      "cpu_percent_of_one_core": 270.5,
+      "first_window_ms": 195,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 1773209,
+            "dcl": 866,
+            "fcp": 1596,
+            "load": 2836,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 791769,
+            "dcl": 973,
+            "fcp": 0,
+            "load": 1224,
+            "requests": 79
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 773529,
+            "dcl": 866,
+            "fcp": 0,
+            "load": 2598,
+            "requests": 57
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2561317,
+            "dcl": 2058,
+            "fcp": 0,
+            "load": 2300,
+            "requests": 93
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 685864,
+            "dcl": 905,
+            "fcp": 0,
+            "load": 2867,
+            "requests": 40
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 376996,
+            "dcl": 1818,
+            "fcp": 0,
+            "load": 2400,
+            "requests": 92
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 140699,
+            "dcl": 4953,
+            "fcp": 0,
+            "load": 6467,
+            "requests": 110
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1218739,
+            "dcl": 2062,
+            "fcp": 0,
+            "load": 2742,
+            "requests": 148
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1208811,
+            "dcl": 782,
+            "fcp": 0,
+            "load": 1669,
+            "requests": 160
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 4385999,
+            "dcl": 4842,
+            "fcp": 0,
+            "load": 9201,
+            "requests": 155
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 27,
+      "pss_mib_mean": 2238.6,
+      "pss_mib_samples": [
+        2231,
+        2232,
+        2229,
+        2274,
+        2224,
+        2235,
+        2235,
+        2240,
+        2234,
+        2248
+      ],
+      "rep": 1,
+      "tabs_slept": 0
+    },
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": true,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/environment/2026/dec/03/how-shower-heat-recovery-belfast-switzerland",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": true,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": true,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "rimba",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 329.1
+        },
+        "gpu-or-utility": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 36.0
+        },
+        "renderer": {
+          "processes_mean": 21.0,
+          "pss_mib_mean": 1718.5
+        },
+        "utility": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 93.7
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 27.3
+        }
+      },
+      "cpu_percent_of_one_core": 269.9,
+      "first_window_ms": 160,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 1753208,
+            "dcl": 952,
+            "fcp": 1560,
+            "load": 2773,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 803006,
+            "dcl": 979,
+            "fcp": 0,
+            "load": 1244,
+            "requests": 86
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 773546,
+            "dcl": 889,
+            "fcp": 0,
+            "load": 1158,
+            "requests": 59
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2561317,
+            "dcl": 2419,
+            "fcp": 0,
+            "load": 2606,
+            "requests": 93
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 685884,
+            "dcl": 672,
+            "fcp": 0,
+            "load": 2479,
+            "requests": 40
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 376994,
+            "dcl": 321,
+            "fcp": 0,
+            "load": 946,
+            "requests": 92
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 141220,
+            "dcl": 2732,
+            "fcp": 0,
+            "load": 4030,
+            "requests": 112
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1218739,
+            "dcl": 2265,
+            "fcp": 0,
+            "load": 2849,
+            "requests": 149
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1223789,
+            "dcl": 861,
+            "fcp": 0,
+            "load": 998,
+            "requests": 163
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 4384146,
+            "dcl": 4463,
+            "fcp": 0,
+            "load": 8136,
+            "requests": 155
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 27,
+      "pss_mib_mean": 2204.7,
+      "pss_mib_samples": [
+        2193,
+        2194,
+        2224,
+        2231,
+        2214,
+        2192,
+        2194,
+        2191,
+        2196,
+        2213
+      ],
+      "rep": 2,
+      "tabs_slept": 0
+    },
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": true,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/environment/2026/dec/03/how-shower-heat-recovery-belfast-switzerland",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": true,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": true,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "rimba",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 297.4
+        },
+        "gpu-or-utility": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 36.0
+        },
+        "renderer": {
+          "processes_mean": 21.0,
+          "pss_mib_mean": 1695.4
+        },
+        "utility": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 82.6
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 27.3
+        }
+      },
+      "cpu_percent_of_one_core": 227.9,
+      "first_window_ms": 167,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 1467714,
+            "dcl": 1032,
+            "fcp": 1616,
+            "load": 6503,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 791768,
+            "dcl": 3172,
+            "fcp": 0,
+            "load": 3627,
+            "requests": 79
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 773011,
+            "dcl": 1123,
+            "fcp": 0,
+            "load": 2854,
+            "requests": 57
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2561340,
+            "dcl": 1799,
+            "fcp": 0,
+            "load": 2325,
+            "requests": 93
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 685884,
+            "dcl": 1133,
+            "fcp": 0,
+            "load": 2963,
+            "requests": 40
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 377020,
+            "dcl": 525,
+            "fcp": 0,
+            "load": 964,
+            "requests": 92
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 140622,
+            "dcl": 3733,
+            "fcp": 0,
+            "load": 4419,
+            "requests": 111
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1270771,
+            "dcl": 3087,
+            "fcp": 0,
+            "load": 3154,
+            "requests": 153
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1209222,
+            "dcl": 826,
+            "fcp": 0,
+            "load": 1002,
+            "requests": 164
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 4385989,
+            "dcl": 5859,
+            "fcp": 0,
+            "load": 6387,
+            "requests": 155
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 27,
+      "pss_mib_mean": 2138.5,
+      "pss_mib_samples": [
+        2133,
+        2135,
+        2125,
+        2143,
+        2118,
+        2105,
+        2105,
+        2120,
+        2169,
+        2226
+      ],
+      "rep": 3,
+      "tabs_slept": 0
+    },
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": true,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/environment/2026/dec/03/how-shower-heat-recovery-belfast-switzerland",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": false,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": false,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "chrome",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 202.9
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 32.2
+        },
+        "renderer": {
+          "processes_mean": 21.2,
+          "pss_mib_mean": 1799.8
+        },
+        "utility": {
+          "processes_mean": 4.0,
+          "pss_mib_mean": 180.5
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 28.6
+        }
+      },
+      "cpu_percent_of_one_core": 223.9,
+      "first_window_ms": 339,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 2058726,
+            "dcl": 914,
+            "fcp": 628,
+            "load": 6842,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1054753,
+            "dcl": 1864,
+            "fcp": 0,
+            "load": 4627,
+            "requests": 140
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 879263,
+            "dcl": 1376,
+            "fcp": 0,
+            "load": 6840,
+            "requests": 77
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2631626,
+            "dcl": 2828,
+            "fcp": 0,
+            "load": 3579,
+            "requests": 105
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1056482,
+            "dcl": 1217,
+            "fcp": 0,
+            "load": 6348,
+            "requests": 52
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 377016,
+            "dcl": 10792,
+            "fcp": 0,
+            "load": 11230,
+            "requests": 76
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 141108,
+            "dcl": 3037,
+            "fcp": 0,
+            "load": 4624,
+            "requests": 118
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1488725,
+            "dcl": 2420,
+            "fcp": 0,
+            "load": 6124,
+            "requests": 211
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1464707,
+            "dcl": 1100,
+            "fcp": 0,
+            "load": 1692,
+            "requests": 237
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 5384266,
+            "dcl": 7141,
+            "fcp": 0,
+            "load": 9876,
+            "requests": 251
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 30,
+      "pss_mib_mean": 2245.4,
+      "pss_mib_samples": [
+        2250,
+        2233,
+        2243,
+        2255,
+        2232,
+        2262,
+        2290,
+        2251,
+        2213,
+        2220
+      ],
+      "rep": 1,
+      "tabs_slept": 0
+    },
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": true,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/environment/2026/dec/03/how-shower-heat-recovery-belfast-switzerland",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": false,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": false,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "chrome",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 213.9
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 31.8
+        },
+        "renderer": {
+          "processes_mean": 19.0,
+          "pss_mib_mean": 1719.2
+        },
+        "utility": {
+          "processes_mean": 4.0,
+          "pss_mib_mean": 179.1
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 28.9
+        }
+      },
+      "cpu_percent_of_one_core": 252.0,
+      "first_window_ms": 135,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 2064669,
+            "dcl": 785,
+            "fcp": 508,
+            "load": 3048,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 955576,
+            "dcl": 1725,
+            "fcp": 0,
+            "load": 4285,
+            "requests": 140
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 977443,
+            "dcl": 868,
+            "fcp": 0,
+            "load": 3520,
+            "requests": 67
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2631626,
+            "dcl": 2254,
+            "fcp": 0,
+            "load": 2839,
+            "requests": 105
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1056530,
+            "dcl": 1584,
+            "fcp": 0,
+            "load": 4312,
+            "requests": 49
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 377004,
+            "dcl": 443,
+            "fcp": 0,
+            "load": 1829,
+            "requests": 91
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 140785,
+            "dcl": 2877,
+            "fcp": 0,
+            "load": 4175,
+            "requests": 115
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1444912,
+            "dcl": 1994,
+            "fcp": 0,
+            "load": 2014,
+            "requests": 201
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1464633,
+            "dcl": 1531,
+            "fcp": 0,
+            "load": 2064,
+            "requests": 204
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 5360845,
+            "dcl": 7788,
+            "fcp": 0,
+            "load": 9375,
+            "requests": 251
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 27,
+      "pss_mib_mean": 2172.6,
+      "pss_mib_samples": [
+        2230,
+        2168,
+        2167,
+        2205,
+        2165,
+        2195,
+        2166,
+        2146,
+        2137,
+        2143
+      ],
+      "rep": 2,
+      "tabs_slept": 0
+    },
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": true,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/environment/2026/dec/03/how-shower-heat-recovery-belfast-switzerland",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": false,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": false,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "chrome",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 197.4
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 31.7
+        },
+        "renderer": {
+          "processes_mean": 20.9,
+          "pss_mib_mean": 1809.2
+        },
+        "utility": {
+          "processes_mean": 4.0,
+          "pss_mib_mean": 185.2
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 28.4
+        }
+      },
+      "cpu_percent_of_one_core": 250.5,
+      "first_window_ms": 137,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 2058972,
+            "dcl": 784,
+            "fcp": 532,
+            "load": 6035,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 955577,
+            "dcl": 3175,
+            "fcp": 0,
+            "load": 6175,
+            "requests": 153
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 881133,
+            "dcl": 1487,
+            "fcp": 0,
+            "load": 6005,
+            "requests": 77
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2656413,
+            "dcl": 2644,
+            "fcp": 0,
+            "load": 3770,
+            "requests": 105
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1056533,
+            "dcl": 493,
+            "fcp": 0,
+            "load": 3926,
+            "requests": 49
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 376770,
+            "dcl": 247,
+            "fcp": 0,
+            "load": 1134,
+            "requests": 91
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 140621,
+            "dcl": 2362,
+            "fcp": 0,
+            "load": 3855,
+            "requests": 119
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1530135,
+            "dcl": 3886,
+            "fcp": 0,
+            "load": 6451,
+            "requests": 184
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1533409,
+            "dcl": 1129,
+            "fcp": 0,
+            "load": 1453,
+            "requests": 199
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 5726457,
+            "dcl": 6895,
+            "fcp": 0,
+            "load": 10288,
+            "requests": 251
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 30,
+      "pss_mib_mean": 2254.4,
+      "pss_mib_samples": [
+        2272,
+        2244,
+        2251,
+        2226,
+        2211,
+        2257,
+        2299,
+        2269,
+        2266,
+        2244
+      ],
+      "rep": 3,
+      "tabs_slept": 0
+    },
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": false,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/environment/2026/dec/03/how-shower-heat-recovery-belfast-switzerland",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": false,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": false,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "brave",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 237.7
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 33.0
+        },
+        "renderer": {
+          "processes_mean": 17.9,
+          "pss_mib_mean": 1649.2
+        },
+        "utility": {
+          "processes_mean": 3.0,
+          "pss_mib_mean": 106.8
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 28.9
+        }
+      },
+      "cpu_percent_of_one_core": 278.0,
+      "first_window_ms": 308,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 2033244,
+            "dcl": 949,
+            "fcp": 636,
+            "load": 5962,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 781029,
+            "dcl": 1801,
+            "fcp": 0,
+            "load": 3800,
+            "requests": 118
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 976806,
+            "dcl": 1312,
+            "fcp": 0,
+            "load": 3173,
+            "requests": 66
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2646317,
+            "dcl": 2217,
+            "fcp": 0,
+            "load": 3682,
+            "requests": 106
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1056481,
+            "dcl": 467,
+            "fcp": 0,
+            "load": 3922,
+            "requests": 49
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 376793,
+            "dcl": 426,
+            "fcp": 0,
+            "load": 1419,
+            "requests": 91
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 139823,
+            "dcl": 3353,
+            "fcp": 0,
+            "load": 4251,
+            "requests": 115
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1444903,
+            "dcl": 2019,
+            "fcp": 0,
+            "load": 2026,
+            "requests": 201
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1545468,
+            "dcl": 1477,
+            "fcp": 0,
+            "load": 1985,
+            "requests": 198
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 5429831,
+            "dcl": 6653,
+            "fcp": 0,
+            "load": 8172,
+            "requests": 251
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 25,
+      "pss_mib_mean": 2057.6,
+      "pss_mib_samples": [
+        2060,
+        2071,
+        2077,
+        2080,
+        2045,
+        2031,
+        2039,
+        2058,
+        2055,
+        2056
+      ],
+      "rep": 1,
+      "tabs_slept": 0
+    },
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": false,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/environment/2026/dec/03/how-shower-heat-recovery-belfast-switzerland",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": false,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": false,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "brave",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 263.8
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 33.7
+        },
+        "renderer": {
+          "processes_mean": 31.0,
+          "pss_mib_mean": 1845.7
+        },
+        "utility": {
+          "processes_mean": 3.0,
+          "pss_mib_mean": 107.1
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 28.1
+        }
+      },
+      "cpu_percent_of_one_core": 268.8,
+      "first_window_ms": 134,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 2032953,
+            "dcl": 863,
+            "fcp": 540,
+            "load": 3079,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 781027,
+            "dcl": 1652,
+            "fcp": 0,
+            "load": 3653,
+            "requests": 118
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 978884,
+            "dcl": 1121,
+            "fcp": 0,
+            "load": 2950,
+            "requests": 74
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2646317,
+            "dcl": 3720,
+            "fcp": 0,
+            "load": 5179,
+            "requests": 106
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1056480,
+            "dcl": 483,
+            "fcp": 0,
+            "load": 3384,
+            "requests": 49
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 376809,
+            "dcl": 311,
+            "fcp": 0,
+            "load": 1168,
+            "requests": 91
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 139693,
+            "dcl": 4480,
+            "fcp": 0,
+            "load": 5941,
+            "requests": 116
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1392567,
+            "dcl": 2059,
+            "fcp": 0,
+            "load": 2067,
+            "requests": 198
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1554735,
+            "dcl": 1313,
+            "fcp": 0,
+            "load": 1873,
+            "requests": 215
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 6248236,
+            "dcl": 6197,
+            "fcp": 0,
+            "load": 0,
+            "requests": 251
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 38,
+      "pss_mib_mean": 2279.4,
+      "pss_mib_samples": [
+        2314,
+        2278,
+        2332,
+        2306,
+        2292,
+        2264,
+        2273,
+        2244,
+        2258,
+        2227
+      ],
+      "rep": 2,
+      "tabs_slept": 0
+    },
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": false,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/environment/2026/dec/03/how-shower-heat-recovery-belfast-switzerland",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": false,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": false,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "brave",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 241.2
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 33.3
+        },
+        "renderer": {
+          "processes_mean": 18.0,
+          "pss_mib_mean": 1654.7
+        },
+        "utility": {
+          "processes_mean": 3.0,
+          "pss_mib_mean": 104.9
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 28.8
+        }
+      },
+      "cpu_percent_of_one_core": 277.0,
+      "first_window_ms": 159,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 2059331,
+            "dcl": 932,
+            "fcp": 604,
+            "load": 2791,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 781027,
+            "dcl": 1776,
+            "fcp": 0,
+            "load": 4017,
+            "requests": 118
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 977700,
+            "dcl": 1489,
+            "fcp": 0,
+            "load": 5877,
+            "requests": 66
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2646317,
+            "dcl": 2294,
+            "fcp": 0,
+            "load": 3314,
+            "requests": 106
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1056492,
+            "dcl": 586,
+            "fcp": 0,
+            "load": 3363,
+            "requests": 49
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 376810,
+            "dcl": 331,
+            "fcp": 0,
+            "load": 1299,
+            "requests": 91
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 140054,
+            "dcl": 4610,
+            "fcp": 0,
+            "load": 5827,
+            "requests": 115
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1392422,
+            "dcl": 2878,
+            "fcp": 0,
+            "load": 7280,
+            "requests": 198
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1550723,
+            "dcl": 1518,
+            "fcp": 0,
+            "load": 2165,
+            "requests": 209
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 5431266,
+            "dcl": 7254,
+            "fcp": 0,
+            "load": 8993,
+            "requests": 251
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 25,
+      "pss_mib_mean": 2062.8,
+      "pss_mib_samples": [
+        2060,
+        2093,
+        2075,
+        2089,
+        2059,
+        2063,
+        2044,
+        2055,
+        2041,
+        2043
+      ],
+      "rep": 3,
+      "tabs_slept": 0
+    }
+  ],
+  "sample_s": 30,
+  "settle_s": 60
+}

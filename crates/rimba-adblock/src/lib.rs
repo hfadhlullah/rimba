@@ -1,12 +1,13 @@
 //! Network ad blocking for Rimba.
 //!
 //! Wraps Brave's `adblock` engine: build it once from filter list text, then ask it about
-//! every request before the request leaves. Network blocking only; cosmetic filtering is
-//! a later phase.
+//! every request before the request leaves, and ask it which elements of a page to hide
+//! (cosmetic filtering: the boxes blocked ads leave behind).
 
 use adblock::Engine;
 use adblock::lists::{FilterSet, ParseOptions};
 use adblock::request::Request;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The decision for one request.
@@ -58,6 +59,50 @@ impl Blocker {
         }
     }
 
+    /// What to hide on the page at `url`: its site-specific selectors as one style sheet, the
+    /// names exempt from generic rules, and whether generic rules apply at all (a `$generichide`
+    /// exception turns them off). Scriptlets and procedural filters are not run.
+    pub fn page_cosmetics(&self, url: &str) -> PageCosmetics {
+        let r = self.engine.url_cosmetic_resources(url);
+        PageCosmetics {
+            css: style_for(r.hide_selectors.iter()),
+            exceptions: r.exceptions,
+            generic: !r.generichide,
+        }
+    }
+
+    /// Generic hiding for the class and id names a page uses: a style sheet, empty when none of
+    /// them match. `exceptions` from `page_cosmetics`.
+    pub fn generic_css(
+        &self,
+        classes: &[String],
+        ids: &[String],
+        exceptions: &HashSet<String>,
+    ) -> String {
+        let sel = self
+            .engine
+            .hidden_class_id_selectors(classes, ids, exceptions);
+        style_for(sel.iter())
+    }
+
+    /// The engine as bytes (adblock's own format), to start from next time without parsing the
+    /// lists again (`from_bytes`).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.engine.serialize()
+    }
+
+    /// An engine saved by `to_bytes`. None when the bytes are corrupt, truncated or from another
+    /// adblock version (its checksum and format version say so): build from the lists then.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let mut engine = Engine::default();
+        engine.deserialize(bytes).ok()?;
+        Some(Self {
+            engine,
+            checked: AtomicU64::new(0),
+            blocked: AtomicU64::new(0),
+        })
+    }
+
     pub fn blocked(&self) -> u64 {
         self.blocked.load(Ordering::Relaxed)
     }
@@ -65,6 +110,30 @@ impl Blocker {
     pub fn checked(&self) -> u64 {
         self.checked.load(Ordering::Relaxed)
     }
+}
+
+/// A page's cosmetic filtering (`Blocker::page_cosmetics`).
+pub struct PageCosmetics {
+    /// `sel, sel { display: none !important }`; empty when nothing is hidden.
+    pub css: String,
+    pub exceptions: HashSet<String>,
+    /// Generic rules apply: ask `generic_css` with the page's class and id names.
+    pub generic: bool,
+}
+
+/// One style sheet hiding every selector, in groups of 200 so one bad selector (which makes the
+/// browser drop its whole rule) costs only its group.
+fn style_for<'a>(sel: impl Iterator<Item = &'a String>) -> String {
+    let v: Vec<&str> = sel
+        .map(String::as_str)
+        .filter(|s| !s.is_empty() && !s.contains('{') && !s.contains('}') && !s.contains("</"))
+        .collect();
+    let mut out = String::new();
+    for chunk in v.chunks(200) {
+        out.push_str(&chunk.join(","));
+        out.push_str("{display:none!important}\n");
+    }
+    out
 }
 
 /// Map a CEF `ResourceType` name to the filter-list type word.
@@ -81,5 +150,82 @@ pub fn kind_for(resource_type: &str) -> &'static str {
         "XHR" | "PREFETCH" => "xmlhttprequest",
         "PING" | "CSP_REPORT" => "ping",
         _ => "other",
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    const LIST: &str = "||ads.example.com^\n##.ad-box\n";
+
+    #[test]
+    fn a_saved_engine_blocks_the_same() {
+        let b = Blocker::from_lists([LIST]);
+        let back = Blocker::from_bytes(&b.to_bytes()).expect("deserialize");
+        for x in [&b, &back] {
+            assert_eq!(
+                x.check(
+                    "https://ads.example.com/x.js",
+                    "https://site.example/",
+                    "script"
+                ),
+                Decision::Block
+            );
+            assert_eq!(
+                x.check(
+                    "https://site.example/app.js",
+                    "https://site.example/",
+                    "script"
+                ),
+                Decision::Allow
+            );
+        }
+    }
+
+    #[test]
+    fn corrupt_bytes_are_refused() {
+        let mut bytes = Blocker::from_lists([LIST]).to_bytes();
+        let n = bytes.len();
+        bytes.truncate(n / 2);
+        assert!(Blocker::from_bytes(&bytes).is_none());
+        assert!(Blocker::from_bytes(b"not an engine").is_none());
+    }
+}
+
+#[cfg(test)]
+mod cosmetic_tests {
+    use super::*;
+
+    #[test]
+    fn site_and_generic_rules() {
+        let b = Blocker::from_lists(["site.example##.promo\n##.ad-box\n###sponsor\n"]);
+        let p = b.page_cosmetics("https://site.example/a");
+        assert!(
+            p.css.contains(".promo") && p.css.contains("display:none"),
+            "{}",
+            p.css
+        );
+        assert!(p.generic);
+        let other = b.page_cosmetics("https://other.example/");
+        assert!(!other.css.contains(".promo"));
+        let g = b.generic_css(
+            &["ad-box".into(), "content".into()],
+            &["sponsor".into()],
+            &p.exceptions,
+        );
+        assert!(g.contains(".ad-box"), "{g}");
+        assert!(g.contains("#sponsor"), "{g}");
+        assert!(
+            b.generic_css(&["content".into()], &[], &p.exceptions)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn generichide_turns_generic_rules_off() {
+        let b = Blocker::from_lists(["##.ad-box\n@@||safe.example^$generichide\n"]);
+        assert!(!b.page_cosmetics("https://safe.example/").generic);
+        assert!(b.page_cosmetics("https://site.example/").generic);
     }
 }

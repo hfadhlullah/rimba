@@ -1,0 +1,1779 @@
+{
+  "runs": [
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": true,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/business/2026/dec/03/europe-far-right-analysis",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": true,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": true,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "rimba",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 308.4
+        },
+        "gpu-or-utility": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 28.3
+        },
+        "renderer": {
+          "processes_mean": 21.0,
+          "pss_mib_mean": 1653.3
+        },
+        "utility": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 90.0
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 27.1
+        }
+      },
+      "cpu_percent_of_one_core": 224.7,
+      "first_window_ms": 194,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 1775914,
+            "dcl": 873,
+            "fcp": 1588,
+            "load": 2572,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 746615,
+            "dcl": 910,
+            "fcp": 0,
+            "load": 1073,
+            "requests": 80
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 773462,
+            "dcl": 1559,
+            "fcp": 0,
+            "load": 2342,
+            "requests": 61
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2723803,
+            "dcl": 2155,
+            "fcp": 0,
+            "load": 2323,
+            "requests": 94
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 685270,
+            "dcl": 1066,
+            "fcp": 0,
+            "load": 2436,
+            "requests": 40
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 412119,
+            "dcl": 688,
+            "fcp": 0,
+            "load": 1294,
+            "requests": 93
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 639698,
+            "dcl": 3856,
+            "fcp": 0,
+            "load": 5221,
+            "requests": 159
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1216553,
+            "dcl": 2474,
+            "fcp": 0,
+            "load": 2533,
+            "requests": 149
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1202430,
+            "dcl": 818,
+            "fcp": 0,
+            "load": 1095,
+            "requests": 160
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 4559632,
+            "dcl": 4428,
+            "fcp": 0,
+            "load": 7363,
+            "requests": 155
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 27,
+      "pss_mib_mean": 2108.3,
+      "pss_mib_samples": [
+        2126,
+        2125,
+        2119,
+        2148,
+        2121,
+        2090,
+        2091,
+        2086,
+        2086,
+        2087
+      ],
+      "rep": 1,
+      "tabs_slept": 0
+    },
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": true,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/business/2026/dec/03/europe-far-right-analysis",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": true,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": true,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "rimba",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 311.8
+        },
+        "gpu-or-utility": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 28.7
+        },
+        "renderer": {
+          "processes_mean": 21.0,
+          "pss_mib_mean": 1652.0
+        },
+        "utility": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 90.2
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 27.1
+        }
+      },
+      "cpu_percent_of_one_core": 223.9,
+      "first_window_ms": 186,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 1743824,
+            "dcl": 802,
+            "fcp": 1660,
+            "load": 2942,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 757764,
+            "dcl": 950,
+            "fcp": 0,
+            "load": 1248,
+            "requests": 83
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 772821,
+            "dcl": 1305,
+            "fcp": 0,
+            "load": 2438,
+            "requests": 57
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2692518,
+            "dcl": 2320,
+            "fcp": 0,
+            "load": 2549,
+            "requests": 93
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 685270,
+            "dcl": 577,
+            "fcp": 0,
+            "load": 1910,
+            "requests": 40
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 412385,
+            "dcl": 459,
+            "fcp": 0,
+            "load": 1016,
+            "requests": 93
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 640602,
+            "dcl": 2542,
+            "fcp": 0,
+            "load": 4210,
+            "requests": 177
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1216553,
+            "dcl": 1649,
+            "fcp": 0,
+            "load": 1721,
+            "requests": 149
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1205676,
+            "dcl": 840,
+            "fcp": 0,
+            "load": 1002,
+            "requests": 160
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 4559702,
+            "dcl": 4804,
+            "fcp": 0,
+            "load": 5077,
+            "requests": 155
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 27,
+      "pss_mib_mean": 2109.8,
+      "pss_mib_samples": [
+        2107,
+        2125,
+        2123,
+        2139,
+        2120,
+        2098,
+        2095,
+        2094,
+        2094,
+        2098
+      ],
+      "rep": 2,
+      "tabs_slept": 0
+    },
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": true,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/business/2026/dec/03/europe-far-right-analysis",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": true,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": true,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "rimba",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 315.0
+        },
+        "gpu-or-utility": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 28.2
+        },
+        "renderer": {
+          "processes_mean": 21.0,
+          "pss_mib_mean": 1665.0
+        },
+        "utility": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 90.5
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 27.1
+        }
+      },
+      "cpu_percent_of_one_core": 223.2,
+      "first_window_ms": 188,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 1744313,
+            "dcl": 838,
+            "fcp": 1616,
+            "load": 3198,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 746658,
+            "dcl": 6126,
+            "fcp": 0,
+            "load": 6323,
+            "requests": 79
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 773574,
+            "dcl": 1252,
+            "fcp": 0,
+            "load": 2686,
+            "requests": 57
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2693822,
+            "dcl": 2510,
+            "fcp": 0,
+            "load": 2685,
+            "requests": 93
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 685270,
+            "dcl": 2345,
+            "fcp": 0,
+            "load": 4543,
+            "requests": 40
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 412434,
+            "dcl": 469,
+            "fcp": 0,
+            "load": 1006,
+            "requests": 93
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 640153,
+            "dcl": 2625,
+            "fcp": 0,
+            "load": 3540,
+            "requests": 159
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1221122,
+            "dcl": 1532,
+            "fcp": 0,
+            "load": 1599,
+            "requests": 151
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1207141,
+            "dcl": 840,
+            "fcp": 0,
+            "load": 1034,
+            "requests": 163
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 4559586,
+            "dcl": 4024,
+            "fcp": 0,
+            "load": 7246,
+            "requests": 155
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 27,
+      "pss_mib_mean": 2125.4,
+      "pss_mib_samples": [
+        2137,
+        2137,
+        2132,
+        2148,
+        2143,
+        2113,
+        2110,
+        2110,
+        2108,
+        2111
+      ],
+      "rep": 3,
+      "tabs_slept": 0
+    },
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": true,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/business/2026/dec/03/europe-far-right-analysis",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": false,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": false,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "chrome",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 284.1
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 25.8
+        },
+        "renderer": {
+          "processes_mean": 54.0,
+          "pss_mib_mean": 1934.1
+        },
+        "utility": {
+          "processes_mean": 4.0,
+          "pss_mib_mean": 184.6
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 27.2
+        }
+      },
+      "cpu_percent_of_one_core": 95.4,
+      "first_window_ms": 135,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 2121568,
+            "dcl": 715,
+            "fcp": 488,
+            "load": 6378,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1051793,
+            "dcl": 1673,
+            "fcp": 0,
+            "load": 4768,
+            "requests": 140
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1396148,
+            "dcl": 6068,
+            "fcp": 0,
+            "load": 0,
+            "requests": 177
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2761592,
+            "dcl": 2816,
+            "fcp": 0,
+            "load": 3164,
+            "requests": 105
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1055774,
+            "dcl": 456,
+            "fcp": 0,
+            "load": 4146,
+            "requests": 49
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 410809,
+            "dcl": 354,
+            "fcp": 0,
+            "load": 1248,
+            "requests": 92
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 592017,
+            "dcl": 2614,
+            "fcp": 0,
+            "load": 9799,
+            "requests": 200
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1393019,
+            "dcl": 1822,
+            "fcp": 0,
+            "load": 1830,
+            "requests": 200
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1442677,
+            "dcl": 1330,
+            "fcp": 0,
+            "load": 1771,
+            "requests": 214
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 5563251,
+            "dcl": 5565,
+            "fcp": 0,
+            "load": 7602,
+            "requests": 251
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 62,
+      "pss_mib_mean": 2457.5,
+      "pss_mib_samples": [
+        2501,
+        2485,
+        2483,
+        2500,
+        2452,
+        2454,
+        2436,
+        2431,
+        2415,
+        2414
+      ],
+      "rep": 1,
+      "tabs_slept": 0
+    },
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": true,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/business/2026/dec/03/europe-far-right-analysis",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": false,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": false,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "chrome",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 208.3
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 24.5
+        },
+        "renderer": {
+          "processes_mean": 21.2,
+          "pss_mib_mean": 1673.0
+        },
+        "utility": {
+          "processes_mean": 4.0,
+          "pss_mib_mean": 179.0
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 28.6
+        }
+      },
+      "cpu_percent_of_one_core": 220.9,
+      "first_window_ms": 136,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 1751564,
+            "dcl": 758,
+            "fcp": 536,
+            "load": 6097,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 952624,
+            "dcl": 1652,
+            "fcp": 0,
+            "load": 4978,
+            "requests": 140
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 973035,
+            "dcl": 1633,
+            "fcp": 0,
+            "load": 3598,
+            "requests": 67
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2720615,
+            "dcl": 1991,
+            "fcp": 0,
+            "load": 2725,
+            "requests": 105
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1055771,
+            "dcl": 386,
+            "fcp": 0,
+            "load": 3936,
+            "requests": 49
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 410812,
+            "dcl": 389,
+            "fcp": 0,
+            "load": 1357,
+            "requests": 92
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 592427,
+            "dcl": 2610,
+            "fcp": 0,
+            "load": 6339,
+            "requests": 173
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1393019,
+            "dcl": 1956,
+            "fcp": 0,
+            "load": 6003,
+            "requests": 199
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1438319,
+            "dcl": 1192,
+            "fcp": 0,
+            "load": 1790,
+            "requests": 219
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 5548785,
+            "dcl": 5832,
+            "fcp": 0,
+            "load": 7975,
+            "requests": 251
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 32,
+      "pss_mib_mean": 2114.8,
+      "pss_mib_samples": [
+        2118,
+        2117,
+        2113,
+        2124,
+        2132,
+        2118,
+        2121,
+        2113,
+        2084,
+        2102
+      ],
+      "rep": 2,
+      "tabs_slept": 0
+    },
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": true,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/business/2026/dec/03/europe-far-right-analysis",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": false,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": false,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "chrome",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 207.7
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 23.9
+        },
+        "renderer": {
+          "processes_mean": 21.3,
+          "pss_mib_mean": 1690.1
+        },
+        "utility": {
+          "processes_mean": 4.0,
+          "pss_mib_mean": 179.5
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 28.6
+        }
+      },
+      "cpu_percent_of_one_core": 223.5,
+      "first_window_ms": 137,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 2029853,
+            "dcl": 884,
+            "fcp": 616,
+            "load": 2994,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 963791,
+            "dcl": 1514,
+            "fcp": 0,
+            "load": 3384,
+            "requests": 142
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 973968,
+            "dcl": 1672,
+            "fcp": 0,
+            "load": 2578,
+            "requests": 67
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2720630,
+            "dcl": 2485,
+            "fcp": 0,
+            "load": 4050,
+            "requests": 105
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1055720,
+            "dcl": 384,
+            "fcp": 0,
+            "load": 2867,
+            "requests": 49
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 410822,
+            "dcl": 258,
+            "fcp": 0,
+            "load": 890,
+            "requests": 92
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 593081,
+            "dcl": 3152,
+            "fcp": 0,
+            "load": 6726,
+            "requests": 175
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1393628,
+            "dcl": 2084,
+            "fcp": 0,
+            "load": 2105,
+            "requests": 199
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1522047,
+            "dcl": 889,
+            "fcp": 0,
+            "load": 2022,
+            "requests": 209
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 5507131,
+            "dcl": 5208,
+            "fcp": 0,
+            "load": 7091,
+            "requests": 251
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 30,
+      "pss_mib_mean": 2130.1,
+      "pss_mib_samples": [
+        2120,
+        2105,
+        2132,
+        2133,
+        2137,
+        2120,
+        2134,
+        2154,
+        2140,
+        2121
+      ],
+      "rep": 3,
+      "tabs_slept": 0
+    },
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": false,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/business/2026/dec/03/europe-far-right-analysis",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": false,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": false,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "brave",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 227.9
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 26.1
+        },
+        "renderer": {
+          "processes_mean": 18.9,
+          "pss_mib_mean": 1572.6
+        },
+        "utility": {
+          "processes_mean": 3.0,
+          "pss_mib_mean": 102.6
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 28.6
+        }
+      },
+      "cpu_percent_of_one_core": 211.6,
+      "first_window_ms": 137,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 2030484,
+            "dcl": 791,
+            "fcp": 540,
+            "load": 2332,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 778443,
+            "dcl": 6380,
+            "fcp": 0,
+            "load": 8429,
+            "requests": 118
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 978159,
+            "dcl": 6192,
+            "fcp": 0,
+            "load": 7923,
+            "requests": 66
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2743028,
+            "dcl": 2293,
+            "fcp": 0,
+            "load": 3074,
+            "requests": 107
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1055719,
+            "dcl": 1065,
+            "fcp": 0,
+            "load": 3329,
+            "requests": 49
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 410485,
+            "dcl": 380,
+            "fcp": 0,
+            "load": 1748,
+            "requests": 92
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 590541,
+            "dcl": 3013,
+            "fcp": 0,
+            "load": 6428,
+            "requests": 175
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1388994,
+            "dcl": 1846,
+            "fcp": 0,
+            "load": 1866,
+            "requests": 198
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1522423,
+            "dcl": 1249,
+            "fcp": 0,
+            "load": 1541,
+            "requests": 204
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 5645723,
+            "dcl": 5648,
+            "fcp": 0,
+            "load": 8874,
+            "requests": 251
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 26,
+      "pss_mib_mean": 1958.5,
+      "pss_mib_samples": [
+        2016,
+        1991,
+        1983,
+        2001,
+        1961,
+        1937,
+        1922,
+        1928,
+        1927,
+        1914
+      ],
+      "rep": 1,
+      "tabs_slept": 0
+    },
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": false,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/business/2026/dec/03/europe-far-right-analysis",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": false,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": false,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "brave",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 224.1
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 26.5
+        },
+        "renderer": {
+          "processes_mean": 19.0,
+          "pss_mib_mean": 1629.1
+        },
+        "utility": {
+          "processes_mean": 3.0,
+          "pss_mib_mean": 102.1
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 29.4
+        }
+      },
+      "cpu_percent_of_one_core": 209.9,
+      "first_window_ms": 138,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 2056019,
+            "dcl": 1202,
+            "fcp": 968,
+            "load": 6353,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 778493,
+            "dcl": 1743,
+            "fcp": 0,
+            "load": 4108,
+            "requests": 118
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 975744,
+            "dcl": 6408,
+            "fcp": 0,
+            "load": 7163,
+            "requests": 68
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2710881,
+            "dcl": 2815,
+            "fcp": 0,
+            "load": 3149,
+            "requests": 106
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1055857,
+            "dcl": 936,
+            "fcp": 0,
+            "load": 3864,
+            "requests": 49
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 410770,
+            "dcl": 336,
+            "fcp": 0,
+            "load": 725,
+            "requests": 92
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 591188,
+            "dcl": 2532,
+            "fcp": 0,
+            "load": 6001,
+            "requests": 175
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1386717,
+            "dcl": 2152,
+            "fcp": 0,
+            "load": 2159,
+            "requests": 195
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1528891,
+            "dcl": 1596,
+            "fcp": 0,
+            "load": 2427,
+            "requests": 193
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 5648062,
+            "dcl": 5909,
+            "fcp": 0,
+            "load": 8698,
+            "requests": 251
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 26,
+      "pss_mib_mean": 2012.8,
+      "pss_mib_samples": [
+        2053,
+        2039,
+        2034,
+        2042,
+        2011,
+        2001,
+        1994,
+        1987,
+        1981,
+        1981
+      ],
+      "rep": 2,
+      "tabs_slept": 0
+    },
+    {
+      "bfcache": [
+        {
+          "link": "https://edition.cnn.com/us",
+          "restored": false,
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "link": "https://www.cnet.com/gifts/",
+          "restored": true,
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "link": "https://www.independent.co.uk/?editionSwitcherSource=independent.co.uk",
+          "restored": false,
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "link": "https://www.huffpost.com/support/gift",
+          "restored": false,
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "link": "https://sea.ign.com/amazon-deals",
+          "restored": true,
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "link": "https://www.theguardian.com/business/2026/dec/03/europe-far-right-analysis",
+          "restored": true,
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "link": "https://www.foxnews.com/outkick",
+          "restored": false,
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "link": "https://weather.com/",
+          "restored": false,
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "link": "https://www.allrecipes.com/sweepstakes",
+          "restored": false,
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "link": "https://www.dailymail.com/registration/login.html?reg_source=navigation&targetUrl=",
+          "restored": false,
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "browser": "brave",
+      "by_type": {
+        "browser": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 232.7
+        },
+        "gpu-process": {
+          "processes_mean": 1.0,
+          "pss_mib_mean": 25.9
+        },
+        "renderer": {
+          "processes_mean": 31.0,
+          "pss_mib_mean": 1821.7
+        },
+        "utility": {
+          "processes_mean": 3.0,
+          "pss_mib_mean": 102.4
+        },
+        "zygote": {
+          "processes_mean": 2.0,
+          "pss_mib_mean": 28.5
+        }
+      },
+      "cpu_percent_of_one_core": 212.0,
+      "first_window_ms": 135,
+      "load_times": [
+        {
+          "timing": {
+            "bytes": 2029786,
+            "dcl": 821,
+            "fcp": 576,
+            "load": 6122,
+            "requests": 251
+          },
+          "url": "https://edition.cnn.com/"
+        },
+        {
+          "timing": {
+            "bytes": 778503,
+            "dcl": 3386,
+            "fcp": 0,
+            "load": 5427,
+            "requests": 112
+          },
+          "url": "https://www.cnet.com/"
+        },
+        {
+          "timing": {
+            "bytes": 973643,
+            "dcl": 1484,
+            "fcp": 0,
+            "load": 3391,
+            "requests": 77
+          },
+          "url": "https://www.independent.co.uk/asia"
+        },
+        {
+          "timing": {
+            "bytes": 2710867,
+            "dcl": 2168,
+            "fcp": 0,
+            "load": 3276,
+            "requests": 106
+          },
+          "url": "https://www.huffpost.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1055827,
+            "dcl": 421,
+            "fcp": 0,
+            "load": 3360,
+            "requests": 49
+          },
+          "url": "https://sea.ign.com/"
+        },
+        {
+          "timing": {
+            "bytes": 410536,
+            "dcl": 339,
+            "fcp": 0,
+            "load": 1625,
+            "requests": 92
+          },
+          "url": "https://www.theguardian.com/international"
+        },
+        {
+          "timing": {
+            "bytes": 604050,
+            "dcl": 2718,
+            "fcp": 0,
+            "load": 7278,
+            "requests": 176
+          },
+          "url": "https://www.foxnews.com/"
+        },
+        {
+          "timing": {
+            "bytes": 1384159,
+            "dcl": 2520,
+            "fcp": 0,
+            "load": 6328,
+            "requests": 204
+          },
+          "url": "https://weather.com/?Goto=Redirected"
+        },
+        {
+          "timing": {
+            "bytes": 1642743,
+            "dcl": 1387,
+            "fcp": 0,
+            "load": 1819,
+            "requests": 210
+          },
+          "url": "https://www.allrecipes.com/"
+        },
+        {
+          "timing": {
+            "bytes": 6324535,
+            "dcl": 4706,
+            "fcp": 0,
+            "load": 8137,
+            "requests": 251
+          },
+          "url": "https://www.dailymail.com/home/index.html"
+        }
+      ],
+      "processes_max": 38,
+      "pss_mib_mean": 2212.1,
+      "pss_mib_samples": [
+        2277,
+        2265,
+        2233,
+        2237,
+        2202,
+        2188,
+        2192,
+        2186,
+        2176,
+        2160
+      ],
+      "rep": 3,
+      "tabs_slept": 0
+    }
+  ],
+  "sample_s": 30,
+  "settle_s": 60
+}

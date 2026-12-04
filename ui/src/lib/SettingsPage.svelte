@@ -71,6 +71,9 @@
   let shelfCollapsed = $state(false);
   let listEasylist = $state(true);
   let listEasyprivacy = $state(true);
+  let listFanboy = $state(true);
+  let cosmetic = $state(true);
+  let predict = $state(true);
   let blockedToday = $state(0);
   let collections = $state<CollectionInfo[]>([]);
   let allow = $state<string[]>([]);
@@ -191,6 +194,9 @@
         shelfCollapsed = d.shelfCollapsed;
         listEasylist = d.listEasylist;
         listEasyprivacy = d.listEasyprivacy;
+        listFanboy = d.listFanboy;
+        cosmetic = d.cosmetic;
+        predict = d.predict;
         blockedToday = d.blockedToday;
         collections = d.collections;
       }),
@@ -270,6 +276,8 @@
         <h2 class="set__h2">Filter lists</h2>
         <div class="set__row"><div class="set__l"><span class="set__label" id="lEasylist">EasyList</span></div><div class="set__c">{@render toggle('lEasylist', listEasylist, 'list_easylist', !adblock)}</div></div>
         <div class="set__row"><div class="set__l"><span class="set__label" id="lEasyprivacy">EasyPrivacy</span></div><div class="set__c">{@render toggle('lEasyprivacy', listEasyprivacy, 'list_easyprivacy', !adblock)}</div></div>
+        <div class="set__row"><div class="set__l"><span class="set__label" id="lFanboy">Annoyances</span><span class="set__hint">Cookie banners, chat and social widgets (Fanboy's list)</span></div><div class="set__c">{@render toggle('lFanboy', listFanboy, 'list_fanboy', !adblock)}</div></div>
+        <div class="set__row"><div class="set__l"><span class="set__label" id="lCosmetic">Hide ad boxes</span><span class="set__hint">The empty spaces blocked ads leave behind</span></div><div class="set__c">{@render toggle('lCosmetic', cosmetic, 'cosmetic', !adblock)}</div></div>
         <h2 class="set__h2" id="lAllow">Off on these sites</h2>
         <ul class="set__list" aria-labelledby="lAllow">
           {#each allow as h (h)}
@@ -298,6 +306,7 @@
             {#each collections as c (c.id)}<option value={String(c.id)} selected={throwTo === c.id}>{c.name}</option>{/each}
           </select></div></div>
         <div class="set__row"><div class="set__l"><span class="set__label" id="lFavs">Favorites in command bar</span></div><div class="set__c">{@render toggle('lFavs', favInBar, 'fav_in_bar')}</div></div>
+        <div class="set__row"><div class="set__l"><span class="set__label" id="lPredict">Open likely sites early</span><span class="set__hint">A site you visit often starts loading as you type it</span></div><div class="set__c">{@render toggle('lPredict', predict, 'predict')}</div></div>
         <div class="set__row"><div class="set__l"><span class="set__label" id="lImport">Import bookmarks</span></div><div class="set__c">
           <button class="btn" data-import-btn="chrome" disabled={!foundBrowser('chrome')} onclick={() => importFrom('chrome')}>Chrome</button>
           <button class="btn" data-import-btn="firefox" disabled={!foundBrowser('firefox')} onclick={() => importFrom('firefox')}>Firefox</button></div></div>

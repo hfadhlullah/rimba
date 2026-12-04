@@ -132,6 +132,13 @@ struct Tabs {
     /// Rimba's window and the first page to make in it once it exists (`init`).
     window: Option<Window>,
     first: Option<(u32, String)>,
+    /// The command bar's prediction (`prerender`): at most one page, made hidden and in no list,
+    /// that becomes a new tab if the bar opens its address (`adopt_prerender`).
+    pre: Vec<Tab>,
+    /// Its main page finished loading: (address, status), recorded as a visit only on adopt.
+    pre_done: Option<(String, i32)>,
+    /// The address it was asked for (its `url` follows redirects).
+    pre_url: String,
 }
 
 thread_local! {
@@ -150,7 +157,11 @@ impl Tabs {
         self.list
             .iter_mut()
             .chain(self.favtabs.iter_mut())
+            .chain(self.pre.iter_mut())
             .find(|t| t.id == id)
+    }
+    fn is_pre(&self, id: u32) -> bool {
+        self.pre.iter().any(|t| t.id == id)
     }
     fn is_fav_tab(&self, id: u32) -> bool {
         self.favtabs.iter().any(|t| t.id == id)
@@ -749,6 +760,16 @@ pub fn on_load_error(tab: u32) {
 /// A tab's main page finished loading `url`: record the visit, unless it is not a web page, it
 /// failed (a network error, or an HTTP error status) or it is not a new visit.
 pub fn on_load_end(tab: u32, url: &str, status: i32) {
+    // A predicted page is not a visit until it is opened (`adopt_prerender`).
+    if with_tabs(|t| {
+        let pre = t.is_pre(tab);
+        if pre {
+            t.pre_done = Some((url.to_string(), status));
+        }
+        pre
+    }) {
+        return;
+    }
     let seen = with_tabs(|t| t.tab(tab).and_then(|x| x.load_finished(url, status)));
     if let Some((title, typed)) = seen {
         crate::cmdbar::record_visit(url, &title, typed);
@@ -847,6 +868,21 @@ pub fn on_browser_closed(tab: u32, browser_id: i32) {
             .any(|b| b.identifier() == browser_id)
     }) {
         return on_popup_browser_closed(browser_id);
+    }
+    // The predicted page closed itself (`window.close()`) while hidden: it just goes.
+    if with_tabs(|t| {
+        let i = t
+            .pre
+            .iter()
+            .position(|x| x.id == tab && x.browser_id == Some(browser_id))?;
+        t.pre.remove(i);
+        t.pre_done = None;
+        t.by_browser.remove(&browser_id);
+        Some(())
+    })
+    .is_some()
+    {
+        return after_browser_gone();
     }
     let (kind, slept, closed_tab) = with_tabs(|t| {
         t.by_browser.remove(&browser_id);
@@ -1082,6 +1118,7 @@ pub fn quit() {
 
 /// Save the session, then close every page and popup; the window closes when they have.
 fn start_quit() {
+    drop_prerender();
     let (pages, popups, popup_browsers) = with_tabs(|t| {
         t.quitting = true;
         let pages: Vec<Browser> = t
@@ -1443,6 +1480,124 @@ pub fn open(url: &str, foreground: bool, after: Option<u32>) -> u32 {
         mark_dirty();
     }
     id
+}
+
+// ------------------------------------------------------------------ prediction
+
+/// An unused predicted page is closed after this long.
+const PRERENDER_MS: i64 = 10_000;
+
+/// Load `url` in a hidden page, made like a background tab but in no list, so that opening it
+/// from the command bar shows it at once (`adopt_prerender`). One at a time: another address
+/// replaces it; the same one leaves it.
+pub fn prerender(url: &str) {
+    if with_tabs(|t| t.quitting || (!t.pre.is_empty() && t.pre_url == url)) {
+        return;
+    }
+    drop_prerender();
+    let id = with_tabs(|t| {
+        let mut tab = t.make_tab(url);
+        tab.creating = true;
+        let id = tab.id;
+        t.pre.push(tab);
+        t.pre_done = None;
+        t.pre_url = url.to_string();
+        id
+    });
+    eprintln!("[predict] tab {id}: loading {url} hidden");
+    create_page(url, id, false);
+    crate::bridge::post_ui_delayed(PRERENDER_MS, move || {
+        if with_tabs(|t| t.is_pre(id)) {
+            eprintln!("[predict] tab {id}: not opened, closed");
+            drop_prerender();
+        }
+    });
+}
+
+/// The keyboard focus left the command bar for the predicted page as Chromium made it (`panel`
+/// then gives it back to the bar). Chromium hands a new page's windows the X focus as they are
+/// made: the page's own window, a short-lived top-level of its own, or Rimba's main window. So
+/// with a predicted page in the making, a focus that is still in one of Rimba's windows and in
+/// none of the listed pages or the panels counts as its. False with no predicted page, or with
+/// the focus anywhere a person can put it (another application, a shown page, a panel).
+pub fn prerender_owns_focus() -> bool {
+    // Not `platform::foreign_active`: Chromium's short-lived window has no _NET_WM_PID, so it
+    // looks like another application's once the window manager makes it active. The client
+    // check below tells them apart.
+    if with_tabs(|t| t.pre.is_empty()) {
+        return false;
+    }
+    let chain = crate::xsurface::focus_chain();
+    if std::env::var_os("RIMBA_DEBUG").is_some() {
+        eprintln!(
+            "[predict] the bar lost the focus to {chain:?} (main {}, pages {:?})",
+            views::main_xid(),
+            page_xids()
+        );
+    }
+    if chain.is_empty() {
+        return false;
+    }
+    // X window ids carry the resource base of the client that made them (the low 21 bits are
+    // the client's own count): a window of another application has another base, even before
+    // the window manager marks it active.
+    const CLIENT_MASK: u64 = !0x1F_FFFF;
+    let main = views::main_xid();
+    if main == 0 || !chain.iter().any(|w| w & CLIENT_MASK == main & CLIENT_MASK) {
+        return false;
+    }
+    let pages = page_xids();
+    !chain
+        .iter()
+        .any(|w| pages.contains(w) || crate::panel::is_panel_xid(*w))
+}
+
+/// There is a predicted page (hidden, in no list).
+pub fn prerender_pending() -> bool {
+    with_tabs(|t| !t.pre.is_empty())
+}
+
+/// Tab `id` is the predicted page (hidden, in no list).
+pub fn is_prerender(id: u32) -> bool {
+    with_tabs(|t| t.is_pre(id))
+}
+
+/// Close the predicted page, if there is one (the bar chose something else, closed, or quit).
+pub fn drop_prerender() {
+    let gone = with_tabs(|t| {
+        let tab = t.pre.pop()?;
+        t.pre_done = None;
+        if let Some(b) = tab.browser_id {
+            t.by_browser.remove(&b);
+        }
+        // A browser still being made is closed when it arrives (`on_browser_created`).
+        t.closing.insert(tab.id);
+        Some(tab)
+    });
+    if let Some(h) = gone.and_then(|x| x.browser).and_then(|b| b.host()) {
+        h.close_browser(1);
+    }
+}
+
+/// The bar opens `url` in a new tab: if it is the predicted page, that page becomes the tab
+/// (at the end of the list, shown, saved, and its finished load recorded as a visit). None when
+/// there is no such page; the caller opens a tab as usual.
+pub fn adopt_prerender(url: &str) -> Option<u32> {
+    let (id, done) = with_tabs(|t| {
+        if t.pre.is_empty() || t.pre_url != url {
+            return None;
+        }
+        let tab = t.pre.pop()?;
+        let id = tab.id;
+        t.list.push(tab);
+        Some((id, t.pre_done.take()))
+    })?;
+    eprintln!("[predict] tab {id}: opened");
+    activate(id);
+    if let Some((url, status)) = done {
+        on_load_end(id, &url, status);
+    }
+    Some(id)
 }
 
 /// Close a tab; the neighbour takes over, or the window shows the new-tab state.

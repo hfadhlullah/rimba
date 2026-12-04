@@ -363,6 +363,11 @@ fn dispatch(cmd: &str, query: &str) {
             }
         }
         "cmd.ready" => {}
+        "cmd.predict" => crate::cmdbar::predict(
+            &param(query, "url").unwrap_or_default(),
+            &param(query, "q").unwrap_or_default(),
+            mode_of(query),
+        ),
         "fav.open" => {
             if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
                 crate::favorites::open(id);

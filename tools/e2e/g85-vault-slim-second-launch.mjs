@@ -24,7 +24,9 @@ try {
   await until(async () => (await targets()).some((t) => t.url.startsWith(`chrome-extension://${ID}/sidepanel-disabled.html`)), 'vault helper', 20000);
   const before = slim();
   check('the running Rimba loaded an English copy', before.some((n) => n.endsWith('-en-en')), JSON.stringify(before));
-  check('the vault serves its pages before', (await vaultServes()) === true);
+  // The helper is listed before its document commits (a relative fetch fails then): wait for it.
+  const servesBefore = await until(async () => (await vaultServes()) === true, 'the vault serving', 5000).then(() => true, () => false);
+  check('the vault serves its pages before', servesBefore);
 
   // A second launch in German: it hands over and ends.
   b = startRimba({ data, env: de, args: [`http://localhost:${PORT}/a.html?second`] });

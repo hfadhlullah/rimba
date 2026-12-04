@@ -289,6 +289,11 @@ fn inner(kind: Kind) -> Option<Rc<Inner>> {
     PANELS.with(|p| p.borrow().iter().find(|i| i.kind == kind).cloned())
 }
 
+/// `xid` is one of the panels' own windows (sidebar, command bar, menus, Settings, ...).
+pub fn is_panel_xid(xid: u64) -> bool {
+    xid != 0 && by_xid(xid).is_some()
+}
+
 fn by_xid(xid: u64) -> Option<Rc<Inner>> {
     PANELS.with(|p| p.borrow().iter().find(|i| i.xid.get() == xid).cloned())
 }
@@ -1190,6 +1195,20 @@ fn restack() {
 /// Give the keyboard to the panel (the command bar opened, the sidebar's find box). A window
 /// manager maps a window a moment after it is asked to, so the attempt is repeated until the
 /// window has it.
+/// Send a key event to `kind`'s page (the command bar takes the keys that reached the predicted
+/// page while it was being made). False when the panel is not shown.
+pub fn send_key_event(kind: Kind, event: &KeyEvent) -> bool {
+    let Some(i) = inner(kind) else { return false };
+    if !i.shown.get() {
+        return false;
+    }
+    let Some(host) = i.browser.borrow().as_ref().and_then(|b| b.host()) else {
+        return false;
+    };
+    host.send_key_event(Some(event));
+    true
+}
+
 pub fn focus(kind: Kind) {
     let Some(i) = inner(kind) else { return };
     if let Some(host) = i.browser.borrow().as_ref().and_then(|b| b.host()) {
@@ -1369,6 +1388,22 @@ pub fn x_event(ev: Ev) {
             }
             _ => {}
         },
+        // The focus went into the command bar's predicted page (`tabs::prerender`): Chromium gives
+        // a new page window the X focus as it is made, which is not the user leaving the bar. The
+        // bar keeps the keyboard and takes the X focus back. A focus anywhere else (a click on the
+        // page, another application) closes the bar as before.
+        Ev::Focus { focus: false, .. }
+            if i.kind == Kind::Cmd && i.shown.get() && crate::tabs::prerender_owns_focus() =>
+        {
+            let unmanaged = i.kind.unmanaged() || i.kind.embedded();
+            crate::bridge::post_ui(move || {
+                if unmanaged {
+                    xsurface::focus(xid);
+                } else {
+                    xsurface::activate(xid);
+                }
+            });
+        }
         Ev::Focus { focus, .. } => {
             if i.kind.keys() {
                 i.focused.set(focus);

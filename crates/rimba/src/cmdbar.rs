@@ -291,6 +291,8 @@ pub fn close(return_focus: bool) {
     }
     views::hide_cmd();
     views::emit_cmd("cmd.closed", &messages::to_json(&Empty {}));
+    // A predicted page that was not chosen.
+    crate::tabs::drop_prerender();
     if return_focus {
         crate::tabs::refocus();
         crate::bridge::post_ui_delayed(80, crate::tabs::refocus);
@@ -325,6 +327,14 @@ pub fn go(text: &str, mode: Mode, typed: bool) {
             views::navigate(&url);
         }
         Mode::New => {
+            // The predicted page for this address becomes the tab, already loaded.
+            if !typed {
+                if let Some(id) = crate::tabs::adopt_prerender(&url) {
+                    close(false);
+                    let _ = id;
+                    return;
+                }
+            }
             close(false);
             let id = crate::tabs::open(&url, true, None);
             if typed {
@@ -438,5 +448,207 @@ pub fn query(q: &str, seq: u32) {
                 history: Vec::new(),
             }),
         );
+    }
+}
+
+// ------------------------------------------------------------------ prediction
+
+/// A page is predicted only after this many visits.
+const PREDICT_VISITS: i64 = 3;
+/// At most one connection warm-up per site in this long.
+const WARM_GAP_MS: u128 = 2000;
+
+thread_local! {
+    static WARMED: std::cell::RefCell<std::collections::HashMap<String, Instant>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    static WARMING: std::cell::RefCell<Vec<cef::Urlrequest>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Path words of pages that do something when loaded (sign out, delete, unsubscribe): never
+/// loaded early.
+const SIDE_EFFECT_WORDS: [&str; 21] = [
+    "logout",
+    "log-out",
+    "log_out",
+    "signout",
+    "sign-out",
+    "sign_out",
+    "logoff",
+    "log-off",
+    "unsubscribe",
+    "delete",
+    "remove",
+    "deactivate",
+    "signoff",
+    "sign-off",
+    "sign_off",
+    "log_off",
+    "disconnect",
+    "revoke",
+    "unfollow",
+    "cancel",
+    "close-account",
+];
+
+/// The address a page may be predicted for, given what was typed: https (http only on
+/// localhost), no user name or query string, nothing in its path that looks like an action
+/// (`SIDE_EFFECT_WORDS`), and the typed text the start of its host (`www.` and the scheme
+/// ignored on both). As `normalize_url` would open it. None otherwise.
+pub fn predictable(url: &str, typed: &str) -> Option<String> {
+    let url = crate::bridge::normalize_url(url.trim());
+    let (https, rest) = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
+        (Some(r), _) => (true, r),
+        (None, Some(r)) => (false, r),
+        _ => return None,
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(end);
+    if authority.contains('@') || url.contains('?') || url.len() > 2048 {
+        return None;
+    }
+    let host = authority
+        .rsplit_once(':')
+        .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(authority, |(h, _)| h)
+        .to_ascii_lowercase();
+    if !https && host != "localhost" {
+        return None;
+    }
+    let lower = path.to_ascii_lowercase();
+    if SIDE_EFFECT_WORDS.iter().any(|w| lower.contains(w)) {
+        return None;
+    }
+    let typed = typed.trim().to_ascii_lowercase();
+    let typed = typed
+        .strip_prefix("https://")
+        .or_else(|| typed.strip_prefix("http://"))
+        .unwrap_or(&typed);
+    let typed = typed.strip_prefix("www.").unwrap_or(typed);
+    let bare = host.strip_prefix("www.").unwrap_or(&host);
+    if typed.len() < 2 || typed.contains(char::is_whitespace) || !bare.starts_with(typed) {
+        return None;
+    }
+    Some(url)
+}
+
+/// The bar's top row is a history row for `url` (empty: it is not), with `typed` in the field.
+/// In a new-tab bar (Ctrl+T) a page visited often is loaded hidden, to become the tab on Enter;
+/// in this-tab mode (Ctrl+L) only its connection is opened early. Settings > Command bar > Open
+/// likely sites early turns it off; a site with ad blocking off is left alone.
+pub fn predict(url: &str, typed: &str, mode: Mode) {
+    if !views::with_ui(|ui| ui.cmd_open) {
+        return;
+    }
+    let Some(url) = predictable(url, typed)
+        .filter(|_| crate::settingsview::predict())
+        .filter(|u| !crate::settingsview::adblock_skips(u))
+        .filter(|u| crate::tabs::with_store(|s| s.visit_count(u)).unwrap_or(0) >= PREDICT_VISITS)
+    else {
+        crate::tabs::drop_prerender();
+        return;
+    };
+    match mode {
+        Mode::New => crate::tabs::prerender(&url),
+        Mode::Here => warm(&url),
+    }
+}
+
+/// Open the connection to `url`'s site (DNS, TCP, TLS) with a HEAD request to its root, so the
+/// page's own request finds it ready.
+fn warm(url: &str) {
+    use cef::*;
+    let origin = match url
+        .find("://")
+        .and_then(|i| url[i + 3..].find('/').map(|j| i + 3 + j))
+    {
+        Some(end) => url[..end].to_string(),
+        None => url.to_string(),
+    };
+    let recent = WARMED.with(|w| {
+        let mut w = w.borrow_mut();
+        let now = Instant::now();
+        w.retain(|_, t| now.duration_since(*t).as_millis() < WARM_GAP_MS);
+        w.insert(origin.clone(), now).is_some()
+    });
+    if recent {
+        return;
+    }
+    let Some(mut request) = request_create() else {
+        return;
+    };
+    request.set_url(Some(&CefString::from(format!("{origin}/").as_str())));
+    request.set_method(Some(&CefString::from("HEAD")));
+    let mut client = WarmClient::new();
+    let mut ctx = request_context_get_global_context();
+    if let Some(req) = urlrequest_create(Some(&mut request), Some(&mut client), ctx.as_mut()) {
+        eprintln!("[predict] warming {origin}");
+        WARMING.with(|w| w.borrow_mut().push(req));
+        // Kept until done; a stuck one is let go after a while.
+        crate::bridge::post_ui_delayed(10_000, || {
+            WARMING.with(|w| {
+                let mut w = w.borrow_mut();
+                if !w.is_empty() {
+                    w.remove(0);
+                }
+            })
+        });
+    }
+}
+
+mod warm_client {
+    use cef::*;
+
+    wrap_urlrequest_client! {
+        pub struct WarmClient;
+
+        impl UrlrequestClient {}
+    }
+}
+use warm_client::WarmClient;
+
+#[cfg(test)]
+mod predict_tests {
+    use super::predictable;
+
+    #[test]
+    fn only_safe_addresses_whose_host_was_typed() {
+        let ok = |u, t| predictable(u, t).is_some();
+        assert!(ok("https://github.com/torvalds/linux", "git"));
+        assert!(ok("https://www.github.com/", "github.c"));
+        assert!(ok("http://localhost:8987/p.html", "localh"));
+        assert!(
+            !ok("https://github.com/", "linux"),
+            "typed text not the host's start"
+        );
+        assert!(!ok("https://github.com/", "g"), "one letter");
+        assert!(!ok("https://github.com/search?q=x", "git"), "query string");
+        assert!(!ok("https://app.example/logout", "app"), "an action");
+        for path in [
+            "signoff",
+            "sign-off",
+            "log_off",
+            "disconnect",
+            "oauth/revoke",
+            "cancel",
+            "close-account",
+            "unfollow/42",
+        ] {
+            let url = format!("https://app.example/{path}");
+            assert!(predictable(&url, "app").is_none(), "an action: {path}");
+        }
+        assert!(
+            !ok("https://app.example/account/delete", "app"),
+            "an action"
+        );
+        assert!(!ok("http://example.com/", "exa"), "plain http");
+        assert!(
+            !ok("http://localhost.attacker.example/", "localhost"),
+            "not localhost"
+        );
+        assert!(
+            !ok("http://localhost@host.example/", "localhost"),
+            "user name"
+        );
+        assert!(!ok("https://user@site.example/", "site"), "user name");
     }
 }

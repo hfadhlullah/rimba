@@ -175,7 +175,15 @@ shelfCount: number,
 /**
  * The collection new saves go to (0 is Unsorted).
  */
-throwTo: number, shelfCollapsed: boolean, listEasylist: boolean, listEasyprivacy: boolean, blockedToday: number, collections: Array<CollectionInfo>, 
+throwTo: number, shelfCollapsed: boolean, listEasylist: boolean, listEasyprivacy: boolean, listFanboy: boolean, 
+/**
+ * Hide ad boxes (cosmetic filtering).
+ */
+cosmetic: boolean, 
+/**
+ * Open the command bar's likely site early.
+ */
+predict: boolean, blockedToday: number, collections: Array<CollectionInfo>, 
 /**
  * Rimba Vault (the built-in Bitwarden) is loaded in this run.
  */

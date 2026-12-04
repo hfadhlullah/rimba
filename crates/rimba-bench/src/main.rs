@@ -53,6 +53,8 @@ struct Opts {
     sites: PathBuf,
     sleep_secs: u64,
     cold_start: usize,
+    /// `--bfcache`: after the sample, check Back on every page (`bfcache_check`).
+    bfcache: bool,
 }
 
 fn parse() -> Opts {
@@ -75,6 +77,7 @@ fn parse() -> Opts {
         sites: PathBuf::from("bench/sites.txt"),
         sleep_secs: 20,
         cold_start: 0,
+        bfcache: false,
     };
     let mut args = std::env::args().skip(1);
     let abs = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
@@ -93,6 +96,7 @@ fn parse() -> Opts {
             "--sites" => o.sites = next().into(),
             "--sleep-secs" => o.sleep_secs = next().parse().unwrap(),
             "--cold-start" => o.cold_start = next().parse().unwrap(),
+            "--bfcache" => o.bfcache = true,
             other => panic!("unknown option {other}"),
         }
     }
@@ -252,7 +256,10 @@ fn load_times(port: u16) -> Vec<Value> {
                 continue;
             }
         };
-        let expr = "(()=>{const n=performance.getEntriesByType('navigation')[0]; return n?{load:Math.round(n.loadEventEnd),dcl:Math.round(n.domContentLoadedEventEnd),fcp:Math.round((performance.getEntriesByName('first-contentful-paint')[0]||{}).startTime||0)}:null})()";
+        // Requests the page made (blocked ones never start, so are not counted) and the bytes
+        // the browser reports for them (transferSize; 0 for cross-origin resources without
+        // Timing-Allow-Origin, so a lower bound).
+        let expr = "(()=>{const n=performance.getEntriesByType('navigation')[0]; const rs=performance.getEntriesByType('resource'); return n?{load:Math.round(n.loadEventEnd),dcl:Math.round(n.domContentLoadedEventEnd),fcp:Math.round((performance.getEntriesByName('first-contentful-paint')[0]||{}).startTime||0),requests:rs.length+1,bytes:rs.reduce((a,x)=>a+(x.transferSize||0),n.transferSize||0)}:null})()";
         let msg = json!({"id":1,"method":"Runtime.evaluate","params":{"expression":expr,"returnByValue":true}});
         if sock
             .send(tungstenite::Message::Text(msg.to_string()))
@@ -264,6 +271,81 @@ fn load_times(port: u16) -> Vec<Value> {
             let v: Value = serde_json::from_str(&reply).unwrap_or_default();
             out.push(json!({"url": url, "timing": v["result"]["result"]["value"]}));
         }
+        let _ = sock.close(None);
+    }
+    out
+}
+
+/// Evaluate `expr` in a page over an open DevTools socket; the value, or Null.
+fn eval(
+    sock: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>,
+    id: u64,
+    expr: &str,
+) -> Value {
+    let msg = json!({"id":id,"method":"Runtime.evaluate","params":{"expression":expr,"returnByValue":true,"awaitPromise":true}});
+    if sock
+        .send(tungstenite::Message::Text(msg.to_string()))
+        .is_err()
+    {
+        return Value::Null;
+    }
+    for _ in 0..50 {
+        match sock.read() {
+            Ok(tungstenite::Message::Text(reply)) => {
+                let v: Value = serde_json::from_str(&reply).unwrap_or_default();
+                if v["id"] == id {
+                    return v["result"]["result"]["value"].clone();
+                }
+            }
+            _ => return Value::Null,
+        }
+    }
+    Value::Null
+}
+
+/// `--bfcache`: for every page, mark the window, follow its first same-site link, go Back, and
+/// see whether the marked window came back (restored from the back-forward cache) or the page
+/// loaded again. One entry per page: url, the link followed, and `restored`.
+fn bfcache_check(port: u16) -> Vec<Value> {
+    let Some(list) = http_get(port, "/json").and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    else {
+        return vec![];
+    };
+    let mut out = vec![];
+    for t in list.as_array().cloned().unwrap_or_default() {
+        let url = t["url"].as_str().unwrap_or("").to_string();
+        if t["type"] != "page" || !url.starts_with("http") {
+            continue;
+        }
+        let Some(ws) = t["webSocketDebuggerUrl"].as_str() else {
+            continue;
+        };
+        let Ok((mut sock, _)) = tungstenite::connect(ws) else {
+            continue;
+        };
+        if let tungstenite::stream::MaybeTlsStream::Plain(s) = sock.get_ref() {
+            let _ = s.set_read_timeout(Some(Duration::from_secs(20)));
+        }
+        let link = eval(
+            &mut sock,
+            1,
+            "(()=>{window.__rimbaBf=1;const h=location.href.split('#')[0];const a=[...document.querySelectorAll('a[href]')].map(a=>a.href).find(u=>{try{const x=new URL(u);return x.origin===location.origin&&u.split('#')[0]!==h&&/^https?:/.test(u)}catch(e){return false}});return a||null})()",
+        );
+        let Some(link) = link.as_str().map(str::to_string) else {
+            out.push(json!({"url": url, "link": null, "restored": null}));
+            let _ = sock.close(None);
+            continue;
+        };
+        eval(
+            &mut sock,
+            2,
+            &format!("location.href={}", Value::String(link.clone())),
+        );
+        sleep(Duration::from_secs(6));
+        eval(&mut sock, 3, "history.back()");
+        sleep(Duration::from_secs(3));
+        let restored = eval(&mut sock, 4, "window.__rimbaBf===1");
+        out.push(json!({"url": url, "link": link, "restored": restored}));
         let _ = sock.close(None);
     }
     out
@@ -592,6 +674,7 @@ fn main() {
                 "by_type": by_type,
                 "tabs_slept": slept,
                 "load_times": loads,
+                "bfcache": if o.bfcache && kind != "firefox" { Value::Array(bfcache_check(port)) } else { Value::Null },
             }));
             drop(run);
             fs::write(

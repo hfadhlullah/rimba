@@ -52,6 +52,9 @@ struct State {
     throw_to: u32,
     list_easylist: bool,
     list_easyprivacy: bool,
+    list_fanboy: bool,
+    cosmetic: bool,
+    predict: bool,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -69,6 +72,9 @@ static STATE: Mutex<State> = Mutex::new(State {
     throw_to: 0,
     list_easylist: true,
     list_easyprivacy: true,
+    list_fanboy: true,
+    cosmetic: true,
+    predict: true,
 });
 
 fn state() -> State {
@@ -118,6 +124,9 @@ pub fn load() {
             "throw_to" => st.throw_to = v.parse().unwrap_or(0),
             "list_easylist" => st.list_easylist = v == "1",
             "list_easyprivacy" => st.list_easyprivacy = v == "1",
+            "list_fanboy" => st.list_fanboy = v == "1",
+            "cosmetic" => st.cosmetic = v == "1",
+            "predict" => st.predict = v == "1",
             _ => {}
         }
     }
@@ -196,15 +205,28 @@ pub fn throw_to() -> Option<i64> {
         .and_then(|v| v.into_iter().find(|c| c.id == id as i64).map(|c| c.id))
 }
 
-/// Is the filter list in this file (`easylist.txt`, `easyprivacy.txt`) switched on? A list the
+/// Is the filter list in this file (`easylist.txt`, `easyprivacy.txt`, `fanboy-annoyance.txt`)
+/// switched on? A list the
 /// settings do not know is always on.
 pub fn list_on(path: &std::path::Path) -> bool {
     let st = STATE.lock().unwrap();
     match path.file_stem().and_then(|s| s.to_str()) {
         Some("easylist") => st.list_easylist,
         Some("easyprivacy") => st.list_easyprivacy,
+        Some("fanboy-annoyance") => st.list_fanboy,
         _ => true,
     }
+}
+
+/// Hide ad boxes on pages (cosmetic filtering): on, and ad blocking on.
+pub fn cosmetic() -> bool {
+    let st = STATE.lock().unwrap();
+    st.cosmetic && st.adblock
+}
+
+/// Open the command bar's likely site early (prediction).
+pub fn predict() -> bool {
+    STATE.lock().unwrap().predict
 }
 
 pub fn fav_in_bar() -> bool {
@@ -340,6 +362,9 @@ pub fn state_json() -> String {
         shelf_collapsed: crate::box_store::shelf_collapsed(),
         list_easylist: st.list_easylist,
         list_easyprivacy: st.list_easyprivacy,
+        list_fanboy: st.list_fanboy,
+        cosmetic: st.cosmetic,
+        predict: st.predict,
         blocked_today: blocked_today(),
         collections: crate::box_store::collection_infos(),
         vault: crate::extensions::vault_loaded(),
@@ -416,6 +441,9 @@ pub fn set(key: &str, value: &str) {
             "throw_to" => st.throw_to = value.parse().unwrap_or(0),
             "list_easylist" => st.list_easylist = value == "1",
             "list_easyprivacy" => st.list_easyprivacy = value == "1",
+            "list_fanboy" => st.list_fanboy = value == "1",
+            "cosmetic" => st.cosmetic = value == "1",
+            "predict" => st.predict = value == "1",
             _ => {}
         }
     }

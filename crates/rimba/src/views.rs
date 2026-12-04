@@ -113,16 +113,52 @@ pub fn with_ui<R>(f: impl FnOnce(&mut Ui) -> R) -> R {
 
 static BLOCKER: std::sync::RwLock<Option<Arc<Blocker>>> = std::sync::RwLock::new(None);
 
-pub fn blocker() -> Option<Arc<Blocker>> {
+/// The engine is being made at start (`init_blocker`); `blocker` waits for it.
+static BLOCKER_PENDING: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+static BLOCKER_READY: std::sync::Condvar = std::sync::Condvar::new();
+
+/// The engine. At start, a request that comes before it is ready waits for it (at most 2 s), so
+/// no request goes out unchecked.
+/// The engine as it is now, without waiting for the start-up build: for the UI thread, which
+/// must never wait (ad-box hiding skips a page that loads before the engine is ready).
+fn blocker_now() -> Option<Arc<Blocker>> {
     BLOCKER.read().ok().and_then(|b| b.clone())
 }
 
-/// Load EasyList / EasyPrivacy (see `filters_dir`: the bundle ships them). No lists means no
-/// blocking, and a warning.
+pub fn blocker() -> Option<Arc<Blocker>> {
+    let mut pending = BLOCKER_PENDING.lock().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while *pending {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        pending = BLOCKER_READY.wait_timeout(pending, left).unwrap().0;
+    }
+    drop(pending);
+    BLOCKER.read().ok().and_then(|b| b.clone())
+}
+
+/// Load the filter lists (see `filters_dir`: the bundle ships them), off the UI thread: the
+/// window does not wait for it. No lists means no blocking, and a warning.
 pub fn init_blocker() {
-    let b = build_blocker();
-    if let Ok(mut slot) = BLOCKER.write() {
-        *slot = Some(Arc::new(b));
+    *BLOCKER_PENDING.lock().unwrap() = true;
+    let spawned = std::thread::Builder::new()
+        .name("adblock-init".into())
+        .spawn(|| {
+            let b = build_blocker();
+            if let Ok(mut slot) = BLOCKER.write() {
+                *slot = Some(Arc::new(b));
+            }
+            *BLOCKER_PENDING.lock().unwrap() = false;
+            BLOCKER_READY.notify_all();
+        });
+    if spawned.is_err() {
+        *BLOCKER_PENDING.lock().unwrap() = false;
+        let b = build_blocker();
+        if let Ok(mut slot) = BLOCKER.write() {
+            *slot = Some(Arc::new(b));
+        }
     }
 }
 
@@ -159,10 +195,89 @@ fn filters_dir() -> std::path::PathBuf {
         .unwrap_or(own)
 }
 
+/// The filter lists switched on in `dir`, sorted by name.
+fn lists_on(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut v: Vec<_> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.extension().is_some_and(|x| x == "txt") && crate::settingsview::list_on(p)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// What the saved engine was built from: each list's path, size and change time, and the
+/// versions of Rimba and of the adblock format. Any difference builds the engine again.
+fn cache_key(lists: &[std::path::PathBuf]) -> String {
+    let mut key = format!("rimba {} adblock 0.13.6", env!("CARGO_PKG_VERSION"));
+    for p in lists {
+        let m = std::fs::metadata(p).ok();
+        let len = m.as_ref().map_or(0, |m| m.len());
+        let mtime = m
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        key.push_str(&format!("|{}:{len}:{mtime}", p.display()));
+    }
+    key
+}
+
+fn cache_file() -> std::path::PathBuf {
+    crate::app::data_dir().join("adblock.cache")
+}
+
+/// The engine, from `adblock.cache` when it was built from the same lists (about 50 ms saved at
+/// every start: no list is read or parsed), else built from the lists and saved for next time.
+/// The file is the key line, a newline, then the engine's bytes; anything that does not read
+/// back (another key, a corrupt or cut file) is built again.
 fn build_blocker() -> Blocker {
+    // RIMBA_NO_ADBLOCK=1 leaves the engine empty (benchmark runs without blocking).
+    if std::env::var_os("RIMBA_NO_ADBLOCK").is_some() {
+        return build_from_lists();
+    }
+    let lists = lists_on(&filters_dir());
+    let key = cache_key(&lists);
+    let started = std::time::Instant::now();
+    if let Ok(bytes) = std::fs::read(cache_file()) {
+        if let Some(nl) = bytes.iter().position(|b| *b == b'\n') {
+            if bytes[..nl] == *key.as_bytes() {
+                if let Some(b) = Blocker::from_bytes(&bytes[nl + 1..]) {
+                    eprintln!(
+                        "[adblock] engine read from the cache in {} ms",
+                        started.elapsed().as_millis()
+                    );
+                    return b;
+                }
+                eprintln!("[adblock] the cache does not read back: building");
+            }
+        }
+    }
+    let b = build_from_lists();
+    // Saved off the UI thread: the next start reads it.
+    let bytes = b.to_bytes();
+    let _ = std::thread::Builder::new()
+        .name("adblock-cache".into())
+        .spawn(move || {
+            let mut out = Vec::with_capacity(key.len() + 1 + bytes.len());
+            out.extend_from_slice(key.as_bytes());
+            out.push(b'\n');
+            out.extend_from_slice(&bytes);
+            let tmp = cache_file().with_extension("part");
+            if std::fs::write(&tmp, &out).is_ok() {
+                let _ = std::fs::rename(&tmp, cache_file());
+            }
+        });
+    b
+}
+
+fn build_from_lists() -> Blocker {
     let dir = filters_dir();
     let mut lists = Vec::new();
-    // RIMBA_NO_ADBLOCK=1 leaves the engine empty (benchmark runs without blocking).
     let skip = std::env::var_os("RIMBA_NO_ADBLOCK").is_some();
     if let (false, Ok(rd)) = (skip, std::fs::read_dir(&dir)) {
         for e in rd.flatten() {
@@ -2024,6 +2139,95 @@ pub fn navigate(url: &str) {
     });
 }
 
+// ---------------------------------------------------------------- hiding ad boxes
+
+/// What the page script reports: `{"c":[class names],"i":[id names]}`, new ones only.
+const MSG_COSMETIC_NAMES: &str = "__rimba_cosmetic:";
+/// At most this many names in one report; the rest are ignored (the script sends 500).
+const COSMETIC_MAX_NAMES: usize = 1000;
+
+/// Per tab, the page's generic-rule exceptions (`PageCosmetics::exceptions`), set at load start
+/// when generic rules apply. A tab not here gets no generic answers.
+static COSMETIC_PAGES: std::sync::Mutex<
+    Option<std::collections::HashMap<u32, std::collections::HashSet<String>>>,
+> = std::sync::Mutex::new(None);
+
+/// The script that hides a page's ad boxes (Settings > Ad blocking > Hide ad boxes), run at
+/// main-frame load start: one `<style>` with the site's rules and, when generic rules apply, a
+/// watcher that reports the page's class and id names (`MSG_COSMETIC_NAMES`) so their rules
+/// are added (`cosmetic_answer`). None when it is off, the site is on the allow list, or the
+/// page is not http(s).
+fn cosmetic_script(tab: u32, url: &str) -> Option<String> {
+    let mut pages = COSMETIC_PAGES.lock().unwrap();
+    let pages = pages.get_or_insert_with(std::collections::HashMap::new);
+    pages.remove(&tab);
+    if !(url.starts_with("http://") || url.starts_with("https://"))
+        || !crate::settingsview::cosmetic()
+        || crate::settingsview::adblock_skips(url)
+    {
+        return None;
+    }
+    let p = blocker_now()?.page_cosmetics(url);
+    if p.generic {
+        pages.insert(tab, p.exceptions);
+    }
+    let css = serde_json::to_string(&p.css).unwrap_or_else(|_| "\"\"".into());
+    Some(
+        COSMETIC_JS
+            .replace("__CSS__", &css)
+            .replace("__GENERIC__", if p.generic { "true" } else { "false" }),
+    )
+}
+
+/// The page reported class and id names: the generic rules they match, as a script that adds
+/// them to the page's style, or None. The report is the page's own text, so it is only ever
+/// looked up, capped and never run.
+fn cosmetic_answer(tab: u32, json: &str) -> Option<String> {
+    if json.len() > 200_000 {
+        return None;
+    }
+    let exceptions = COSMETIC_PAGES.lock().unwrap().as_ref()?.get(&tab)?.clone();
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let names = |k: &str| -> Vec<String> {
+        v[k].as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str())
+                    .filter(|x| !x.is_empty() && x.len() <= 200)
+                    .take(COSMETIC_MAX_NAMES)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let css = blocker_now()?.generic_css(&names("c"), &names("i"), &exceptions);
+    if css.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "window.__rimbaCosAdd&&window.__rimbaCosAdd({})",
+        serde_json::to_string(&css).ok()?
+    ))
+}
+
+/// Hide-ad-boxes page script: the style sheet goes on the root element at once (before the
+/// page's own head exists), and new class and id names are reported in batches as the page
+/// builds. `__CSS__` and `__GENERIC__` are filled in by `cosmetic_script`.
+const COSMETIC_JS: &str = r#"(()=>{if(window.__rimbaCos)return;window.__rimbaCos=1;
+const st=document.createElement('style');st.textContent=__CSS__;
+const put=()=>{const r=document.documentElement;if(r&&st.parentNode!==r&&!(document.head&&st.parentNode===document.head))(document.head||r).appendChild(st);};
+put();document.addEventListener('DOMContentLoaded',put);
+window.__rimbaCosAdd=c=>{st.textContent+=c;put();};
+if(!__GENERIC__)return;
+const sc=new Set(),si=new Set();let pc=[],pi=[],t=0;
+const add=e=>{if(e.nodeType!==1)return;const c=e.classList;if(c)for(const n of c)if(!sc.has(n)){sc.add(n);pc.push(n)}const i=e.id;if(i&&!si.has(i)){si.add(i);pi.push(i)}};
+const scan=r=>{add(r);if(r.querySelectorAll)for(const e of r.querySelectorAll('[class],[id]'))add(e);};
+const flush=()=>{t=0;if(!pc.length&&!pi.length)return;console.debug('__rimba_cosmetic:'+JSON.stringify({c:pc.splice(0,500),i:pi.splice(0,500)}));if(pc.length||pi.length)t=setTimeout(flush,50);};
+const later=()=>{if(!t)t=setTimeout(flush,60);};
+if(document.documentElement)scan(document.documentElement);later();
+new MutationObserver(ms=>{for(const m of ms){if(m.type==='attributes')add(m.target);else for(const n of m.addedNodes)scan(n);}later();}).observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['class','id']});
+})()"#;
+
 // ---------------------------------------------------------------- clients
 
 wrap_load_handler! {
@@ -2054,6 +2258,10 @@ wrap_load_handler! {
                 }
                 f.execute_java_script(Some(&CefString::from(crate::drop::DRAG_SCRIPT)), None, 0);
                 if f.is_main() == 1 {
+                    let url = CefString::from(&f.url()).to_string();
+                    if let Some(js) = cosmetic_script(self.tab, &url) {
+                        f.execute_java_script(Some(&CefString::from(js.as_str())), None, 0);
+                    }
                     f.execute_java_script(Some(&CefString::from(crate::hint::HINT_SCRIPT)), None, 0);
                     if is_veiled_any(self.tab) {
                         f.execute_java_script(Some(&CefString::from(PAINT_SCRIPT)), None, 0);
@@ -2116,6 +2324,14 @@ wrap_display_handler! {
                 crate::bridge::post_ui(move || unveil(tab));
                 return 1;
             }
+            if let Some(json) = text.strip_prefix(MSG_COSMETIC_NAMES) {
+                if let Some(js) = cosmetic_answer(tab, json) {
+                    if let Some(f) = _browser.and_then(|b| b.main_frame()) {
+                        f.execute_java_script(Some(&CefString::from(js.as_str())), None, 0);
+                    }
+                }
+                return 1;
+            }
             if let Some(rest) = text.strip_prefix(crate::drop::MSG_DRAG_START) { crate::drop::drag_started_in_page(rest.trim()); return 1; }
             if text == crate::drop::MSG_DRAG_EXTERNAL { crate::drop::drag_external_entered_page(); return 1; }
             if text == crate::drop::MSG_DRAG_END { crate::drop::drag_ended_in_page(); return 1; }
@@ -2173,14 +2389,18 @@ wrap_resource_request_handler! {
             request: Option<&mut Request>,
             _callback: Option<&mut Callback>,
         ) -> ReturnValue {
-            let (Some(request), Some(blocker)) = (request, blocker()) else {
+            let Some(request) = request else {
                 return ReturnValue::CONTINUE;
             };
-            let rt = request.resource_type();
             let url = CefString::from(&request.url()).to_string();
             if url.starts_with("rimba:") || url.starts_with("chrome") || url.starts_with("data:") {
                 return ReturnValue::CONTINUE;
             }
+            // Waits while the start-up build is pending, so no request goes out unchecked.
+            let Some(blocker) = blocker() else {
+                return ReturnValue::CONTINUE;
+            };
+            let rt = request.resource_type();
             let kind_name = rimba_adblock::kind_for(resource_type_name(rt));
             if kind_name == "document" {
                 return ReturnValue::CONTINUE; // never block the page the user typed
@@ -2379,12 +2599,26 @@ wrap_keyboard_handler! {
     impl KeyboardHandler {
         fn on_pre_key_event(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
             _os_event: Option<&mut sys::XEvent>,
             _is_keyboard_shortcut: Option<&mut i32>,
         ) -> i32 {
             let Some(event) = event else { return 0 };
+            // While the command bar is shown with a predicted page in the making, no page acts on
+            // a key: Chromium gives the new page's windows (or Rimba's window, and so the shown
+            // page) the X focus for a moment while the person is typing in the bar, before the bar
+            // takes it back. Each key goes on to the bar instead. A real click on a page closes
+            // the bar first, and its keys go to the page as usual.
+            if crate::tabs::prerender_pending()
+                && crate::panel::send_key_event(crate::panel::Kind::Cmd, event)
+            {
+                if std::env::var_os("RIMBA_DEBUG").is_some() {
+                    let from = browser.as_ref().map_or(0, |b| b.identifier());
+                    eprintln!("[predict] key {:#x} from browser {from} sent to the bar", event.windows_key_code);
+                }
+                return 1;
+            }
             if event.type_ != KeyEventType::RAWKEYDOWN {
                 return 0;
             }
@@ -2495,6 +2729,21 @@ wrap_client! {
         fn command_handler(&self) -> Option<CommandHandler> { Some(PageCommandHandler::new()) }
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(PageMenuHandler::new(self.tab)) }
         fn dialog_handler(&self) -> Option<DialogHandler> { Some(crate::file_chooser::PageDialogHandler::new()) }
+        fn focus_handler(&self) -> Option<FocusHandler> { Some(PageFocusHandler::new(self.tab)) }
+    }
+}
+
+// The command bar's predicted page (`tabs::prerender`) is made while the bar has the keyboard:
+// it must not take it (the bar would close on losing focus).
+wrap_focus_handler! {
+    struct PageFocusHandler {
+        tab: u32,
+    }
+
+    impl FocusHandler {
+        fn on_set_focus(&self, _browser: Option<&mut Browser>, _source: FocusSource) -> i32 {
+            i32::from(crate::tabs::is_prerender(self.tab))
+        }
     }
 }
 

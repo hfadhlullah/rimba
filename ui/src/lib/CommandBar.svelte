@@ -200,6 +200,7 @@
             title: h.title || h.host || h.url,
             meta: h.host,
             icon: Clock,
+            url: h.url,
             run: () => send('cmd.history', { url: h.url, mode })
           })
         );
@@ -278,6 +279,25 @@
     armed = false;
     send('cmd.close', { back: back ? '1' : '0' });
   }
+
+  // Prediction: when the top row is selected and is a history row, its address and the typed
+  // text go to Rust after the text settles; Rust decides whether to load it early (sites visited
+  // often, whose host starts with what was typed).
+  let predicted = '';
+  let predictTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const top = firstRow();
+    const r = shown && sel === top ? rows[top] : undefined;
+    const url = r && r.kind === 'history' && r.url ? r.url : '';
+    const q = query.trim();
+    clearTimeout(predictTimer);
+    if (url === predicted) return;
+    predictTimer = setTimeout(() => {
+      if (url === predicted) return;
+      predicted = url;
+      send('cmd.predict', { url, q, mode });
+    }, url ? 150 : 0);
+  });
 
   function choose(i: number) {
     armed = false; // the window goes away because of the choice, not because focus moved
@@ -395,6 +415,7 @@
     shown = false;
     query = '';
     history = [];
+    predicted = '';
   }
 
   onMount(() => {

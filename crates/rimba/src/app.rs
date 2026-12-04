@@ -79,6 +79,14 @@ wrap_app! {
                 "FluentOverlayScrollbar",
                 // Middle click on a page scrolls as the pointer moves (off on Linux by default).
                 "MiddleClickAutoscroll",
+                // A page's `unload` handler no longer runs in the main frame, so such pages can go
+                // into the back-forward cache and Back restores them at once (run
+                // 2026-12-03-feel-faster, G-05: paulgraham.com). The trade-off: whatever a site
+                // does in `unload` (usually an analytics beacon or a last state save) does not run
+                // in the main frame; `pagehide` and `visibilitychange` still do. Chrome is rolling
+                // the same change out to its users through Google's field trials, which CEF does
+                // not get; the user chose to keep it (2026-12-04).
+                "DeprecateUnload",
             ]) {
                 if !list.is_empty() {
                     list.push(',');

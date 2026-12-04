@@ -1,0 +1,9 @@
+{
+  "cold_start": [
+    {
+      "first_paint_ms": 325.0,
+      "first_window_ms": 184,
+      "run": 1
+    }
+  ]
+}

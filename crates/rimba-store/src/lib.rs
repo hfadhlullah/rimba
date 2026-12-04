@@ -172,6 +172,18 @@ pub struct Store {
 }
 
 impl Store {
+    /// How often `url` was visited (0 when never). The command bar's prediction loads only
+    /// pages visited often.
+    pub fn visit_count(&self, url: &str) -> i64 {
+        self.conn
+            .query_row(
+                "SELECT visit_count FROM history WHERE url = ?1",
+                [url],
+                |r| r.get(0),
+            )
+            .unwrap_or(0)
+    }
+
     /// Open (creating and migrating) the database at `path`.
     pub fn open(path: &Path) -> Result<Store, Error> {
         Store::open_with(path, MIGRATIONS)

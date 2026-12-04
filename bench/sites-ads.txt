@@ -1,0 +1,12 @@
+# Ten ad-heavy public sites (news, recipes, weather, shopping, entertainment), no login.
+# Run 2026-12-03-feel-faster: what blocking and hiding ad boxes changes, against Chrome.
+https://www.cnn.com/
+https://www.dailymail.co.uk/home/index.html
+https://www.allrecipes.com/
+https://www.weather.com/
+https://www.foxnews.com/
+https://www.theguardian.com/international
+https://www.ign.com/
+https://www.huffpost.com/
+https://www.independent.co.uk/
+https://www.cnet.com/

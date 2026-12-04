@@ -2032,6 +2032,23 @@ pub fn is_below(xid: u64, other: u64) -> bool {
     .unwrap_or(false)
 }
 
+/// The window with the keyboard focus and its ancestors up to (not including) the root, nearest
+/// first. Empty when no window has it.
+pub fn focus_chain() -> Vec<u64> {
+    with(|xlib, conn, display| unsafe {
+        let (mut f, mut revert) = (0u64, 0i32);
+        (xlib.XGetInputFocus)(display, &mut f, &mut revert);
+        let mut out = Vec::new();
+        // 0 None, 1 PointerRoot.
+        while f > 1 && f != conn.root && out.len() < 32 {
+            out.push(f);
+            f = parent_of(xlib, display, f);
+        }
+        out
+    })
+    .unwrap_or_default()
+}
+
 /// The parent of `xid` (its window, for a child of ours).
 unsafe fn parent_of(xlib: &Xlib, display: *mut xlib::Display, xid: u64) -> u64 {
     let (mut root, mut parent, mut kids, mut n) = (0u64, 0u64, std::ptr::null_mut(), 0u32);

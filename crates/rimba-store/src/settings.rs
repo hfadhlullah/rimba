@@ -8,7 +8,7 @@ use rusqlite::params;
 pub const ENGINES: [&str; 4] = ["duckduckgo", "google", "brave", "startpage"];
 
 /// Every setting key.
-pub const KEYS: [&str; 13] = [
+pub const KEYS: [&str; 16] = [
     "theme",
     "search",
     "adblock",
@@ -20,6 +20,9 @@ pub const KEYS: [&str; 13] = [
     "throw_to",
     "list_easylist",
     "list_easyprivacy",
+    "list_fanboy",
+    "cosmetic",
+    "predict",
     "palette",
     "vault_storage",
 ];
@@ -47,7 +50,10 @@ pub fn valid(key: &str, value: &str) -> bool {
             !value.is_empty() && value.len() <= 9 && value.bytes().all(|b| b.is_ascii_digit())
         }
         // The built-in filter lists, each on or off.
-        "list_easylist" | "list_easyprivacy" => matches!(value, "0" | "1"),
+        "list_easylist" | "list_easyprivacy" | "list_fanboy" => matches!(value, "0" | "1"),
+        // Hide ad boxes (cosmetic filtering) and open likely sites early (command bar), each on
+        // or off (run 2026-12-03-feel-faster).
+        "cosmetic" | "predict" => matches!(value, "0" | "1"),
         _ => false,
     }
 }
