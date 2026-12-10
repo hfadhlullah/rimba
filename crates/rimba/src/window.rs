@@ -54,7 +54,26 @@ wrap_window_delegate! {
             // The window colour: the margins around the page card (pinned) are this colour.
             window.set_background_color(views::surface_color());
             window.set_title(Some(&CefString::from("Rimba")));
-            window.center_window(Some(&Size { width: 1280, height: 800 }));
+            // On the screen the pointer is on (where the person launched it from), not the
+            // screen the new window happens to overlap: CEF's `center_window` centres it on the
+            // display holding its initial bounds, (0, 0), whatever screen that is.
+            let size = Size { width: 1280, height: 800 };
+            let screen = crate::platform::pointer_position().and_then(|(x, y)| {
+                display_get_nearest_point(Some(&Point { x, y }), 1)
+            });
+            match screen {
+                Some(d) => {
+                    let a = d.work_area();
+                    let (w, h) = (size.width.min(a.width), size.height.min(a.height));
+                    window.set_bounds(Some(&Rect {
+                        x: a.x + (a.width - w) / 2,
+                        y: a.y + (a.height - h) / 2,
+                        width: w,
+                        height: h,
+                    }));
+                }
+                None => window.center_window(Some(&size)),
+            }
             window.show();
             crate::tabs::on_main_window_created(window.clone());
         }

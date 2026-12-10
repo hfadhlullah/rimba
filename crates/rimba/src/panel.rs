@@ -2270,9 +2270,12 @@ pub fn show_window_corners(screen: (i32, i32, i32, i32), parent: u64, color: u32
             c.mapped = true;
             draw_win_corners(&c);
         }
+        // Directly above Rimba's window, not a plain raise: with another application active,
+        // KWin refuses a plain raise and marks each corner as demanding attention, which keeps
+        // every auto-hide panel on screen.
         for x in c.xids {
             if x != 0 {
-                xsurface::raise(x);
+                xsurface::raise_above(x, parent);
             }
         }
     });

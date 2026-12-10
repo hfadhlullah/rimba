@@ -81,16 +81,18 @@ fn main() {
         use_views_default_popup: 1,
         ..Default::default()
     };
-    assert_eq!(
-        initialize(
-            Some(args.as_main_args()),
-            Some(&settings),
-            Some(&mut app),
-            std::ptr::null_mut()
-        ),
-        1,
-        "CEF failed to initialize"
-    );
+    // 0 also when another Rimba already runs on this profile: CEF hands it the command line
+    // ("Opening in existing browser session") and this launch has nothing left to do.
+    if initialize(
+        Some(args.as_main_args()),
+        Some(&settings),
+        Some(&mut app),
+        std::ptr::null_mut(),
+    ) != 1
+    {
+        eprintln!("rimba: the engine did not start (another Rimba may already be running)");
+        std::process::exit(1);
+    }
 
     run_message_loop();
     shutdown();
