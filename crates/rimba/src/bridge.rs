@@ -411,6 +411,13 @@ fn dispatch(cmd: &str, query: &str) {
                 crate::downloads::show(id);
             }
         }
+        "download.open" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::downloads::open(id);
+            }
+        }
+        "download.folder" => crate::downloads::open_folder(),
+        "downloads.seen" => crate::downloads::seen(),
         "ext.popup" => crate::extensions::open_popup(),
         "vault.state" => {
             crate::vault_server::close_signups_if_needed();

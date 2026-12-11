@@ -14,7 +14,7 @@
 //! fav.open?id= | fav.remove?id= | fav.move?id=&to= | fav.promote?tab=&at= | fav.add | fav.sethome?id=
 //! toast.undo | toast.hide
 //! find.start?text= | find.next | find.prev | find.stop
-//! download.show?id=
+//! download.show?id= | download.open?id= | download.folder | downloads.seen
 //! sidebar.expand?ts= | sidebar.collapse | sidebar.pin?on=0|1 | sidebar.hold?on=0|1 | sidebar.ready
 //! drop.item?kind=&data=&title=&names= | drop.hide | drop.ready
 //! box.open?id= | box.show | box.close?back=0|1 | shelf.collapse?on=0|1
@@ -409,6 +409,28 @@ pub struct Toast {
     pub action_id: Option<u32>,
 }
 
+/// One download of this session, as the footer's downloads popup lists it. `state` is
+/// `running`, `done`, `failed` or `cancelled`; `total` is 0 when the size is not known.
+#[derive(Serialize, TS)]
+pub struct DownloadInfo {
+    pub id: u32,
+    pub name: String,
+    pub state: String,
+    pub received: f64,
+    pub total: f64,
+}
+
+/// `downloads`: this session's downloads, newest first (the footer's button shows once there is
+/// one). `progress` is the share received across the running ones, None when a size is unknown;
+/// `unseen` counts the ones finished since the popup was last opened.
+#[derive(Serialize, TS)]
+pub struct Downloads {
+    pub items: Vec<DownloadInfo>,
+    pub running: u32,
+    pub unseen: u32,
+    pub progress: Option<f64>,
+}
+
 /// `find.result`: matches in the active tab.
 #[derive(Serialize, TS)]
 pub struct FindResult {
@@ -472,6 +494,7 @@ const EVENTS: &[(&str, &str)] = &[
     ("find.open", "Empty"),
     ("find.result", "FindResult"),
     ("toast", "Toast"),
+    ("downloads", "Downloads"),
     ("drop.show", "Empty"),
     ("drop.hide", "Empty"),
     ("settings.changed", "SettingsState"),
@@ -519,6 +542,8 @@ pub fn typescript() -> String {
         CmdHit::decl(),
         CmdResults::decl(),
         Toast::decl(),
+        DownloadInfo::decl(),
+        Downloads::decl(),
         FindResult::decl(),
         EngineInfo::decl(),
         ExtensionInfo::decl(),

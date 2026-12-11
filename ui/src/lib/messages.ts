@@ -113,6 +113,10 @@ export type CmdResults = { seq: number, history: Array<CmdHit>, };
 
 export type Toast = { text: string, kind: string | null, actionId: number | null, };
 
+export type DownloadInfo = { id: number, name: string, state: string, received: number, total: number, };
+
+export type Downloads = { items: Array<DownloadInfo>, running: number, unseen: number, progress: number | null, };
+
 export type FindResult = { count: number, active: number, };
 
 export type EngineInfo = { id: string, name: string, };
@@ -251,6 +255,7 @@ export interface Events {
   'find.open': Empty;
   'find.result': FindResult;
   'toast': Toast;
+  'downloads': Downloads;
   'drop.show': Empty;
   'drop.hide': Empty;
   'settings.changed': SettingsState;

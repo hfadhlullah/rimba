@@ -1,12 +1,36 @@
 //! Downloads: files go to the user's download folder without a dialog, and the sidebar shows
-//! a toast "Downloaded <name>" with a Show button that opens the folder.
+//! a toast "Downloaded <name>" with a Show button that opens the folder. This session's
+//! downloads are listed too (`downloads` event): the footer's downloads button and its popup,
+//! where a finished one opens (`open`) and the folder opens (`open_folder`).
 
 use cef::*;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::messages::{self, Toast};
+use crate::messages::{self, DownloadInfo, Downloads, Toast};
+
+/// The most downloads the list keeps (newest first); the popup shows the first few.
+const KEEP: usize = 50;
+/// Progress updates reach the sidebar at most this often (ms); a state change goes at once.
+const PROGRESS_MS: i64 = 250;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Status {
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+struct Entry {
+    id: u32,
+    name: String,
+    path: PathBuf,
+    status: Status,
+    received: i64,
+    total: i64,
+}
 
 #[derive(Default)]
 struct State {
@@ -20,6 +44,12 @@ struct State {
     by_id: HashMap<u32, PathBuf>,
     /// Download id to the browser that started it, while it runs (such a tab never sleeps).
     running: HashMap<u32, i32>,
+    /// This session's downloads, newest first, at most `KEEP`.
+    list: Vec<Entry>,
+    /// Finished since the popup was last opened (the button's dot).
+    unseen: u32,
+    /// A progress send is waiting for its `PROGRESS_MS` turn.
+    progress_pending: bool,
 }
 
 thread_local! {
@@ -139,6 +169,7 @@ wrap_download_handler! {
             let _ = std::fs::create_dir_all(&dir);
             let id = item.map(|i| i.id()).unwrap_or(0);
             let path = reserve(&dir, &name.to_string(), id);
+            track_start(id, &path);
             if let Some(b) = browser {
                 let bid = b.identifier();
                 STATE.with(|s| s.borrow_mut().running.insert(id, bid));
@@ -163,10 +194,21 @@ wrap_download_handler! {
                 release(id);
                 STATE.with(|s| s.borrow_mut().running.remove(&id));
             }
+            let status = if item.is_complete() == 1 {
+                Status::Done
+            } else if item.is_canceled() == 1 {
+                Status::Cancelled
+            } else if item.is_interrupted() == 1 || item.is_in_progress() != 1 {
+                Status::Failed
+            } else {
+                Status::Running
+            };
+            let full = CefString::from(&item.full_path()).to_string();
+            track_update(id, status, item.received_bytes(), item.total_bytes(), (!full.is_empty()).then(|| PathBuf::from(&full)));
             if item.is_complete() != 1 {
                 return;
             }
-            let path = PathBuf::from(CefString::from(&item.full_path()).to_string());
+            let path = PathBuf::from(full);
             let first = STATE.with(|s| {
                 let mut s = s.borrow_mut();
                 if s.notified.contains(&id) {
@@ -192,21 +234,221 @@ wrap_download_handler! {
     }
 }
 
-/// The Show button: open the folder that holds a finished download.
+/// A new download: first in the list (the oldest past `KEEP` drop off).
+fn track_start(id: u32, path: &Path) {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.list.retain(|e| e.id != id);
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        s.list.insert(
+            0,
+            Entry {
+                id,
+                name,
+                path: path.to_path_buf(),
+                status: Status::Running,
+                received: 0,
+                total: 0,
+            },
+        );
+        s.list.truncate(KEEP);
+    });
+    emit();
+}
+
+/// A download moved on: a change of state goes to the sidebar at once, progress at most every
+/// `PROGRESS_MS`.
+fn track_update(id: u32, status: Status, received: i64, total: i64, path: Option<PathBuf>) {
+    let changed = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let e = s.list.iter_mut().find(|e| e.id == id)?;
+        let changed = e.status != status;
+        e.status = status;
+        e.received = received.max(0);
+        e.total = total.max(0);
+        if let Some(p) = path {
+            // The file dialog (Save image as) may have put it somewhere else.
+            e.name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| e.name.clone());
+            e.path = p;
+        }
+        if changed && status == Status::Done {
+            s.unseen += 1;
+        }
+        Some(changed)
+    });
+    match changed {
+        Some(true) => emit(),
+        Some(false) => {
+            let wait =
+                STATE.with(|s| !std::mem::replace(&mut s.borrow_mut().progress_pending, true));
+            if wait {
+                crate::bridge::post_ui_delayed(PROGRESS_MS, || {
+                    STATE.with(|s| s.borrow_mut().progress_pending = false);
+                    emit();
+                });
+            }
+        }
+        None => {}
+    }
+}
+
+fn snapshot() -> Downloads {
+    STATE.with(|s| {
+        let s = s.borrow();
+        let running: Vec<&Entry> = s
+            .list
+            .iter()
+            .filter(|e| e.status == Status::Running)
+            .collect();
+        let progress = (!running.is_empty() && running.iter().all(|e| e.total > 0)).then(|| {
+            let got: i64 = running.iter().map(|e| e.received).sum();
+            let all: i64 = running.iter().map(|e| e.total).sum();
+            (got as f64 / all as f64).clamp(0.0, 1.0)
+        });
+        Downloads {
+            items: s
+                .list
+                .iter()
+                .map(|e| DownloadInfo {
+                    id: e.id,
+                    name: e.name.clone(),
+                    state: match e.status {
+                        Status::Running => "running",
+                        Status::Done => "done",
+                        Status::Failed => "failed",
+                        Status::Cancelled => "cancelled",
+                    }
+                    .into(),
+                    received: e.received as f64,
+                    total: e.total as f64,
+                })
+                .collect(),
+            running: running.len() as u32,
+            unseen: s.unseen,
+            progress,
+        }
+    })
+}
+
+/// Send this session's downloads to the sidebar (also when it has just loaded).
+pub fn emit() {
+    crate::views::emit_sidebar("downloads", &messages::to_json(&snapshot()));
+}
+
+/// The popup was opened: what finished so far has been seen.
+pub fn seen() {
+    let had = STATE.with(|s| std::mem::take(&mut s.borrow_mut().unseen));
+    if had > 0 {
+        emit();
+    }
+}
+
+/// Hand a path to the desktop's opener.
+fn launch(path: &Path) {
+    let _ = std::process::Command::new("xdg-open")
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
+/// A file that would run code when the desktop "opens" it (a launcher, a script, a program):
+/// such a file is shown in its folder instead.
+fn may_run(path: &Path) -> bool {
+    const RISKY: &[&str] = &[
+        "desktop",
+        "sh",
+        "bash",
+        "zsh",
+        "csh",
+        "fish",
+        "py",
+        "pl",
+        "rb",
+        "appimage",
+        "run",
+        "bin",
+        "exe",
+        "msi",
+        "bat",
+        "cmd",
+        "com",
+        "jar",
+        "deb",
+        "rpm",
+        "flatpakref",
+        "flatpakrepo",
+        "kwinscript",
+        "plasmoid",
+    ];
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if RISKY.contains(&ext.as_str()) {
+        return true;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+}
+
+fn path_of(id: u32, done_only: bool) -> Option<PathBuf> {
+    STATE.with(|s| {
+        let s = s.borrow();
+        s.list
+            .iter()
+            .find(|e| e.id == id && (!done_only || e.status == Status::Done))
+            .map(|e| e.path.clone())
+            .or_else(|| s.done.get(&id).cloned())
+    })
+}
+
+/// Open a finished download with the desktop's app for it. Only a path from this session's own
+/// list is ever opened (the interface sends an id); one that would run code is shown instead.
+pub fn open(id: u32) {
+    let Some(path) = path_of(id, true) else {
+        return;
+    };
+    if !path.is_file() {
+        eprintln!("[download] open: {} is gone", path.display());
+        return show(id);
+    }
+    if may_run(&path) {
+        eprintln!(
+            "[download] open: {} may run code, showing its folder",
+            path.display()
+        );
+        return show(id);
+    }
+    eprintln!("[download] open {}", path.display());
+    launch(&path);
+}
+
+/// The popup's "Open Downloads folder".
+pub fn open_folder() {
+    let dir = download_dir();
+    eprintln!("[download] folder {}", dir.display());
+    launch(&dir);
+}
+
+/// The Show button (and a row's folder button): open the folder that holds a download.
 pub fn show(id: u32) {
-    let path = STATE.with(|s| s.borrow().done.get(&id).cloned());
-    let Some(path) = path else { return };
+    let Some(path) = path_of(id, false) else {
+        return;
+    };
     let folder = path
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(download_dir);
     eprintln!("[download] show {}", folder.display());
-    let _ = std::process::Command::new("xdg-open")
-        .arg(folder)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    launch(&folder);
 }
 
 #[cfg(test)]
@@ -242,5 +484,58 @@ mod tests {
         // Download 2 ends without a file: its name can be used again.
         release(2);
         assert_eq!(reserve(&dir, "same.bin", 4), dir.join("same (1).bin"));
+    }
+
+    #[test]
+    fn files_that_may_run_code_are_not_opened() {
+        let dir = std::env::temp_dir().join(format!("rimba-dl-run-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, risky) in [
+            ("a.desktop", true),
+            ("b.SH", true),
+            ("c.AppImage", true),
+            ("d.pdf", false),
+            ("e.png", false),
+        ] {
+            let p = dir.join(name);
+            std::fs::write(&p, b"x").unwrap();
+            assert_eq!(may_run(&p), risky, "{name}");
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join("tool");
+        std::fs::write(&p, b"x").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(may_run(&p));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_list_is_newest_first_and_capped() {
+        for id in 0..(KEEP as u32 + 5) {
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.list.insert(
+                    0,
+                    Entry {
+                        id,
+                        name: format!("{id}"),
+                        path: PathBuf::from(format!("/x/{id}")),
+                        status: Status::Done,
+                        received: 1,
+                        total: 1,
+                    },
+                );
+                s.list.truncate(KEEP);
+            });
+        }
+        let snap = snapshot();
+        assert_eq!(snap.items.len(), KEEP);
+        assert_eq!(snap.items[0].id, KEEP as u32 + 4);
+        assert_eq!(snap.running, 0);
+        assert!(snap.progress.is_none());
+        // An unknown or running id is never opened.
+        assert!(path_of(9999, true).is_none());
+        STATE.with(|s| s.borrow_mut().list[0].status = Status::Running);
+        assert!(path_of(KEEP as u32 + 4, true).is_none());
     }
 }

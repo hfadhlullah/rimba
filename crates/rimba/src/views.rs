@@ -1715,6 +1715,8 @@ pub fn sidebar_ready() {
     crate::settingsview::emit_state();
     // ...and whether the vault is locked (the key wears a small padlock): read now, then followed.
     crate::extensions::vault_watch();
+    // This session's downloads (the footer's downloads button).
+    crate::downloads::emit();
 }
 
 // The hidden sidebar shows nothing at the left edge (design rule). Its overlay is invisible

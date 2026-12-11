@@ -124,9 +124,11 @@
     }
   }
 
-  // While the find box is being edited Rust must not collapse the sidebar under the cursor.
+  // While the find box is being edited, or the downloads popup is open, Rust must not collapse
+  // the sidebar under the cursor. `sidebar.hold` is one flag: only this file sends it.
+  let dlHold = $state(false);
   $effect(() => {
-    send('sidebar.hold', { on: finding ? '1' : '0' });
+    send('sidebar.hold', { on: finding || dlHold ? '1' : '0' });
   });
 
   async function openFind() {
@@ -293,7 +295,7 @@
 
   <div class="side__fill" aria-hidden="true"></div>
 
-  <Shelf />
+  <Shelf onhold={(on) => (dlHold = on)} />
 
   {#if toast}
     <div class="toast" role="status">
@@ -330,7 +332,7 @@
   /* Off-screen with a compositor: the edge shadow falls on the page beside the panel. */
   :global(html.glass) .side:not(.is-flat) { box-shadow: var(--sh-edge), var(--sh-float), inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-line); }
   .side.is-flat { border-radius: 0; background: var(--sidebar-solid); box-shadow: none; }
-  .side > :global(*:not(.ghost, .menu, .menu-scrim, .shelf.is-collapsed)) { position: relative; }
+  .side > :global(*:not(.ghost, .menu, .menu-scrim, .shelf.is-collapsed, .dl-pop)) { position: relative; }
 
   .side__nav { display: flex; align-items: center; }
   .side__grow { flex: 1; align-self: stretch; }
