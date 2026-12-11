@@ -18,9 +18,14 @@ use std::cell::RefCell;
 
 use crate::views;
 
+// A Rimba window: `id` 0 is the first, the others are opened by Ctrl+N, a tab torn out or the
+// last session (run 2026-12-11-tab-tearout-split). `at` is where it goes (a point, with width 0,
+// for a torn-out tab; a whole rectangle for a restored one), `max` maximised.
 wrap_window_delegate! {
     struct MainWindowDelegate {
-        _unused: (),
+        id: u32,
+        at: Option<Rect>,
+        max: bool,
     }
 
     impl ViewDelegate {
@@ -54,9 +59,28 @@ wrap_window_delegate! {
             // The window colour: the margins around the page card (pinned) are this colour.
             window.set_background_color(views::surface_color());
             window.set_title(Some(&CefString::from("Rimba")));
+            if self.id != 0 {
+                place_new(window, self.at.clone());
+                if self.max {
+                    window.maximize();
+                }
+                window.show();
+                crate::tabs::on_window_created(self.id, window.clone());
+                return;
+            }
             // On the screen the pointer is on (where the person launched it from), not the
             // screen the new window happens to overlap: CEF's `center_window` centres it on the
             // display holding its initial bounds, (0, 0), whatever screen that is.
+            // The last session had several windows: the first comes back where it was.
+            if let Some((r, max)) = crate::tabs::take_restore_main() {
+                place_new(window, Some(r));
+                if max {
+                    window.maximize();
+                }
+                window.show();
+                crate::tabs::on_main_window_created(window.clone());
+                return;
+            }
             let size = Size { width: 1280, height: 800 };
             let screen = crate::platform::pointer_position().and_then(|(x, y)| {
                 display_get_nearest_point(Some(&Point { x, y }), 1)
@@ -79,10 +103,23 @@ wrap_window_delegate! {
         }
 
         fn on_window_bounds_changed(&self, _window: Option<&mut Window>, _bounds: Option<&Rect>) {
-            views::layout();
+            // Only the active window holds the panels and a layout; another lays out when it is.
+            if views::active_window() == self.id {
+                views::layout();
+            }
+            // Where each window is goes with the session (saved at most every 500 ms).
+            if views::window_ids().len() > 1 {
+                crate::tabs::mark_dirty();
+            }
         }
 
         fn on_window_activation_changed(&self, _window: Option<&mut Window>, active: i32) {
+            if std::env::var_os("RIMBA_DEBUG").is_some() {
+                eprintln!("[window] CEF: window {} activation {active}", self.id);
+            }
+            if active == 1 {
+                crate::tabs::on_cef_activation(self.id);
+            }
             views::activation_changed();
             // The window manager gives the keyboard to the window; the page is a child of it.
             if active == 1 {
@@ -94,14 +131,14 @@ wrap_window_delegate! {
             if let Some(w) = window {
                 crate::platform::forget_window(w.window_handle());
             }
-            crate::tabs::on_main_window_destroyed();
+            crate::tabs::on_window_destroyed(self.id);
         }
 
         // Only the window manager (the title bar's close button, Alt+F4, the taskbar) and Rimba's
         // own quit close the window: both quit. The pages close first (their unload handlers
         // run); the window closes once they have.
         fn can_close(&self, _window: Option<&mut Window>) -> i32 {
-            crate::tabs::on_window_close_request() as i32
+            crate::tabs::on_window_close_request_for(self.id) as i32
         }
 
         // With no page shown nothing else catches shortcuts: the window takes the few that make
@@ -114,7 +151,7 @@ wrap_window_delegate! {
             }
             use crate::tabs::Action;
             match crate::tabs::action_for_key(event) {
-                Some(a @ (Action::NewTab | Action::EditAddress | Action::Reopen | Action::Pin | Action::Settings | Action::Quit)) => {
+                Some(a @ (Action::NewTab | Action::NewWindow | Action::EditAddress | Action::Reopen | Action::Pin | Action::Settings | Action::Quit)) => {
                     crate::bridge::post_ui(move || crate::tabs::dispatch(a));
                     1
                 }
@@ -132,8 +169,50 @@ wrap_window_delegate! {
 
 /// Create Rimba's window (once); the first page is made in it when it exists.
 fn create_main_window() {
-    let mut delegate = MainWindowDelegate::new(());
+    let mut delegate = MainWindowDelegate::new(0, None, false);
     window_create_top_level(Some(&mut delegate));
+}
+
+/// Open window `id` (not the first): at `at` (see `MainWindowDelegate`), maximised or not.
+pub fn open_window(id: u32, at: Option<Rect>, max: bool) {
+    let mut delegate = MainWindowDelegate::new(id, at, max);
+    window_create_top_level(Some(&mut delegate));
+}
+
+/// A new window's place: a restored one where it was (kept on a screen), a torn-out tab's with
+/// its top left a little up-left of the point it was let go at (so the tab lands under the
+/// pointer), 1000 x 700 and inside that screen's work area; else beside the active window.
+fn place_new(window: &Window, at: Option<Rect>) {
+    let (px, py) = match &at {
+        Some(r) => (r.x, r.y),
+        None => {
+            let b = views::window_rect();
+            (b.x + 48, b.y + 48)
+        }
+    };
+    let Some(d) = display_get_nearest_point(Some(&Point { x: px, y: py }), 1) else {
+        window.center_window(Some(&Size {
+            width: 1000,
+            height: 700,
+        }));
+        return;
+    };
+    let a = d.work_area();
+    let (w, h) = match &at {
+        Some(r) if r.width > 0 => (r.width.min(a.width), r.height.min(a.height)),
+        _ => (1000.min(a.width), 700.min(a.height)),
+    };
+    let (x, y) = match &at {
+        Some(r) if r.width > 0 => (r.x, r.y),
+        Some(r) => (r.x - 140, r.y - 24),
+        None => (px, py),
+    };
+    window.set_bounds(Some(&Rect {
+        x: x.clamp(a.x, a.x + a.width - w),
+        y: y.clamp(a.y, a.y + a.height - h),
+        width: w,
+        height: h,
+    }));
 }
 
 wrap_window_delegate! {

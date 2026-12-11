@@ -148,7 +148,7 @@ try {
   check('G-01 letting go above the list promotes nothing (the tab stays a tab)', favRows().length === 0 && (await rowsNow()).some((t) => t.title === 'Tab FA') && (await rowsNow()).length === 6, `${JSON.stringify(favRows())} rows ${(await rowsNow()).map((t) => t.title)}`);
   const faRow2 = await at(rowSel(await rowId('FA')));
   move(faRow2.x, faRow2.y); await sleep(200); sh('xdotool click 3'); await sleep(500);
-  check('G-01 the tab\'s right-click menu offers Add to Favorites and Close tab', JSON.stringify(await sb(`Array.from(document.querySelectorAll('.menu button')).map(b => b.textContent.trim())`)) === '["Add to Favorites","Close tab"]');
+  check('G-01 the tab\'s right-click menu offers Add to Favorites and Close tab', JSON.stringify(await sb(`Array.from(document.querySelectorAll('.menu button')).map(b => b.textContent.trim())`)) === '["Add to Favorites","Move to new window","Close tab"]'); // Move to new window: run 2026-12-11-tab-tearout-split
   const mi = await at('.menu button');
   await click(mi.x, mi.y); await sleep(1200);
   const t1 = await tiles();

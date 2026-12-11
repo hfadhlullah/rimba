@@ -1245,7 +1245,9 @@ pub fn x_event(ev: Ev) {
         crate::views::on_host_restack();
         return;
     }
-    if let Ev::HostClick { host } = ev {
+    if let Ev::HostClick { host, sub } = ev {
+        // In split view, a press on a pane makes it the active one.
+        crate::splitview::host_click(sub);
         // A click on the page (or the card's margin): the keyboard goes back to the page, so the
         // panel that had it sees it go (the command bar closes, the find box lets go).
         let holder = PANELS.with(|p| {
@@ -1285,7 +1287,7 @@ pub fn x_event(ev: Ev) {
         }
         return;
     }
-    if corner_event(&ev) {
+    if corner_event(&ev) || crate::splitview::event(&ev) {
         return;
     }
     let xid = match &ev {

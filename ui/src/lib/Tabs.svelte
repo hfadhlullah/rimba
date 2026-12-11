@@ -4,7 +4,8 @@
   import { tick, onMount } from 'svelte';
   import { Lift } from './lift';
   import { on, send } from './bridge';
-  import type { TabInfo } from './messages';
+  import X from '@lucide/svelte/icons/x';
+  import type { TabInfo, TabGroup } from './messages';
 
   // The tab list under the address row (DESIGN.md "Tab row", motion: "reorder slot opens and
   // neighbours slide"). Rust owns the order; a drag shows its result at once and sends one
@@ -12,7 +13,24 @@
   // A row dragged onto the Favorites grid becomes a favorite (`fav.promote`); `grid` is the
   // grid's side of that (a slot opens under the pointer).
   type Grid = { tabStart(): void; tabEnd(): void; tabMove(x: number, y: number, listTop: number): boolean; tabDrop(): number | null };
-  let { tabs, active, grid }: { tabs: TabInfo[]; active: number | null; grid?: Grid } = $props();
+  let { tabs, groups = [], active, grid }: { tabs: TabInfo[]; groups?: TabGroup[]; active: number | null; grid?: Grid } = $props();
+
+  // Split view: a split is ONE tab in the list (DESIGN.md "Split view"), its pages side by side
+  // in one row. `combo` gives, for the first row of a split, its tabs as drawn (in list order),
+  // and for its other rows `skip` (they are drawn in the first's row).
+  function combo(id: number, i: number): { tabs: TabInfo[] } | 'skip' | null {
+    const group = groups.find((g) => g.tabs.includes(id));
+    if (!group) return null;
+    const inGroup = (r: Row | undefined) => r?.kind === 'tab' && group.tabs.includes(r.tab.id);
+    if (inGroup(rows[i - 1])) return 'skip';
+    const out: TabInfo[] = [];
+    for (let k = i; inGroup(rows[k]); k++) out.push((rows[k] as { kind: 'tab'; tab: TabInfo }).tab);
+    return out.length > 1 ? { tabs: out } : null;
+  }
+
+  function closeAll(ids: number[]) {
+    for (const id of ids) send('tab.close', { id: String(id) });
+  }
 
   type Drag = {
     id: number;
@@ -281,15 +299,17 @@
     if (!el) return;
     e.preventDefault();
     const x = Math.min(e.clientX, window.innerWidth - 176);
-    const y = Math.min(e.clientY, window.innerHeight - 96);
+    const y = Math.min(e.clientY, window.innerHeight - 176);
     menu = { id: +el.dataset.tab!, x, y };
   }
 
-  function menuDo(what: 'fav' | 'close') {
+  function menuDo(what: 'fav' | 'close' | 'unsplit' | 'window') {
     const m = menu;
     menu = null;
     if (!m) return;
     if (what === 'fav') send('fav.promote', { tab: String(m.id), at: '9999' });
+    else if (what === 'unsplit') send('tab.unsplit', { id: String(m.id) });
+    else if (what === 'window') send('tab.window', { id: String(m.id) });
     else send('tab.close', { id: String(m.id) });
   }
 
@@ -337,7 +357,23 @@
       {#if row.kind === 'slot'}
         <div class="tab-slot" aria-hidden="true" style:height="{drag?.height ?? 40}px"></div>
       {:else}
-        <TabRow tab={row.tab} active={row.tab.id === active} onactivate={() => activate(row.tab.id)} onclose={() => send('tab.close', { id: String(row.tab.id) })} />
+        {@const c = combo(row.tab.id, i)}
+        {#if c === 'skip'}
+          <!-- drawn in its split's row -->
+        {:else if c}
+          {@const shown = c.tabs.some((t) => t.id === active)}
+          <div class="combo" class:is-shown={shown} role="group" aria-label="Split view: {c.tabs.length} tabs">
+            {#each c.tabs as t, k (t.id)}
+              {#if k > 0}<span class="combo__sep" aria-hidden="true"></span>{/if}
+              <TabRow tab={t} active={t.id === active} part onactivate={() => activate(t.id)} onclose={() => send('tab.close', { id: String(t.id) })} />
+            {/each}
+            <button class="combo__x" data-anim="close" aria-label="Close split" title="Close these {c.tabs.length} tabs" onclick={() => closeAll(c.tabs.map((t) => t.id))}>
+              <X size={12} strokeWidth={1.8} />
+            </button>
+          </div>
+        {:else}
+          <TabRow tab={row.tab} active={row.tab.id === active} onactivate={() => activate(row.tab.id)} onclose={() => send('tab.close', { id: String(row.tab.id) })} />
+        {/if}
       {/if}
     {/each}
   </nav>
@@ -358,6 +394,10 @@
   <div class="menu-scrim" onpointerdown={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }} onkeydown={(e) => e.key === 'Escape' && (menu = null)}></div>
   <div class="menu" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
     <button role="menuitem" onclick={() => menuDo('fav')}>Add to Favorites</button>
+    <button role="menuitem" onclick={() => menuDo('window')}>Move to new window</button>
+    {#if groups.some((g) => g.tabs.includes(menu!.id))}
+      <button role="menuitem" onclick={() => menuDo('unsplit')}>Unsplit</button>
+    {/if}
     <button role="menuitem" onclick={() => menuDo('close')}>Close tab</button>
   </div>
 {/if}
@@ -384,6 +424,37 @@
   .tabs.fade-bottom { --fade-b: 24px; }
   .tabgroup.is-target { box-shadow: inset 0 0 0 2px var(--ink-3); background: var(--well); }
   .tabgroup.is-over, .tabgroup.is-card-over { box-shadow: inset 0 0 0 2px var(--ink); background: var(--drop-over); }
+  /* A split: one 40 px tab row, its pages side by side, a hairline between, one close at the
+     end. Shown (one of its pages active): the active tab's --chip and small shadow on the whole
+     row, the active page's part ringed in moss. */
+  .combo {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: 40px;
+    padding-inline: 0 6px;
+    border-radius: var(--r-control);
+    flex-shrink: 0;
+    color: var(--ink-2);
+  }
+  .combo:hover { background: var(--well); }
+  .combo.is-shown { background: var(--chip); color: var(--ink); box-shadow: var(--sh-small); }
+  .combo > :global(.tab) { flex: 1 1 0; min-width: 0; }
+  .combo.is-shown > :global(.tab.is-active) { box-shadow: inset 0 0 0 1px var(--moss); background: transparent; }
+  .combo__sep { flex: 0 0 1px; align-self: stretch; margin-block: 10px; background: var(--control-line); }
+  .combo__x {
+    width: 28px;
+    height: 28px;
+    flex: 0 0 28px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    color: var(--ink-3);
+    opacity: 0;
+    transition: opacity var(--t-hover) var(--ease-out), background var(--t-hover) var(--ease-out);
+  }
+  .combo:hover .combo__x, .combo.is-shown .combo__x, .combo__x:focus-visible { opacity: 1; }
+  .combo__x:hover { background: var(--well); color: var(--ink); }
   .tab-slot { flex-shrink: 0; border-radius: var(--r-control); background: var(--well); box-shadow: inset 0 0 0 1px var(--control-line); }
   .tab-new {
     display: flex;

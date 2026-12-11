@@ -37,7 +37,7 @@ pub fn show(what: &FlyerShow, rect: &Rect) {
         );
         let newly = with_ui(|ui| !std::mem::replace(&mut ui.flyer_open, true));
         let parent = with_ui(|ui| ui.window.clone()).map_or(0, |w| w.window_handle());
-        let (r, b) = (clamped(rect), views::window_rect());
+        let (r, b) = (clamped(rect), bounds());
         crate::panel::show(
             crate::panel::Kind::Flyer,
             (r.x, r.y, r.width, r.height),
@@ -72,9 +72,58 @@ pub fn show(what: &FlyerShow, rect: &Rect) {
     }
 }
 
-/// The flyer never leaves the tab window: its position is clamped into the window's rect.
-fn clamped(rect: &Rect) -> Rect {
+thread_local! {
+    /// A tab dragged outside every Rimba window (tear-out): its chip follows the pointer over
+    /// the whole screen instead of staying in the window.
+    static LOOSE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Where the flyer may be: the window's rect, or the screen under it while a tab is out of every
+/// Rimba window.
+fn bounds() -> Rect {
     let b = views::window_rect();
+    if !LOOSE.with(|l| l.get()) {
+        return b;
+    }
+    let p = crate::platform::pointer_position().unwrap_or((b.x, b.y));
+    display_get_nearest_point(Some(&Point { x: p.0, y: p.1 }), 1).map_or(b, |d| d.bounds())
+}
+
+/// Whether screen point `x`, `y` is in one of Rimba's windows: its id.
+fn window_at(x: i32, y: i32) -> Option<u32> {
+    // Where windows overlap, the one on top (the window manager's stacking order; the active
+    // window first when it gives none).
+    let stack = crate::platform::stacking();
+    let rank = |id: u32| {
+        views::window_of(id)
+            .and_then(|w| stack.iter().position(|s| *s == w.window_handle()))
+            .map_or(-1, |p| p as i64)
+    };
+    let mut under: Vec<(u32, i64)> = views::window_rects()
+        .into_iter()
+        .filter(|(_, r)| x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height)
+        .map(|(id, _)| (id, rank(id)))
+        .collect();
+    under.sort_by_key(|(_, r)| -r);
+    under.first().map(|(id, _)| *id)
+}
+
+fn set_loose(on: bool) {
+    if LOOSE.with(|l| l.replace(on)) != on {
+        let text = if on { "New window" } else { "" };
+        if crate::panel::enabled(crate::panel::Kind::Flyer) {
+            crate::panel::emit(
+                crate::panel::Kind::Flyer,
+                "flyer.note",
+                &messages::to_json(&messages::FlyerNote { text: text.into() }),
+            );
+        }
+    }
+}
+
+/// The flyer never leaves the tab window (or the screen, `bounds`): its position is clamped.
+fn clamped(rect: &Rect) -> Rect {
+    let b = bounds();
     Rect {
         x: rect.x.clamp(b.x, (b.x + b.width - rect.width).max(b.x)),
         y: rect.y.clamp(b.y, (b.y + b.height - rect.height).max(b.y)),
@@ -86,7 +135,7 @@ fn clamped(rect: &Rect) -> Rect {
 pub fn place(rect: &Rect, radius: i32) {
     if crate::panel::enabled(crate::panel::Kind::Flyer) {
         // Only the X window moves; the page is not drawn again (its size rarely changes).
-        let (r, b) = (clamped(rect), views::window_rect());
+        let (r, b) = (clamped(rect), bounds());
         crate::panel::place(
             crate::panel::Kind::Flyer,
             (r.x, r.y, r.width, r.height),
@@ -463,7 +512,23 @@ pub fn out(kind: &str, id: u32, x: i32, y: i32, sx: i32, sy: i32) {
     } else {
         place(&rect, 8);
     }
-    let over = zone_pointer(x, y);
+    // Out of every Rimba window: it would open in a new window (the chip says so), and neither
+    // the Save zone nor a split takes it.
+    let outside = kind == "tab" && window_at(x, y).is_none();
+    set_loose(outside);
+    let over = if outside {
+        emit_near(0.0);
+        emit_over(false);
+        false
+    } else {
+        zone_pointer(x, y)
+    };
+    // Over the page: where the tab would split it (the Save zone wins near it).
+    if outside {
+        crate::splitview::clear();
+    } else {
+        crate::splitview::track(id, x, y, over);
+    }
     DRAG.with(|d| {
         if let Some(d) = d.borrow_mut().as_mut() {
             d.over = over;
@@ -523,6 +588,8 @@ pub fn chip(id: u32, x: i32, y: i32) {
 
 /// The held row was dropped in the list or put back: the chip goes.
 pub fn chip_end() {
+    crate::splitview::clear();
+    set_loose(false);
     let chip = CHIP.with(|c| c.take()).is_some();
     // Carried out and back in before the drop: that drag ends here too.
     if let Some(d) = DRAG.with(|d| d.borrow_mut().take()) {
@@ -672,6 +739,7 @@ pub fn back_in() {
             None => None,
         }
     });
+    crate::splitview::clear();
     if let Some(tab) = had {
         if !tab {
             hide();
@@ -720,6 +788,33 @@ pub fn end(x: i32, y: i32, cancel: bool) {
         return;
     }
     let over = !cancel && d.shown && zone_state(x, y).1;
+    set_loose(false);
+    // Let go over the page, away from the Save zone: the tab splits it where the outline was.
+    if !over && !cancel && d.kind == "tab" && crate::splitview::drop(d.id) {
+        hide();
+        reset_zone();
+        views::set_drop_visible(false);
+        return;
+    }
+    // Let go outside every Rimba window: the tab opens alone in a new window there. Over another
+    // of Rimba's windows: it moves into that one.
+    if !over && !cancel && d.kind == "tab" && d.shown {
+        let target = window_at(x, y);
+        let here = views::active_window();
+        if target != Some(here) {
+            crate::splitview::clear();
+            hide();
+            reset_zone();
+            views::set_drop_visible(false);
+            let id = d.id;
+            crate::bridge::post_ui(move || match target {
+                None => crate::tabs::tear_out(id, x, y),
+                Some(w) => crate::tabs::move_to_window(id, w),
+            });
+            return;
+        }
+    }
+    crate::splitview::clear();
     if over && d.kind == "tab" {
         let at = rect_now().unwrap_or(Rect {
             x,

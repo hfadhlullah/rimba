@@ -15,7 +15,9 @@ import atexit, os, shutil, signal, subprocess, sys, tempfile, threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '../../..'))
-KWIN_ROOT = os.path.join(ROOT, 'target/e2e-tmp/kwin')
+# KWIN_ROOT overrides it where the checkout's path is too long for the private bus's socket (a
+# unix socket path is at most 107 bytes; a kaizen worktree's is longer).
+KWIN_ROOT = os.environ.get('KWIN_ROOT') or os.path.join(ROOT, 'target/e2e-tmp/kwin')
 CAP_MAX = 8 << 30
 
 

@@ -40,6 +40,10 @@ pub struct Ui {
     pub page: Option<Browser>,
     pub page_xid: u64,
     pub page_tab: Option<u32>,
+    /// Split view: the layout shown with the active tab (`page_tab` is one of its panes), and the
+    /// other panes' tabs and page windows. None and empty when one page is shown.
+    pub split: Option<crate::split::Node>,
+    pub panes: Vec<(u32, u64)>,
     pub sidebar: Option<BrowserView>,
     pub sidebar_win: Option<Window>,
     pub drop: Option<BrowserView>,
@@ -94,6 +98,161 @@ pub struct Ui {
     pub reduce_motion: bool,
     /// A page element is fullscreen: the sidebar and its edge reveal are off.
     pub fullscreen: bool,
+    /// Several windows (run 2026-12-11-tab-tearout-split): the fields above from `window` to
+    /// `panes`, and `fullscreen`, are the active window's (`win_id`); the other windows keep
+    /// theirs here, and `switch_window` swaps them. The panels are one set that follows the
+    /// active window.
+    pub win_id: u32,
+    pub others: Vec<WinState>,
+}
+
+/// One window's own part of `Ui`, while another window is the active one.
+#[derive(Default)]
+pub struct WinState {
+    pub id: u32,
+    pub window: Option<Window>,
+    pub page: Option<Browser>,
+    pub page_xid: u64,
+    pub page_tab: Option<u32>,
+    pub split: Option<crate::split::Node>,
+    pub panes: Vec<(u32, u64)>,
+    pub fullscreen: bool,
+}
+
+impl Ui {
+    /// Swap the active window's own fields with `w`'s.
+    fn swap_win(&mut self, w: &mut WinState) {
+        std::mem::swap(&mut self.win_id, &mut w.id);
+        std::mem::swap(&mut self.window, &mut w.window);
+        std::mem::swap(&mut self.page, &mut w.page);
+        std::mem::swap(&mut self.page_xid, &mut w.page_xid);
+        std::mem::swap(&mut self.page_tab, &mut w.page_tab);
+        std::mem::swap(&mut self.split, &mut w.split);
+        std::mem::swap(&mut self.panes, &mut w.panes);
+        std::mem::swap(&mut self.fullscreen, &mut w.fullscreen);
+    }
+}
+
+/// The active window's id (0 is the first window).
+pub fn active_window() -> u32 {
+    with_ui(|ui| ui.win_id)
+}
+
+/// Every window's id, the active one first.
+pub fn window_ids() -> Vec<u32> {
+    with_ui(|ui| {
+        std::iter::once(ui.win_id)
+            .chain(ui.others.iter().map(|w| w.id))
+            .collect()
+    })
+}
+
+/// Window `id`'s CEF window.
+pub fn window_of(id: u32) -> Option<Window> {
+    with_ui(|ui| {
+        if ui.win_id == id {
+            ui.window.clone()
+        } else {
+            ui.others
+                .iter()
+                .find(|w| w.id == id)
+                .and_then(|w| w.window.clone())
+        }
+    })
+}
+
+/// Every window's id and bounds on screen.
+pub fn window_rects() -> Vec<(u32, Rect)> {
+    let wins: Vec<(u32, Window)> = with_ui(|ui| {
+        ui.window
+            .clone()
+            .map(|w| (ui.win_id, w))
+            .into_iter()
+            .chain(
+                ui.others
+                    .iter()
+                    .filter_map(|o| o.window.clone().map(|w| (o.id, w))),
+            )
+            .collect()
+    });
+    wins.into_iter()
+        .filter(|(_, w)| w.is_minimized() != 1 && w.is_visible() == 1)
+        .map(|(id, w)| {
+            (
+                id,
+                crate::platform::window_bounds(&w).unwrap_or_else(|| w.bounds_in_screen()),
+            )
+        })
+        .collect()
+}
+
+/// The window whose X id is `xid`.
+pub fn window_by_xid(xid: u64) -> Option<u32> {
+    with_ui(|ui| {
+        if host_xid(ui) == xid {
+            return Some(ui.win_id);
+        }
+        ui.others
+            .iter()
+            .find(|w| w.window.as_ref().is_some_and(|x| x.window_handle() == xid))
+            .map(|w| w.id)
+    })
+}
+
+/// A second (or later) window exists: it joins the others, not active yet.
+pub fn add_window(id: u32, window: &Window) {
+    with_ui(|ui| {
+        ui.others.push(WinState {
+            id,
+            window: Some(window.clone()),
+            ..Default::default()
+        })
+    });
+    crate::platform::watch_window(window);
+    crate::platform::set_window_icon(window);
+}
+
+/// Window `id` went away: its state goes. False when it was the active one (the caller switches
+/// to another first).
+pub fn remove_window(id: u32) -> bool {
+    with_ui(|ui| {
+        let before = ui.others.len();
+        ui.others.retain(|w| w.id != id);
+        ui.others.len() != before
+    })
+}
+
+/// Window `id` is now the one the person is in: its page, split and fullscreen come into `Ui`,
+/// and the panels move into it at the next layout. False when it is the active one already, or
+/// unknown.
+pub fn switch_window(id: u32) -> bool {
+    let switched = with_ui(|ui| {
+        if ui.win_id == id {
+            return false;
+        }
+        let Some(k) = ui.others.iter().position(|w| w.id == id) else {
+            return false;
+        };
+        let mut w = ui.others.remove(k);
+        ui.swap_win(&mut w);
+        ui.others.push(w);
+        true
+    });
+    if !switched {
+        return false;
+    }
+    let (host, xid) = with_ui(|ui| (host_xid(ui), ui.page_xid));
+    // What was cached about the other window's page and panes is not this one's.
+    forget_page_place();
+    SPLIT_PLACED.with(|p| p.borrow_mut().clear());
+    crate::splitview::reset();
+    crate::panel::set_parent(host);
+    if crate::xsurface::open() && host != 0 {
+        crate::xsurface::start_relay(host);
+    }
+    crate::xsurface::set_relay_page(xid);
+    attach_overlays();
+    true
 }
 
 #[derive(Clone, Copy)]
@@ -595,8 +754,114 @@ pub fn unveil(tab: u32) {
     }
 }
 
-/// Put the shown page's window at the card (or over the whole window).
+thread_local! {
+    /// Where each split pane was last put, so unchanged ones are not moved again.
+    static SPLIT_PLACED: RefCell<Vec<(u64, i32, i32, i32, i32)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Split view: the area the panes share, in the window's coordinates, and each pane's tab, page
+/// window and rectangle. None when one page is shown.
+pub fn split_layout() -> Option<(Rect, Vec<(u32, u64, crate::split::R)>)> {
+    with_ui(|ui| {
+        let split = ui.split.as_ref()?;
+        let tab = ui.page_tab?;
+        if !split.contains(tab) || ui.fullscreen {
+            return None;
+        }
+        let area = page_rect_in_window(ui);
+        let r = crate::split::R {
+            x: area.x,
+            y: area.y,
+            w: area.width,
+            h: area.height,
+        };
+        let panes = split
+            .rects(r)
+            .into_iter()
+            .map(|(t, rr)| {
+                let xid = if t == tab {
+                    ui.page_xid
+                } else {
+                    ui.panes.iter().find(|p| p.0 == t).map_or(0, |p| p.1)
+                };
+                (t, xid, rr)
+            })
+            .collect();
+        Some((area, panes))
+    })
+}
+
+/// Whether tab `tab`'s page is on screen in any window: a window's shown one, or a pane of its
+/// split.
+pub fn is_shown(tab: u32) -> bool {
+    with_ui(|ui| {
+        ui.page_tab == Some(tab)
+            || ui.panes.iter().any(|p| p.0 == tab)
+            || ui
+                .others
+                .iter()
+                .any(|w| w.page_tab == Some(tab) || w.panes.iter().any(|p| p.0 == tab))
+    })
+}
+
+/// Tab `tab`'s page left the windows that are not active (a favorite opened in another window):
+/// none of them counts it as its shown page any more.
+pub fn release_tab(tab: u32) {
+    with_ui(|ui| {
+        for w in ui.others.iter_mut().filter(|w| w.page_tab == Some(tab)) {
+            w.page = None;
+            w.page_xid = 0;
+            w.page_tab = None;
+        }
+    });
+}
+
+/// The tabs on screen now (the shown one first).
+pub fn shown_tabs() -> Vec<u32> {
+    with_ui(|ui| {
+        ui.page_tab
+            .into_iter()
+            .chain(ui.panes.iter().map(|p| p.0))
+            .collect()
+    })
+}
+
+/// The split shown with the next `set_active` (and its other panes' page windows).
+pub fn set_split(split: Option<crate::split::Node>, panes: Vec<(u32, u64)>) {
+    with_ui(|ui| {
+        ui.split = split;
+        ui.panes = panes;
+    });
+    SPLIT_PLACED.with(|p| p.borrow_mut().clear());
+}
+
+/// Put the shown page's window at the card (or over the whole window); in split view, every
+/// pane's page in its part of it, and the dividers between them.
 pub fn place_page() {
+    if let Some((area, panes)) = split_layout() {
+        let veiled = panes.iter().any(|p| is_veiled(p.0));
+        let now: Vec<(u64, i32, i32, i32, i32)> = panes
+            .iter()
+            .map(|(_, xid, r)| (*xid, if veiled { -r.w - 100 } else { r.x }, r.y, r.w, r.h))
+            .collect();
+        let changed = SPLIT_PLACED.with(|p| {
+            let mut p = p.borrow_mut();
+            let c = *p != now;
+            *p = now.clone();
+            c
+        });
+        if changed {
+            for (xid, x, y, w, h) in now {
+                if xid != 0 {
+                    crate::xsurface::place(xid, x, y, w, h, false);
+                }
+            }
+        }
+        forget_page_place();
+        crate::splitview::sync_dividers(Some(area));
+        return;
+    }
+    crate::splitview::sync_dividers(None);
     let st = with_ui(|ui| {
         (ui.page_xid != 0).then(|| {
             let mut r = page_rect_in_window(ui);
@@ -2029,9 +2294,25 @@ pub fn focus_page() {
     if xid != 0 {
         crate::xsurface::focus(xid);
     }
+    // A page moved into another window keeps, inside Chromium, the window it was made in: its
+    // own focus call would activate that window (and Rimba would follow it there). The X focus
+    // above is enough for it to take the keys.
+    if xid != 0 && MOVED.with(|m| m.borrow().contains(&xid)) {
+        return;
+    }
     if let Some(h) = page.and_then(|b| b.host()) {
         h.set_focus(1);
     }
+}
+
+thread_local! {
+    /// The X windows of pages moved into another of Rimba's windows (`mark_moved`).
+    static MOVED: RefCell<std::collections::HashSet<u64>> = RefCell::new(std::collections::HashSet::new());
+}
+
+/// Page window `xid` was moved into another of Rimba's windows (`tabs::move_to_window`).
+pub fn mark_moved(xid: u64) {
+    MOVED.with(|m| m.borrow_mut().insert(xid));
 }
 
 /// Make every overlay a transient of the window. The window manager unmaps a transient window
@@ -2954,7 +3235,7 @@ wrap_keyboard_handler! {
                 return 0;
             }
             match crate::tabs::action_for_key(event) {
-                Some(a @ (crate::tabs::Action::NewTab | crate::tabs::Action::EditAddress | crate::tabs::Action::Quit | crate::tabs::Action::Settings)) => {
+                Some(a @ (crate::tabs::Action::NewTab | crate::tabs::Action::NewWindow | crate::tabs::Action::EditAddress | crate::tabs::Action::Quit | crate::tabs::Action::Settings)) => {
                     crate::bridge::post_ui(move || crate::tabs::dispatch(a));
                     1
                 }
@@ -2988,7 +3269,7 @@ wrap_keyboard_handler! {
                     crate::bridge::post_ui(|| crate::boxview::close(true));
                     1
                 }
-                Some(a @ (Action::NewTab | Action::EditAddress | Action::Quit | Action::Next | Action::Prev | Action::Nth(_) | Action::Settings)) => {
+                Some(a @ (Action::NewTab | Action::NewWindow | Action::EditAddress | Action::Quit | Action::Next | Action::Prev | Action::Nth(_) | Action::Settings)) => {
                     crate::bridge::post_ui(move || crate::tabs::dispatch(a));
                     1
                 }
@@ -3030,7 +3311,7 @@ wrap_keyboard_handler! {
                     crate::bridge::post_ui(|| crate::settingsview::close(true));
                     1
                 }
-                Some(a @ (Action::NewTab | Action::EditAddress | Action::Quit | Action::Next | Action::Prev | Action::Nth(_) | Action::Box)) => {
+                Some(a @ (Action::NewTab | Action::NewWindow | Action::EditAddress | Action::Quit | Action::Next | Action::Prev | Action::Nth(_) | Action::Box)) => {
                     crate::bridge::post_ui(move || crate::tabs::dispatch(a));
                     1
                 }

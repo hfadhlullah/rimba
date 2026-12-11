@@ -21,7 +21,7 @@
   import Favorites from './Favorites.svelte';
   import Shelf from './Shelf.svelte';
   import { on, send } from './bridge';
-  import type { FavInfo, TabInfo } from './messages';
+  import type { FavInfo, TabInfo, TabGroup } from './messages';
 
   // The sidebar is hidden until the pointer reaches the left edge (a 6 px hotspot view)
   // or Ctrl+S pins it. Rust owns the view's size; this component owns the animation.
@@ -40,6 +40,7 @@
   let toast = $state('');
   let toastAction = $state<number | null>(null);
   let tabs = $state<TabInfo[]>([]);
+  let groups = $state<TabGroup[]>([]);
   let activeTab = $state<number | null>(null);
   let favs = $state<FavInfo[]>([]);
   let grid: ReturnType<typeof Favorites> | undefined = $state();
@@ -177,6 +178,7 @@
       }),
       on('tabs.list', (d) => {
         tabs = d.tabs;
+        groups = d.groups;
         activeTab = d.active;
       }),
       on('favs.list', (d) => (favs = d.favs)),
@@ -291,7 +293,7 @@
 
   <Favorites bind:this={grid} {favs} />
 
-  <Tabs {tabs} active={activeTab} {grid} />
+  <Tabs {tabs} {groups} active={activeTab} {grid} />
 
   <div class="side__fill" aria-hidden="true"></div>
 

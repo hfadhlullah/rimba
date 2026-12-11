@@ -163,6 +163,8 @@ pub enum Ev {
     /// margin): a panel that has the keyboard gives it back to that window.
     HostClick {
         host: u64,
+        /// The child of `host` the press was in (a page's window), or 0.
+        sub: u64,
     },
     /// A window of ours went away (an embedded one goes with the tab window it is in).
     Destroyed {
@@ -636,7 +638,10 @@ fn event_loop(fd: i32, mut wake: UnixStream) {
                         (xlib.XAllowEvents)(display, xlib::ReplayPointer, b.time);
                         (xlib.XFlush)(display);
                         if !conn.embedded.contains_key(&b.subwindow) {
-                            events.push(Ev::HostClick { host: b.window });
+                            events.push(Ev::HostClick {
+                                host: b.window,
+                                sub: b.subwindow,
+                            });
                         }
                     }
                     ButtonPress | ButtonRelease => {
@@ -1550,6 +1555,17 @@ pub fn forget(xid: u64) {
     });
 }
 
+/// Move a page's window into another of Rimba's windows (a tab moved to another window), unmapped,
+/// at its top left; `views::place_page` puts it in place when it is shown there.
+pub fn reparent_page(xid: u64, parent: u64) {
+    with(|xlib, conn, display| unsafe {
+        watch_host(xlib, conn, display, parent);
+        (xlib.XUnmapWindow)(display, xid);
+        (xlib.XReparentWindow)(display, xid, parent, 0, 0);
+        (xlib.XFlush)(display);
+    });
+}
+
 /// Move an embedded window into another tab window, at `x`, `y` in that window.
 pub fn reparent(xid: u64, parent: u64, x: i32, y: i32) {
     with(|xlib, conn, display| unsafe {
@@ -1615,6 +1631,16 @@ pub fn set_net_hidden(xid: u64, hidden: bool) {
 pub fn unmap(xid: u64) {
     with(|xlib, _, display| unsafe {
         (xlib.XUnmapWindow)(display, xid);
+        (xlib.XFlush)(display);
+    });
+}
+
+/// Fill window `xid` with the colour `rgb` (0xRRGGBB): its X background, so the X server keeps
+/// it drawn (split view's rings).
+pub fn fill(xid: u64, rgb: u32) {
+    with(|xlib, _, display| unsafe {
+        (xlib.XSetWindowBackground)(display, xid, rgb as std::os::raw::c_ulong);
+        (xlib.XClearWindow)(display, xid);
         (xlib.XFlush)(display);
     });
 }

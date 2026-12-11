@@ -151,6 +151,10 @@ export function startRimba({ data, args = [], env = {}, extension = false, log }
   // The hover Save hint is off by default; the checks of the hint window turn it on (g51 checks it is off).
   const e = { RIMBA_HOVER_HINT: '1', RIMBA_START_URL: 'https://en.wikipedia.org/wiki/Main_Page', ...process.env, ...env, DISPLAY, XDG_DATA_HOME: data, RIMBA_DEBUG: '1' };
   delete e.WAYLAND_DISPLAY;
+  // Chromium keeps its one-instance socket under TMPDIR, and a socket path must stay short (about
+  // 100 bytes): from a deep checkout (a kaizen worktree) its temporary files go to /tmp instead.
+  // The profile itself stays in `data`.
+  if ((e.TMPDIR || '').length > 48) e.TMPDIR = '/tmp';
   const proc = spawn('./rimba', ['--ozone-platform=x11', `--remote-debugging-port=${PORT}`, ...args], {
     cwd: join(ROOT, process.env.E2E_BUNDLE || 'target/bundle'),
     env: e,

@@ -93,6 +93,12 @@ pub struct Tab {
     pub sleeping: bool,
     /// Asked its page whether it may sleep; the answer is awaited.
     pub probing: bool,
+    /// The window it is in (several windows: run 2026-12-11-tab-tearout-split; 0 is the first).
+    pub window: u32,
+    /// The window its browser was made in. CEF keeps a page with that window even after its X
+    /// window moved to another: closing the window it was made in would close the page too
+    /// (`retire_window`).
+    pub origin: u32,
 }
 
 struct Closed {
@@ -139,6 +145,27 @@ struct Tabs {
     pre_done: Option<(String, i32)>,
     /// The address it was asked for (its `url` follows redirects).
     pre_url: String,
+    /// Split view: groups of two or three normal tabs shown side by side (`split.rs`). A tab is
+    /// in one group at most; showing any of a group's tabs shows the whole group.
+    splits: Vec<crate::split::Node>,
+    /// The active window (`views::active_window`), and the other windows' active tabs.
+    win: u32,
+    wins: Vec<WinTabs>,
+    next_win: u32,
+    /// Windows closing (their tabs close first; the window goes once it has none).
+    closing_wins: HashSet<u32>,
+    /// What a window being made is for: a tab to move into it, or none (the new-tab state).
+    pending_win: HashMap<u32, Option<u32>>,
+    /// Windows of the last session to make once the first exists: id, bounds, maximised.
+    restore_wins: Vec<(u32, Rect, bool)>,
+    /// The window that had the keyboard at the last save.
+    focused_win: u32,
+    /// Windows that are gone for the person (hidden) but still hold, inside CEF, pages that were
+    /// moved out of them: closed once those pages are (`retire_window`).
+    zombies: Vec<(u32, Window)>,
+    /// Where the first window was at the last quit, maximised or not: only when the session had
+    /// several windows (one window opens on the pointer's screen, as it always has).
+    restore_main: Option<(Rect, bool)>,
 }
 
 thread_local! {
@@ -165,6 +192,22 @@ impl Tabs {
     }
     fn is_fav_tab(&self, id: u32) -> bool {
         self.favtabs.iter().any(|t| t.id == id)
+    }
+    fn split_of(&self, id: u32) -> Option<&crate::split::Node> {
+        self.splits.iter().find(|n| n.contains(id))
+    }
+    /// Take tab `id` out of its split; a split left with one tab is no split.
+    fn unsplit(&mut self, id: u32) -> bool {
+        let Some(i) = self.splits.iter().position(|n| n.contains(id)) else {
+            return false;
+        };
+        let n = self.splits.remove(i);
+        if let Some(rest) = n.remove(id) {
+            if rest.is_split() {
+                self.splits.insert(i, rest);
+            }
+        }
+        true
     }
     fn new_tab(&mut self, url: &str) -> u32 {
         let tab = self.make_tab(url);
@@ -203,8 +246,26 @@ impl Tabs {
             last_shown: Instant::now(),
             sleeping: false,
             probing: false,
+            window: self.win,
+            origin: self.win,
         }
     }
+    /// The normal tabs of the active window, in order (what its sidebar lists).
+    fn here(&self) -> Vec<u32> {
+        self.list
+            .iter()
+            .filter(|x| x.window == self.win)
+            .map(|x| x.id)
+            .collect()
+    }
+}
+
+/// Another window's own part of `Tabs`, while it is not the active one.
+#[derive(Default)]
+struct WinTabs {
+    id: u32,
+    active: Option<u32>,
+    last_normal: Option<u32>,
 }
 
 // ------------------------------------------------------------------ links from pages
@@ -283,6 +344,9 @@ pub fn init(
     let mut restored: Vec<TabRow> = Vec::new();
     let mut favorites: Vec<rimba_store::FavoriteRow> = Vec::new();
     let mut fav_shown: Option<u32> = None;
+    let mut saved_splits = String::new();
+    let mut saved_tab_windows = String::new();
+    let mut saved_windows = String::new();
     // Rows that cannot be read are moved aside with the file before the first save, so a save
     // can never overwrite them (G-06).
     let store = match Store::open_and_load(db_path) {
@@ -297,6 +361,9 @@ pub fn init(
                 Vec::new()
             });
             fav_shown = store.get_state("fav_shown").and_then(|v| v.parse().ok());
+            saved_splits = store.get_state("splits").unwrap_or_default();
+            saved_tab_windows = store.get_state("tab_windows").unwrap_or_default();
+            saved_windows = store.get_state("windows").unwrap_or_default();
             crate::cmdbar::start_history(db_path);
             Some(store)
         }
@@ -340,6 +407,10 @@ pub fn init(
         }
         t.active = active_id;
         t.last_normal = active_id.filter(|id| !t.is_fav_tab(*id));
+        // Saved with the tabs' positions in the saved list; now with their ids.
+        let ids: Vec<u32> = t.list.iter().take(restored.len()).map(|x| x.id).collect();
+        t.splits = decode_splits(&saved_splits, &ids);
+        restore_windows(t, &saved_tab_windows, &saved_windows, &ids);
     });
     // The first page is made once the window exists (`on_main_window_created`).
     with_tabs(|t| {
@@ -363,6 +434,207 @@ fn rows(t: &Tabs) -> Vec<TabRow> {
         .collect()
 }
 
+/// Which window each saved tab is in, in the order of `rows`: "0,0,1". Kept in `ui_state`, not in
+/// the tabs table, so an older Rimba still opens the database (a new column would need a schema
+/// version it refuses).
+fn encode_tab_windows(t: &Tabs) -> String {
+    t.list
+        .iter()
+        .filter(|x| !x.url.is_empty() && x.url != "about:blank")
+        .map(|x| x.window.to_string())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Every window but the first, one per line: "id x y width height maximised active-tab-position",
+/// and a first line "focused <id>".
+fn encode_windows(t: &Tabs) -> String {
+    let saved: Vec<(u32, u32)> = t
+        .list
+        .iter()
+        .filter(|x| !x.url.is_empty() && x.url != "about:blank")
+        .map(|x| (x.id, x.window))
+        .collect();
+    let pos = |id: Option<u32>| {
+        id.and_then(|i| saved.iter().position(|s| s.0 == i))
+            .map_or(-1, |p| p as i64)
+    };
+    let mut lines = vec![format!("focused {}", t.win)];
+    for id in views::window_ids() {
+        let Some(w) = views::window_of(id) else {
+            continue;
+        };
+        let b = crate::platform::window_bounds(&w).unwrap_or_else(|| w.bounds_in_screen());
+        let active = if id == t.win {
+            t.active
+        } else {
+            t.wins.iter().find(|x| x.id == id).and_then(|x| x.active)
+        };
+        lines.push(format!(
+            "{id} {} {} {} {} {} {}",
+            b.x,
+            b.y,
+            b.width,
+            b.height,
+            (w.is_maximized() == 1) as u8,
+            pos(active)
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Swap every tab in `n` through `map` (old id to new id), in one pass.
+fn renumber(
+    n: &crate::split::Node,
+    map: &dyn Fn(u32) -> Option<u32>,
+) -> Option<crate::split::Node> {
+    use crate::split::Node;
+    Some(match n {
+        Node::Tab(t) => Node::Tab(map(*t)?),
+        Node::Split { dir, frac, a, b } => Node::Split {
+            dir: *dir,
+            frac: *frac,
+            a: Box::new(renumber(a, map)?),
+            b: Box::new(renumber(b, map)?),
+        },
+    })
+}
+
+/// The splits as text for the session: one line per split, each tab as its position among the
+/// saved tabs (`rows`).
+fn encode_splits(t: &Tabs) -> String {
+    let saved: Vec<u32> = t
+        .list
+        .iter()
+        .filter(|x| !x.url.is_empty() && x.url != "about:blank")
+        .map(|x| x.id)
+        .collect();
+    let pos = |id: u32| saved.iter().position(|s| *s == id).map(|p| p as u32);
+    t.splits
+        .iter()
+        .filter_map(|n| renumber(n, &pos))
+        .map(|n| n.encode())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The last session's windows: each restored tab back in its window, and the windows other than
+/// the first made once it exists (`on_main_window_created`). A start URL, or anything that does
+/// not read back, leaves everything in the first window.
+fn restore_windows(t: &mut Tabs, tab_windows: &str, windows: &str, ids: &[u32]) {
+    let wins: Vec<u32> = tab_windows
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse().unwrap_or(0))
+        .collect();
+    if wins.is_empty() || wins.len() != ids.len() {
+        return;
+    }
+    let mut known: Vec<(u32, Rect, bool, i64)> = Vec::new();
+    let mut focused = 0u32;
+    for line in windows.lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f.first() == Some(&"focused") {
+            focused = f.get(1).and_then(|v| v.parse().ok()).unwrap_or(0);
+            continue;
+        }
+        let n: Vec<i64> = f.iter().filter_map(|v| v.parse().ok()).collect();
+        if n.len() == 7 {
+            let r = Rect {
+                x: n[1] as i32,
+                y: n[2] as i32,
+                width: n[3] as i32,
+                height: n[4] as i32,
+            };
+            known.push((n[0] as u32, r, n[5] == 1, n[6]));
+        }
+    }
+    let mut wins: Vec<u32> = wins
+        .into_iter()
+        .map(|w| if known.iter().any(|x| x.0 == w) { w } else { 0 })
+        .collect();
+    // The first window was closed before the quit (or its last tab moved out): the window that
+    // had the keyboard (else the first tab's) takes its place, or the start would open an empty
+    // window beside the person's own.
+    if !wins.contains(&0) {
+        let take = if wins.contains(&focused) {
+            focused
+        } else {
+            wins[0]
+        };
+        for w in wins.iter_mut().filter(|w| **w == take) {
+            *w = 0;
+        }
+        for k in known.iter_mut().filter(|k| k.0 == 0) {
+            k.0 = u32::MAX; // a stale line for the old first window
+        }
+        for k in known.iter_mut().filter(|k| k.0 == take) {
+            k.0 = 0;
+        }
+        if focused == take {
+            focused = 0;
+        }
+    }
+    for (k, id) in ids.iter().enumerate() {
+        if let Some(x) = t.tab(*id) {
+            x.window = wins[k];
+        }
+    }
+    let main = known.iter().find(|k| k.0 == 0).cloned();
+    // The first window's active tab must be one of its own: the one it had, else its first.
+    if t.active
+        .is_some_and(|a| t.tab(a).is_some_and(|x| x.window != 0))
+    {
+        let saved = main
+            .as_ref()
+            .and_then(|m| usize::try_from(m.3).ok())
+            .and_then(|p| ids.get(p).copied())
+            .filter(|a| t.list.iter().any(|x| x.id == *a && x.window == 0));
+        t.active = saved.or_else(|| t.list.iter().find(|x| x.window == 0).map(|x| x.id));
+    }
+    // Its place, when there are other windows to come back with it.
+    if wins.iter().any(|w| *w != 0) {
+        t.restore_main = main.map(|m| (m.1, m.2));
+    }
+    for (id, r, max, active) in known.into_iter().filter(|k| k.0 != 0 && k.0 != u32::MAX) {
+        if !t.list.iter().any(|x| x.window == id) {
+            continue;
+        }
+        let active = usize::try_from(active)
+            .ok()
+            .and_then(|p| ids.get(p).copied())
+            .filter(|a| t.list.iter().any(|x| x.id == *a && x.window == id));
+        t.wins.push(WinTabs {
+            id,
+            active,
+            last_normal: active,
+        });
+        t.restore_wins.push((id, r, max));
+        t.next_win = t.next_win.max(id + 1);
+    }
+    t.focused_win = if t.restore_wins.iter().any(|w| w.0 == focused) {
+        focused
+    } else {
+        0
+    };
+}
+
+/// `encode_splits` read back, positions turned into the restored tabs' `ids`; a split naming a
+/// tab that is not there, or one already in another split, is dropped.
+fn decode_splits(text: &str, ids: &[u32]) -> Vec<crate::split::Node> {
+    let id = |p: u32| ids.get(p as usize).copied();
+    let mut out: Vec<crate::split::Node> = Vec::new();
+    for n in text.lines().filter_map(crate::split::Node::decode) {
+        let Some(n) = renumber(&n, &id).filter(|n| n.is_split()) else {
+            continue;
+        };
+        if !n.tabs().iter().any(|t| out.iter().any(|a| a.contains(*t))) {
+            out.push(n);
+        }
+    }
+    out
+}
+
 fn save_now() {
     let pinned = views::with_ui(|ui| ui.pinned);
     with_tabs(|t| {
@@ -376,6 +648,9 @@ fn save_now() {
         let result = store
             .save_tabs(&data)
             .and_then(|_| store.set_state("pinned", if pinned { "1" } else { "0" }))
+            .and_then(|_| store.set_state("splits", &encode_splits(t)))
+            .and_then(|_| store.set_state("tab_windows", &encode_tab_windows(t)))
+            .and_then(|_| store.set_state("windows", &encode_windows(t)))
             .and_then(|_| {
                 store.set_state(
                     "fav_shown",
@@ -523,10 +798,35 @@ pub fn with_tab_browser(id: u32, f: impl FnOnce(&mut Browser)) {
 
 pub fn emit_list() {
     let mut payload = with_tabs(|t| TabsList {
+        groups: t
+            .splits
+            .iter()
+            .filter(|n| {
+                n.tabs()
+                    .iter()
+                    .any(|id| t.list.iter().any(|x| x.id == *id && x.window == t.win))
+            })
+            .map(|n| {
+                use crate::split::{Dir, Node};
+                let mut tabs = n.tabs();
+                tabs.sort_by_key(|x| t.index_of(*x).unwrap_or(usize::MAX));
+                let layout = match n {
+                    Node::Split { dir, a, b, .. } if !a.is_split() && !b.is_split() => {
+                        if *dir == Dir::Row { "row" } else { "column" }
+                    }
+                    _ => "mixed",
+                };
+                messages::TabGroup {
+                    tabs,
+                    layout: layout.into(),
+                }
+            })
+            .collect(),
         active: t.active,
         tabs: t
             .list
             .iter()
+            .filter(|x| x.window == t.win)
             .map(|x| TabInfo {
                 id: x.id,
                 title: x.title.clone(),
@@ -836,6 +1136,7 @@ pub fn on_browser_created(tab: u32, browser: &Browser) {
             Some(x) => {
                 x.browser = Some(browser.clone());
                 x.xid = xid;
+                x.origin = x.window;
                 x.creating = false;
                 x.browser_id = Some(id);
                 x.sleeping = false;
@@ -853,6 +1154,8 @@ pub fn on_browser_created(tab: u32, browser: &Browser) {
             }
         }
         Some(true) => present(Some(tab)),
+        // A pane of the split shown now: shown with it.
+        Some(false) if views::shown_tabs().contains(&tab) => present(active_id()),
         Some(false) => park(tab),
     }
     emit_list();
@@ -951,7 +1254,7 @@ fn park(tab: u32) {
     hide_page(tab);
     for ms in [0, 100, 400] {
         crate::bridge::post_ui_delayed(ms, move || {
-            if views::shown_tab() != Some(tab) {
+            if !views::is_shown(tab) {
                 hide_page(tab);
             }
         });
@@ -965,6 +1268,11 @@ fn hide_page(tab: u32) {
         crate::xsurface::set_net_hidden(xid, true);
         crate::xsurface::unmap(xid);
     }
+}
+
+/// Where the first window goes at the start, when the last session had several windows.
+pub fn take_restore_main() -> Option<(Rect, bool)> {
+    with_tabs(|t| t.restore_main.take())
 }
 
 /// Rimba's window exists: the panels go in it, then the first page (or the new-tab state).
@@ -983,6 +1291,19 @@ pub fn on_main_window_created(window: Window) {
         None => show_empty(),
     }
     crate::window::first_page();
+    // The last session's other windows, then the one that had the keyboard.
+    let wins = with_tabs(|t| std::mem::take(&mut t.restore_wins));
+    let focused = with_tabs(|t| t.focused_win);
+    for (id, r, max) in wins {
+        crate::window::open_window(id, Some(r), max);
+    }
+    if focused != 0 {
+        crate::bridge::post_ui_delayed(1500, move || {
+            if let Some(w) = views::window_of(focused) {
+                w.activate();
+            }
+        });
+    }
 }
 
 pub fn on_main_window_destroyed() {
@@ -1043,6 +1364,24 @@ pub fn on_popup_browser_closed(browser_id: i32) {
 }
 
 fn after_browser_gone() {
+    // A hidden window that held only moved pages: when none is left, it closes for real.
+    let done: Vec<Window> = with_tabs(|t| {
+        let alive: Vec<u32> = t
+            .list
+            .iter()
+            .chain(t.favtabs.iter())
+            .filter(|x| x.browser.is_some() || x.creating)
+            .map(|x| x.origin)
+            .collect();
+        let (gone, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut t.zombies)
+            .into_iter()
+            .partition(|(id, _)| !alive.contains(id));
+        t.zombies = keep;
+        gone.into_iter().map(|(_, w)| w).collect()
+    });
+    for w in done {
+        w.close();
+    }
     let finished = with_tabs(|t| {
         t.alive = t.alive.saturating_sub(1);
         t.quitting && t.alive == 0
@@ -1056,9 +1395,20 @@ fn after_browser_gone() {
 fn finish_quit() {
     eprintln!("[tabs] last page closed: quitting");
     views::close_overlays();
-    match with_tabs(|t| t.window.clone()) {
-        Some(w) => w.close(),
-        None => quit_message_loop(),
+    let mut windows: Vec<Window> = views::window_ids()
+        .into_iter()
+        .filter_map(views::window_of)
+        .collect();
+    windows.extend(
+        with_tabs(|t| std::mem::take(&mut t.zombies))
+            .into_iter()
+            .map(|(_, w)| w),
+    );
+    if windows.is_empty() {
+        return quit_message_loop();
+    }
+    for w in windows {
+        w.close();
     }
 }
 
@@ -1162,24 +1512,58 @@ fn start_quit() {
 /// the card, mapped on top of the other pages (the panels stay above it), and the page shown
 /// before is unmapped. No top-level window is mapped, moved or hidden.
 fn present(id: Option<u32>) {
-    let old = views::shown_tab();
+    let old_shown = views::shown_tabs();
     let (xid, browser) = id
         .and_then(|i| with_tabs(|t| t.tab(i).map(|x| (x.xid, x.browser.clone()))))
         .unwrap_or((0, None));
-    let old_xid = old
-        .filter(|o| Some(*o) != id)
-        .and_then(|o| with_tabs(|t| t.tab(o).map(|x| x.xid)))
-        .unwrap_or(0);
+    // Split view: the other panes of the tab's split are shown with it (made first if they have
+    // no page yet; `on_browser_created` shows them once they do).
+    let split = id.and_then(|i| with_tabs(|t| t.split_of(i).cloned()));
+    let mut panes: Vec<(u32, u64)> = Vec::new();
+    if let (Some(n), Some(i)) = (&split, id) {
+        for p in n.tabs().into_iter().filter(|p| *p != i) {
+            let (pxid, make) = with_tabs(|t| match t.tab(p) {
+                Some(x) if x.browser.is_some() && !x.sleeping => (x.xid, None),
+                Some(x) if !x.creating && !x.sleeping => {
+                    x.creating = true;
+                    (0, Some(x.url.clone()))
+                }
+                _ => (0, None),
+            });
+            if let Some(url) = make {
+                create_page(&url, p, false);
+            }
+            panes.push((p, pxid));
+        }
+    }
+    views::set_split(split.filter(|_| xid != 0), panes.clone());
     views::forget_page_place();
     views::set_active(browser.as_ref(), xid, id.filter(|_| xid != 0));
+    let now_shown: Vec<u64> = std::iter::once(xid)
+        .chain(panes.iter().map(|p| p.1))
+        .filter(|x| *x != 0)
+        .collect();
+    for (p, pxid) in &panes {
+        if *pxid != 0 {
+            crate::xsurface::show_child(*pxid);
+        }
+        with_tabs(|t| {
+            if let Some(x) = t.tab(*p) {
+                x.last_shown = Instant::now();
+            }
+        });
+    }
     if xid != 0 {
         // `set_active` placed it (the layout); now on top of the other pages.
         crate::xsurface::show_child(xid);
         views::on_host_restack();
     }
-    if old_xid != 0 && old_xid != xid {
-        crate::xsurface::set_net_hidden(old_xid, true);
-        crate::xsurface::unmap(old_xid);
+    for o in old_shown {
+        let old_xid = with_tabs(|t| t.tab(o).map_or(0, |x| x.xid));
+        if old_xid != 0 && !now_shown.contains(&old_xid) {
+            crate::xsurface::set_net_hidden(old_xid, true);
+            crate::xsurface::unmap(old_xid);
+        }
     }
     with_tabs(|t| {
         let now = Instant::now();
@@ -1308,6 +1692,21 @@ fn create_page(url: &str, id: u32, show: bool) {
 /// Activate a tab. Its browser is created first if the tab was restored and never opened, or
 /// is sleeping.
 pub fn activate(id: u32) {
+    // A tab of another window: a favorite (one page, shown in whichever window opens it) comes
+    // into this one; another window's own tab is shown there, in its window.
+    let here = views::active_window();
+    if let Some((win, fav)) = with_tabs(|t| t.tab(id).map(|x| (x.window, x.fav.is_some()))) {
+        if win != here && views::window_ids().contains(&win) {
+            if fav {
+                adopt_tab(id, here);
+            } else {
+                if let Some(w) = views::window_of(win) {
+                    w.activate();
+                }
+                window_activated(win);
+            }
+        }
+    }
     let target = with_tabs(|t| {
         let tab = t.tab(id)?;
         Some((tab.browser.is_some(), tab.creating, tab.url.clone()))
@@ -1391,6 +1790,7 @@ fn check_sleepers() {
             .iter_mut()
             .filter(|x| {
                 Some(x.id) != active
+                    && !views::is_shown(x.id)
                     && x.browser.is_some()
                     && !x.sleeping
                     && !x.probing
@@ -1655,10 +2055,23 @@ fn close_tab(id: u32, close_browser: bool) {
             t.last_normal = None;
         }
         let was_active = t.active == Some(id);
+        // A pane of a split: the split goes on without it, and its next pane is shown.
+        let sibling = t
+            .split_of(id)
+            .and_then(|n| n.tabs().into_iter().find(|x| *x != id));
+        let in_split = t.unsplit(id);
         let next = if !was_active {
             t.active
+        } else if let Some(s) = sibling {
+            Some(s)
         } else if let Some(index) = index {
-            t.list.get(index).or_else(|| t.list.last()).map(|x| x.id)
+            // The next tab of the same window, else its last.
+            let win = tab.window;
+            t.list[index.min(t.list.len())..]
+                .iter()
+                .find(|x| x.window == win)
+                .or_else(|| t.list.iter().rev().find(|x| x.window == win))
+                .map(|x| x.id)
         } else {
             // A favorite goes back to the last normal tab, else the first one.
             t.last_normal
@@ -1669,14 +2082,50 @@ fn close_tab(id: u32, close_browser: bool) {
             t.active = None;
         }
         t.closing.remove(&id);
-        Some((tab, was_active, next))
+        Some((tab, was_active, next, in_split))
     });
-    let Some((tab, was_active, next)) = taken else {
+    let Some((tab, was_active, next, in_split)) = taken else {
         return;
     };
-    if was_active {
+    if in_split && !was_active {
+        // A pane closed beside the shown one: the split is drawn again without it.
+        if tab.xid != 0 {
+            crate::xsurface::unmap(tab.xid);
+        }
+        present(active_id());
+    }
+    // A window that is not the active one: its own active tab moves on.
+    with_tabs(|t| {
+        let win = tab.window;
+        let next_there = t.list.iter().find(|x| x.window == win).map(|x| x.id);
+        for w in t.wins.iter_mut().filter(|w| w.id == win) {
+            if w.active == Some(id) {
+                w.active = next_there;
+            }
+            if w.last_normal == Some(id) {
+                w.last_normal = None;
+            }
+        }
+    });
+    let empty_win = with_tabs(|t| {
+        !t.list.iter().any(|x| x.window == tab.window)
+            && t.favtabs.iter().all(|x| x.window != tab.window)
+    });
+    let several = views::window_ids().len() > 1;
+    let win_closing = with_tabs(|t| t.closing_wins.contains(&tab.window));
+    if win_closing {
+        // A window closing: when it has no tab left, it goes.
+        if empty_win {
+            retire_window(tab.window);
+        }
+        if tab.xid != 0 {
+            crate::xsurface::unmap(tab.xid);
+        }
+    } else if was_active {
         match next {
             Some(n) => activate(n),
+            // The last tab of one of several windows: that window closes (as other browsers do).
+            None if several && empty_win => close_window(tab.window),
             None => show_empty(),
         }
         // `present` no longer finds the closed tab: nothing of its page stays in the window, under
@@ -1687,6 +2136,446 @@ fn close_tab(id: u32, close_browser: bool) {
     }
     emit_list();
     mark_dirty();
+}
+
+// ------------------------------------------------------------------ several windows
+
+/// Window `id` became the one the person is in (its activation): the panels, the sidebar's list
+/// and the keyboard follow it.
+pub fn window_activated(id: u32) {
+    if with_tabs(|t| t.quitting) || !views::switch_window(id) {
+        return;
+    }
+    with_tabs(|t| {
+        let Some(k) = t.wins.iter().position(|w| w.id == id) else {
+            // A window this side has not met yet: nothing of its own.
+            let old = WinTabs {
+                id: t.win,
+                active: t.active.take(),
+                last_normal: t.last_normal.take(),
+            };
+            t.wins.push(old);
+            t.win = id;
+            return;
+        };
+        let w = t.wins.remove(k);
+        let old = WinTabs {
+            id: t.win,
+            active: t.active,
+            last_normal: t.last_normal,
+        };
+        t.wins.push(old);
+        t.win = w.id;
+        t.active = w.active;
+        t.last_normal = w.last_normal;
+    });
+    crate::hint::hide();
+    crate::page_menu::close();
+    crate::boxview::dismiss();
+    crate::settingsview::dismiss();
+    if views::with_ui(|ui| ui.cmd_open) {
+        crate::cmdbar::close(false);
+    }
+    if std::env::var_os("RIMBA_DEBUG").is_some() {
+        eprintln!("[window] window {id} active, its tab {:?}", active_id());
+    }
+    views::layout();
+    // Its active tab sleeping or never made: made now.
+    let shown = views::shown_tab();
+    match active_id() {
+        Some(a) if shown != Some(a) => activate(a),
+        None if shown.is_none() && with_tabs(|t| t.here().is_empty()) => show_empty(),
+        _ => {}
+    }
+    emit_list();
+    emit_active();
+    refocus();
+}
+
+/// CEF says window `id` became active. Chromium decides that from where the keyboard is, and a
+/// page moved into another window still counts, inside Chromium, as part of the window it was
+/// made in: the keyboard going into it would "activate" that one. The window manager knows
+/// which window the person is in; Rimba follows it, and CEF only when it agrees (or when the
+/// window manager names no window of Rimba's).
+pub fn on_cef_activation(id: u32) {
+    let wm = crate::platform::own_active_xid();
+    match (wm != 0).then(|| views::window_by_xid(wm)).flatten() {
+        Some(w) if w != id => {
+            if std::env::var_os("RIMBA_DEBUG").is_some() {
+                eprintln!(
+                    "[window] CEF says window {id}, the window manager says {w}: following it"
+                );
+            }
+            window_activated(w);
+            // The window manager's word may be a moment late.
+            follow_wm_active();
+        }
+        _ => window_activated(id),
+    }
+}
+
+/// Rimba switched windows on its own (one closed, a tab moved): the window manager may have given
+/// the keyboard to another of Rimba's windows without any activation change reaching it. Follow
+/// the window manager, a moment later.
+fn follow_wm_active() {
+    for ms in [150, 600] {
+        crate::bridge::post_ui_delayed(ms, || {
+            let xid = crate::platform::own_active_xid();
+            if let Some(id) = (xid != 0).then(|| views::window_by_xid(xid)).flatten() {
+                if std::env::var_os("RIMBA_DEBUG").is_some() && id != views::active_window() {
+                    eprintln!("[window] following the window manager to window {id}");
+                }
+                window_activated(id);
+            }
+        });
+    }
+}
+
+/// Open a new window: at `at` (screen pixels, top left), or where windows open; with tab `tab`
+/// moved into it, or the new-tab state. Returns its id.
+pub fn new_window(at: Option<(i32, i32)>, tab: Option<u32>) -> u32 {
+    let id = with_tabs(|t| {
+        t.next_win = t
+            .next_win
+            .max(t.win + 1)
+            .max(t.wins.iter().map(|w| w.id + 1).max().unwrap_or(0));
+        let id = t.next_win;
+        t.next_win += 1;
+        t.pending_win.insert(id, tab);
+        id
+    });
+    eprintln!(
+        "[window] opening window {id}{}",
+        tab.map_or(String::new(), |t| format!(" for tab {t}"))
+    );
+    crate::window::open_window(
+        id,
+        at.map(|(x, y)| Rect {
+            x,
+            y,
+            width: 0,
+            height: 0,
+        }),
+        false,
+    );
+    id
+}
+
+/// A window `new_window` asked for (or one of the last session's) exists: it becomes the active
+/// one, then gets its tab or the new-tab state.
+pub fn on_window_created(id: u32, window: Window) {
+    views::add_window(id, &window);
+    let pending = with_tabs(|t| t.pending_win.remove(&id));
+    // A window made for a tab (tear-out, Move to new window) is switched to by the move, with its
+    // tab already in it: switched to first, empty, it would show the new-tab command bar.
+    if !matches!(pending, Some(Some(_))) {
+        window_activated(id);
+    }
+    match pending {
+        Some(Some(tab)) => move_to_window(tab, id),
+        Some(None) => show_empty(),
+        // The last session's: its tabs are there already.
+        None => {
+            let first = with_tabs(|t| {
+                let here = t.here();
+                t.active
+                    .filter(|a| here.contains(a))
+                    .or(here.first().copied())
+            });
+            match first {
+                Some(a) => {
+                    with_tabs(|t| t.active = None);
+                    activate(a);
+                }
+                None => show_empty(),
+            }
+        }
+    }
+    follow_wm_active();
+    emit_list();
+    mark_dirty();
+}
+
+/// Move tab `tab` into window `win` (that window becomes the active one): its page goes with it,
+/// live (its X window changes parent; nothing reloads). The window it left shows its next tab, or
+/// closes when it has none left.
+pub fn move_to_window(tab: u32, win: u32) {
+    let Some(from) = with_tabs(|t| t.tab(tab).map(|x| x.window)) else {
+        return;
+    };
+    if from == win {
+        return activate(tab);
+    }
+    // Out of any split (a split is one window's).
+    if with_tabs(|t| t.split_of(tab).is_some()) {
+        unsplit(tab);
+    }
+    let was_shown = views::is_shown(tab) && views::active_window() == from;
+    let xid = with_tabs(|t| t.tab(tab).map_or(0, |x| x.xid));
+    // The window it leaves: its next tab (or nothing), before the page goes. Rimba's side only:
+    // asking the window manager to activate it would come back later as that window's
+    // activation, after the one the tab goes to.
+    if views::active_window() != from {
+        window_activated(from);
+    }
+    let next = with_tabs(|t| {
+        let here = t.here();
+        let i = here.iter().position(|x| *x == tab)?;
+        here.iter()
+            .skip(i + 1)
+            .chain(here[..i].iter().rev())
+            .find(|x| **x != tab)
+            .copied()
+    });
+    if was_shown || active_id() == Some(tab) {
+        match next {
+            Some(n) => activate(n),
+            None => present(None),
+        }
+    }
+    if xid != 0 {
+        crate::xsurface::set_net_hidden(xid, true);
+        crate::xsurface::unmap(xid);
+    }
+    let left_empty = with_tabs(|t| {
+        if let Some(x) = t.tab(tab) {
+            x.window = win;
+        }
+        // Moved to the end of the list: last in the window it joins.
+        if let Some(i) = t.index_of(tab) {
+            let x = t.list.remove(i);
+            t.list.push(x);
+        }
+        if t.last_normal == Some(tab) {
+            t.last_normal = None;
+        }
+        !t.list.iter().any(|x| x.window == from)
+    });
+    // Into the other window: its page window changes parent, then it is shown there.
+    let host = views::window_of(win).map_or(0, |w| w.window_handle());
+    if xid != 0 && host != 0 {
+        crate::xsurface::reparent_page(xid, host);
+        views::mark_moved(xid);
+    }
+    if let Some(w) = views::window_of(win) {
+        w.activate();
+    }
+    window_activated(win);
+    with_tabs(|t| t.active = None);
+    activate(tab);
+    if left_empty {
+        close_window(from);
+    }
+    follow_wm_active();
+    emit_list();
+    mark_dirty();
+}
+
+/// Tab `tab` (a favorite's page) comes into window `win` from the window it is in, which is not
+/// the active one: its page window changes parent, and the window it left shows its own tab when
+/// it is next activated.
+fn adopt_tab(tab: u32, win: u32) {
+    let Some((from, xid)) = with_tabs(|t| t.tab(tab).map(|x| (x.window, x.xid))) else {
+        return;
+    };
+    with_tabs(|t| {
+        let first = t.list.iter().find(|x| x.window == from).map(|x| x.id);
+        if let Some(w) = t.wins.iter_mut().find(|w| w.id == from) {
+            if w.active == Some(tab) {
+                w.active = w.last_normal.filter(|l| *l != tab).or(first);
+            }
+        }
+        if let Some(x) = t.tab(tab) {
+            x.window = win;
+        }
+    });
+    views::release_tab(tab);
+    let host = views::window_of(win).map_or(0, |w| w.window_handle());
+    if xid != 0 && host != 0 {
+        crate::xsurface::set_net_hidden(xid, true);
+        crate::xsurface::unmap(xid);
+        crate::xsurface::reparent_page(xid, host);
+        views::mark_moved(xid);
+    }
+}
+
+/// Close window `id` (one of several): its tabs close (reopenable with Ctrl+Shift+T) and the
+/// window goes once they have. The last window quits instead, as it always has.
+pub fn close_window(id: u32) {
+    if views::window_ids().len() <= 1 {
+        return quit();
+    }
+    if !with_tabs(|t| t.closing_wins.insert(id)) {
+        return;
+    }
+    eprintln!("[window] closing window {id}");
+    // Another window becomes the active one first, so the panels leave this one.
+    if views::active_window() == id {
+        if let Some(other) = views::window_ids().into_iter().find(|w| *w != id) {
+            if let Some(w) = views::window_of(other) {
+                w.activate();
+            }
+            window_activated(other);
+        }
+    }
+    let mine: Vec<u32> = with_tabs(|t| {
+        t.list
+            .iter()
+            .chain(t.favtabs.iter())
+            .filter(|x| x.window == id)
+            .map(|x| x.id)
+            .collect()
+    });
+    with_tabs(|t| {
+        t.splits
+            .retain(|n| !n.tabs().iter().any(|x| mine.contains(x)))
+    });
+    if mine.is_empty() {
+        retire_window(id);
+        return;
+    }
+    for tab in mine {
+        close_tab(tab, true);
+    }
+}
+
+/// Window `id`, empty, goes: closed, or only hidden while pages that were moved out of it are
+/// open (CEF would close them with it), and closed once they are (`after_browser_gone`).
+fn retire_window(id: u32) {
+    let Some(w) = views::window_of(id) else {
+        return;
+    };
+    let holds = with_tabs(|t| {
+        t.list
+            .iter()
+            .chain(t.favtabs.iter())
+            .any(|x| x.origin == id && x.window != id && (x.browser.is_some() || x.creating))
+    });
+    if !holds {
+        w.close();
+        return;
+    }
+    eprintln!("[window] window {id} hidden: pages moved out of it are still open");
+    if views::active_window() == id {
+        if let Some(other) = views::window_ids().into_iter().find(|x| *x != id) {
+            window_activated(other);
+        }
+    }
+    w.hide();
+    with_tabs(|t| t.zombies.push((id, w.clone())));
+    forget_window(id);
+}
+
+/// What Rimba keeps about window `id` goes (it closed, or is hidden for good).
+fn forget_window(id: u32) {
+    views::remove_window(id);
+    follow_wm_active();
+    with_tabs(|t| {
+        t.closing_wins.remove(&id);
+        t.wins.retain(|w| w.id != id);
+        let win = t.win;
+        for x in t
+            .list
+            .iter_mut()
+            .chain(t.favtabs.iter_mut())
+            .filter(|x| x.window == id)
+        {
+            x.window = win;
+        }
+    });
+    emit_list();
+    mark_dirty();
+}
+
+/// Window `id` is gone. The first window and the others alike: Rimba quits when none is left.
+pub fn on_window_destroyed(id: u32) {
+    // A hidden one (`retire_window`) closing at last: nothing else to do.
+    if with_tabs(|t| {
+        let had = t.zombies.iter().any(|z| z.0 == id);
+        t.zombies.retain(|z| z.0 != id);
+        had
+    }) || (!views::window_ids().contains(&id)
+        && !views::window_ids().is_empty()
+        && with_tabs(|t| !t.quitting))
+    {
+        return;
+    }
+    let last = views::window_ids().len() <= 1;
+    if last {
+        return on_main_window_destroyed();
+    }
+    if views::active_window() == id {
+        if let Some(other) = views::window_ids().into_iter().find(|w| *w != id) {
+            window_activated(other);
+        }
+    }
+    views::remove_window(id);
+    follow_wm_active();
+    with_tabs(|t| {
+        t.closing_wins.remove(&id);
+        t.wins.retain(|w| w.id != id);
+        // Anything still said to be in it (a favorite's page) joins the active window.
+        let win = t.win;
+        for x in t
+            .list
+            .iter_mut()
+            .chain(t.favtabs.iter_mut())
+            .filter(|x| x.window == id)
+        {
+            x.window = win;
+        }
+        if t.window
+            .as_ref()
+            .is_some_and(|w| views::window_by_xid(w.window_handle()).is_none())
+        {
+            t.window = views::window_of(win);
+        }
+    });
+    eprintln!("[window] window {id} closed");
+    emit_list();
+    mark_dirty();
+}
+
+/// The window manager asked window `id` to close (its close button, Alt+F4). One of several
+/// closes alone; the last one quits. True when it may close now.
+pub fn on_window_close_request_for(id: u32) -> bool {
+    let quitting = with_tabs(|t| t.quitting);
+    if quitting || views::window_ids().len() <= 1 {
+        return on_window_close_request();
+    }
+    if with_tabs(|t| t.zombies.iter().any(|z| z.0 == id)) {
+        return true;
+    }
+    let has_tabs = with_tabs(|t| {
+        t.list
+            .iter()
+            .chain(t.favtabs.iter())
+            .any(|x| x.window == id)
+    });
+    if !has_tabs {
+        let holds = with_tabs(|t| {
+            t.list
+                .iter()
+                .chain(t.favtabs.iter())
+                .any(|x| x.origin == id && x.browser.is_some())
+        });
+        if holds {
+            retire_window(id);
+            return false;
+        }
+        return true;
+    }
+    close_window(id);
+    false
+}
+
+/// Tab `tab` was dropped at screen `x`, `y` outside every Rimba window: it opens alone in a new
+/// window there.
+pub fn tear_out(tab: u32, x: i32, y: i32) {
+    if normal_tab(tab).is_none() {
+        return;
+    }
+    new_window(Some((x, y)), Some(tab));
 }
 
 /// The new-tab state: no page in the window, the command bar open and ready to type.
@@ -1714,11 +2603,23 @@ pub fn reopen_closed() {
 }
 
 pub fn move_to(id: u32, to: usize) {
+    // A pane's tab dragged back into the list leaves its split.
+    if with_tabs(|t| t.split_of(id).is_some()) {
+        unsplit(id);
+    }
     let moved = with_tabs(|t| {
         let from = t.index_of(id)?;
         let tab = t.list.remove(from);
-        let to = to.min(t.list.len());
-        t.list.insert(to, tab);
+        // `to` is a place among this window's tabs: before the one there now, or after its last.
+        let here = t.here();
+        let at = match here.get(to) {
+            Some(before) => t.index_of(*before).unwrap_or(t.list.len()),
+            None => here
+                .last()
+                .and_then(|l| t.index_of(*l))
+                .map_or(t.list.len(), |i| i + 1),
+        };
+        t.list.insert(at.min(t.list.len()), tab);
         Some(())
     });
     if moved.is_some() {
@@ -1727,19 +2628,157 @@ pub fn move_to(id: u32, to: usize) {
     }
 }
 
+// ------------------------------------------------------------------ split view
+
+/// Keep a split's tabs next to each other in the list, in its order, where its first tab is, so
+/// the sidebar can draw them as one block.
+fn gather(t: &mut Tabs, n: &crate::split::Node) {
+    let ids = n.tabs();
+    let Some(at) = ids.iter().filter_map(|i| t.index_of(*i)).min() else {
+        return;
+    };
+    let mut taken: Vec<Tab> = Vec::new();
+    for i in &ids {
+        if let Some(k) = t.index_of(*i) {
+            taken.push(t.list.remove(k));
+        }
+    }
+    let at = at.min(t.list.len());
+    for (k, tab) in taken.into_iter().enumerate() {
+        t.list.insert(at + k, tab);
+    }
+}
+
+/// A tab dropped on the `edge` of the shown pane `target` (split view): it joins the split there
+/// (leaving any split it was in), and becomes the active pane. False when that cannot be: a
+/// favorite, the same tab, or a full split.
+pub fn split_with(target: u32, edge: crate::split::Edge, tab: u32) -> bool {
+    if target == tab {
+        return false;
+    }
+    let done = with_tabs(|t| {
+        if t.index_of(tab).is_none() || t.index_of(target).is_none() {
+            return false;
+        }
+        let same = t.split_of(target).is_some_and(|n| n.contains(tab));
+        let mut node = t
+            .split_of(target)
+            .cloned()
+            .unwrap_or(crate::split::Node::Tab(target));
+        if same {
+            // Moved within its own split: out, then in at its new place.
+            match node.remove(tab) {
+                Some(n) => node = n,
+                None => return false,
+            }
+        } else if node.tabs().len() >= crate::split::MAX_PANES {
+            return false;
+        }
+        if !node.insert(target, edge, tab) {
+            return false;
+        }
+        if !same {
+            t.unsplit(tab);
+        }
+        t.splits.retain(|n| !n.contains(target));
+        gather(t, &node);
+        t.splits.push(node);
+        true
+    });
+    if done {
+        activate_or_present(tab);
+        emit_list();
+        mark_dirty();
+    }
+    done
+}
+
+/// A tab dropped in the middle of the shown pane `target`: it takes that pane's place, and the
+/// tab that was there leaves the split.
+pub fn replace_pane(target: u32, tab: u32) -> bool {
+    if target == tab {
+        return false;
+    }
+    let done = with_tabs(|t| {
+        if t.index_of(tab).is_none() || t.split_of(tab).is_some() {
+            return false;
+        }
+        let Some(i) = t.splits.iter().position(|n| n.contains(target)) else {
+            return false;
+        };
+        let mut node = t.splits[i].clone();
+        if !node.replace(target, tab) {
+            return false;
+        }
+        t.splits[i] = node.clone();
+        gather(t, &node);
+        true
+    });
+    if done {
+        activate_or_present(tab);
+        emit_list();
+        mark_dirty();
+    }
+    done
+}
+
+/// Show `tab` (with its split), whether or not it is the active tab already.
+fn activate_or_present(tab: u32) {
+    if active_id() == Some(tab) && views::shown_tab() == Some(tab) {
+        present(Some(tab));
+    } else {
+        activate(tab);
+    }
+}
+
+/// "Unsplit": tab `tab` leaves its split and the rest stays split (or one page when one is left).
+pub fn unsplit(tab: u32) {
+    let shown = views::is_shown(tab);
+    let changed = with_tabs(|t| t.unsplit(tab));
+    if !changed {
+        return;
+    }
+    if shown {
+        present(active_id());
+    }
+    emit_list();
+    mark_dirty();
+}
+
+/// The tabs of the split `tab` is in (empty when none).
+pub fn split_tabs(tab: u32) -> Vec<u32> {
+    with_tabs(|t| t.split_of(tab).map(|n| n.tabs()).unwrap_or_default())
+}
+
+/// A divider of the shown split was dragged: the share of the split at `path` is now `frac`.
+pub fn set_split_frac(path: &[u8], frac: f32) {
+    let Some(tab) = active_id() else { return };
+    let node = with_tabs(|t| {
+        let n = t.splits.iter_mut().find(|n| n.contains(tab))?;
+        n.set_frac(path, frac).then(|| n.clone())
+    });
+    if let Some(n) = node {
+        let panes = views::with_ui(|ui| ui.panes.clone());
+        views::set_split(Some(n), panes);
+        views::place_page();
+        mark_dirty();
+    }
+}
+
 fn neighbour(step: isize) {
     let target = with_tabs(|t| {
-        let n = t.list.len() as isize;
+        let here = t.here();
+        let n = here.len() as isize;
         if n == 0 {
             return None;
         }
         // With no normal tab shown (a favorite, or none) the position is "before the first tab".
-        let idx = match t.active.and_then(|a| t.index_of(a)) {
+        let idx = match t.active.and_then(|a| here.iter().position(|x| *x == a)) {
             Some(i) => (i as isize + step).rem_euclid(n),
             None if step > 0 => 0,
             None => n - 1,
         };
-        Some(t.list[idx as usize].id)
+        Some(here[idx as usize])
     });
     if let Some(id) = target {
         activate(id);
@@ -1748,10 +2787,11 @@ fn neighbour(step: isize) {
 
 fn nth(n: usize) {
     let id = with_tabs(|t| {
+        let here = t.here();
         if n == usize::MAX {
-            t.list.last().map(|x| x.id)
+            here.last().copied()
         } else {
-            t.list.get(n).map(|x| x.id)
+            here.get(n).copied()
         }
     });
     if let Some(id) = id {
@@ -1762,9 +2802,10 @@ fn nth(n: usize) {
 fn move_active(step: isize) {
     let target = with_tabs(|t| {
         let id = t.active?;
-        let i = t.index_of(id)? as isize;
+        let here = t.here();
+        let i = here.iter().position(|x| *x == id)? as isize;
         let to = i + step;
-        (to >= 0 && to < t.list.len() as isize).then_some((id, to as usize))
+        (to >= 0 && to < here.len() as isize).then_some((id, to as usize))
     });
     if let Some((id, to)) = target {
         move_to(id, to);
@@ -1776,6 +2817,7 @@ fn move_active(step: isize) {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
     NewTab,
+    NewWindow,
     CloseTab,
     Reopen,
     Next,
@@ -1823,6 +2865,9 @@ pub fn dispatch(action: Action) {
 pub fn run(action: Action) {
     match action {
         Action::NewTab => crate::cmdbar::open(crate::cmdbar::Mode::New),
+        Action::NewWindow => {
+            new_window(None, None);
+        }
         Action::CloseTab => {
             if let Some(id) = active_id() {
                 close(id);
@@ -1856,6 +2901,7 @@ const ALT: u32 = 1 << 3;
 pub fn shortcut_table() -> Vec<(Action, i32, bool, bool, bool)> {
     let mut v = vec![
         (Action::NewTab, 0x54, false, true, false),
+        (Action::NewWindow, 0x4E, false, true, false),
         (Action::CloseTab, 0x57, false, true, false),
         (Action::Reopen, 0x54, true, true, false),
         (Action::Next, 0x09, false, true, false),
@@ -1988,8 +3034,133 @@ pub fn fetch_favicon(tab: u32, browser: &mut Browser, urls: &mut CefStringList) 
 #[cfg(test)]
 mod tests {
     use super::{
-        CloseRequest, OpenLimiter, Tabs, base64, classify_close, counts_as_visit, linkable,
+        CloseRequest, OpenLimiter, Tabs, base64, classify_close, counts_as_visit, decode_splits,
+        encode_splits, encode_tab_windows, linkable, restore_windows,
     };
+
+    fn tabs_of(urls: &[&str]) -> (Tabs, Vec<u32>) {
+        let mut t = Tabs::default();
+        let ids = urls.iter().map(|u| t.new_tab(u)).collect();
+        (t, ids)
+    }
+
+    #[test]
+    fn splits_are_saved_by_position_and_come_back_with_new_ids() {
+        use crate::split::{Edge, Node};
+        // A blank tab is not saved, so positions skip it.
+        let (mut t, ids) = tabs_of(&[
+            "https://a.test/",
+            "about:blank",
+            "https://b.test/",
+            "https://c.test/",
+        ]);
+        let mut n = Node::Tab(ids[3]);
+        assert!(n.insert(ids[3], Edge::Left, ids[0]));
+        t.splits.push(n);
+        let text = encode_splits(&t);
+        assert_eq!(text, "R0.500(0,2)");
+        // Restored as other ids: positions 0..3 are tabs 41, 42, 43.
+        let back = decode_splits(&text, &[41, 42, 43]);
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].tabs(), vec![41, 43]);
+        // A position past the list, or a tab in two splits, is dropped.
+        assert!(decode_splits("R0.5(0,7)", &[1, 2]).is_empty());
+        assert_eq!(decode_splits("R0.5(0,1)\nC0.5(1,2)", &[1, 2, 3]).len(), 1);
+    }
+
+    #[test]
+    fn windows_come_back_and_an_old_profile_is_one_window() {
+        let (mut t, ids) = tabs_of(&["https://a.test/", "https://b.test/", "https://c.test/"]);
+        t.list[2].window = 1;
+        assert_eq!(encode_tab_windows(&t), "0,0,1");
+        // Read back into a fresh session.
+        let (mut r, rids) = tabs_of(&["https://a.test/", "https://b.test/", "https://c.test/"]);
+        r.active = Some(rids[2]);
+        restore_windows(
+            &mut r,
+            "0,0,1",
+            "focused 1\n0 0 0 900 700 0 0\n1 700 120 700 600 0 2",
+            &rids,
+        );
+        assert_eq!(
+            r.list.iter().map(|x| x.window).collect::<Vec<_>>(),
+            vec![0, 0, 1]
+        );
+        assert_eq!(r.restore_wins.len(), 1);
+        assert_eq!(r.restore_wins[0].0, 1);
+        assert_eq!(
+            (r.restore_wins[0].1.x, r.restore_wins[0].1.width),
+            (700, 700)
+        );
+        assert_eq!(r.focused_win, 1);
+        // The first window's active tab is one of its own.
+        assert!(r.active.is_some_and(|a| a != rids[2]));
+        // The second window remembers its active tab.
+        assert_eq!(r.wins[0].active, Some(rids[2]));
+        // An old profile (no windows saved), or one that does not match, stays one window.
+        let (mut o, oids) = tabs_of(&["https://a.test/", "https://b.test/"]);
+        restore_windows(&mut o, "", "", &oids);
+        assert!(o.list.iter().all(|x| x.window == 0) && o.restore_wins.is_empty());
+        restore_windows(&mut o, "0,1,1", "1 0 0 10 10 0 0", &oids);
+        assert!(o.list.iter().all(|x| x.window == 0) && o.restore_wins.is_empty());
+        let _ = ids;
+    }
+
+    #[test]
+    fn a_session_whose_first_window_closed_comes_back_in_the_first_window() {
+        // Window 0 closed (or its last tab torn out) before the quit: every tab is in window 2.
+        let (mut r, rids) = tabs_of(&["https://a.test/", "https://b.test/", "https://c.test/"]);
+        r.active = Some(rids[1]);
+        restore_windows(
+            &mut r,
+            "2,2,3",
+            "focused 2\n2 100 50 900 700 0 1\n3 700 120 700 600 0 2",
+            &rids,
+        );
+        // Window 2 becomes the first window (no empty window at the start), window 3 stays.
+        assert_eq!(
+            r.list.iter().map(|x| x.window).collect::<Vec<_>>(),
+            vec![0, 0, 3]
+        );
+        assert_eq!(r.active, Some(rids[1]));
+        assert_eq!(
+            r.restore_wins.iter().map(|w| w.0).collect::<Vec<_>>(),
+            vec![3]
+        );
+        assert_eq!(r.focused_win, 0);
+        // It opens where window 2 was.
+        assert_eq!(
+            r.restore_main.as_ref().map(|m| (m.0.x, m.0.y, m.0.width)),
+            Some((100, 50, 900))
+        );
+    }
+
+    #[test]
+    fn the_first_window_keeps_its_place_and_tab_with_others() {
+        let (mut r, rids) = tabs_of(&["https://a.test/", "https://b.test/", "https://c.test/"]);
+        // Saved while window 1 had the keyboard: the active row is c, window 1's.
+        r.active = Some(rids[2]);
+        restore_windows(
+            &mut r,
+            "0,0,1",
+            "focused 1\n0 20 20 900 700 0 1\n1 700 120 700 600 0 2",
+            &rids,
+        );
+        // Window 0's own active tab (b, position 1), not its first.
+        assert_eq!(r.active, Some(rids[1]));
+        assert_eq!(
+            r.restore_main.as_ref().map(|m| (m.0.x, m.0.width)),
+            Some((20, 900))
+        );
+        // One window only: the first window opens as it always has (no saved place).
+        let (mut o, oids) = tabs_of(&["https://a.test/"]);
+        restore_windows(&mut o, "0", "focused 0\n0 20 20 900 700 0 0", &oids);
+        assert!(o.restore_main.is_none());
+        // A fresh profile: nothing saved, no tabs.
+        let mut f = Tabs::default();
+        restore_windows(&mut f, "", "", &[]);
+        assert!(f.restore_wins.is_empty() && f.restore_main.is_none());
+    }
 
     const LINK: u32 = 0;
     const EXPLICIT: u32 = 1;

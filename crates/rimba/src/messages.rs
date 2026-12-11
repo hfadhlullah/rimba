@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! nav.back | nav.forward | nav.reload | nav.stop | nav.go?url=
-//! tab.new | tab.open?url= | tab.close?id= | tab.activate?id= | tab.move?id=&to= | tab.reopen
+//! tab.new | tab.open?url= | tab.close?id= | tab.activate?id= | tab.move?id=&to= | tab.unsplit?id= | tab.window?id= | window.new | tab.reopen
 //! cmd.open?mode=new|here | cmd.query?q=&seq= | cmd.go?url=&mode=new|here&typed=0|1 | cmd.history?url=&mode=new|here
 //! cmd.tab?id= | cmd.fav?id= | cmd.action?name=reopen|pin|find|zoom-in|zoom-out|zoom-reset|favorite|save|box
 //! cmd.close?back=0|1 | cmd.size?h= | cmd.ready
@@ -94,6 +94,16 @@ pub struct TabInfo {
 pub struct TabsList {
     pub active: Option<u32>,
     pub tabs: Vec<TabInfo>,
+    /// Split view: the tabs shown together, adjacent in `tabs` (split.rs).
+    pub groups: Vec<TabGroup>,
+}
+
+/// One split in `tabs.list`: its tabs in list order, and how it is laid out.
+#[derive(Serialize, TS)]
+pub struct TabGroup {
+    pub tabs: Vec<u32>,
+    /// `row` (side by side), `column` (stacked) or `mixed` (three panes, both ways).
+    pub layout: String,
 }
 
 /// One favorite in `favs.list`.
@@ -349,6 +359,13 @@ pub struct FlyerShow {
     pub src: String,
 }
 
+/// `flyer.note`: a word on the dragged tab's chip about where it would go ("New window" outside
+/// every Rimba window), or empty for none.
+#[derive(Serialize, TS)]
+pub struct FlyerNote {
+    pub text: String,
+}
+
 /// `tabs.target`: a Box card dragged from the Box is over the sidebar's tab list (`on`).
 #[derive(Serialize, TS)]
 pub struct TabsTarget {
@@ -481,6 +498,7 @@ const EVENTS: &[(&str, &str)] = &[
     ("drop.caught", "Empty"),
     ("drop.target", "DropTarget"),
     ("flyer.show", "FlyerShow"),
+    ("flyer.note", "FlyerNote"),
     ("flyer.hide", "Empty"),
     ("tabs.target", "TabsTarget"),
     ("drag.cancel", "Empty"),
@@ -522,6 +540,7 @@ pub fn typescript() -> String {
         PageLoading::decl(),
         TabInfo::decl(),
         TabsList::decl(),
+        TabGroup::decl(),
         FavInfo::decl(),
         FavsList::decl(),
         ToastShow::decl(),
@@ -529,6 +548,7 @@ pub fn typescript() -> String {
         DropOver::decl(),
         DropTarget::decl(),
         FlyerShow::decl(),
+        FlyerNote::decl(),
         TabsTarget::decl(),
         BoxItemInfo::decl(),
         BoxChanged::decl(),

@@ -324,6 +324,19 @@ fn dispatch(cmd: &str, query: &str) {
                 crate::tabs::move_to(id, to);
             }
         }
+        "tab.window" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::tabs::new_window(None, Some(id));
+            }
+        }
+        "window.new" => {
+            crate::tabs::new_window(None, None);
+        }
+        "tab.unsplit" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::tabs::unsplit(id);
+            }
+        }
         "tab.reopen" => crate::tabs::reopen_closed(),
         "cmd.open" => crate::cmdbar::open(mode_of(query)),
         "cmd.query" => crate::cmdbar::query(

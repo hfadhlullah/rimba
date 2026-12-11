@@ -26,7 +26,17 @@ favicon: string, loading: boolean,
  */
 loaded: boolean, };
 
-export type TabsList = { active: number | null, tabs: Array<TabInfo>, };
+export type TabsList = { active: number | null, tabs: Array<TabInfo>, 
+/**
+ * Split view: the tabs shown together, adjacent in `tabs` (split.rs).
+ */
+groups: Array<TabGroup>, };
+
+export type TabGroup = { tabs: Array<number>, 
+/**
+ * `row` (side by side), `column` (stacked) or `mixed` (three panes, both ways).
+ */
+layout: string, };
 
 export type FavInfo = { id: number, title: string, url: string, 
 /**
@@ -53,6 +63,8 @@ export type DropOver = { on: boolean, };
 export type DropTarget = { name: string, };
 
 export type FlyerShow = { kind: string, title: string, src: string, };
+
+export type FlyerNote = { text: string, };
 
 export type TabsTarget = { on: boolean, over: boolean, 
 /**
@@ -242,6 +254,7 @@ export interface Events {
   'drop.caught': Empty;
   'drop.target': DropTarget;
   'flyer.show': FlyerShow;
+  'flyer.note': FlyerNote;
   'flyer.hide': Empty;
   'tabs.target': TabsTarget;
   'drag.cancel': Empty;

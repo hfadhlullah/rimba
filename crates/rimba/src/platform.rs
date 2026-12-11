@@ -538,14 +538,23 @@ mod edges {
 
     /// 0 none is active, 1 a window of this process, 2 another application's window.
     fn active_state() -> u8 {
-        let Ok(xlib) = Xlib::open() else { return 0 };
+        active_window().0
+    }
+
+    /// `active_state`, and the active window's X id.
+    pub fn active_window() -> (u8, u64) {
+        let Ok(xlib) = Xlib::open() else {
+            return (0, 0);
+        };
         if open_conn(&xlib).is_none() {
-            return 0;
+            return (0, 0);
         }
         let _kick = Kick;
-        let Ok(guard) = CONN.lock() else { return 0 };
+        let Ok(guard) = CONN.lock() else {
+            return (0, 0);
+        };
         let Some(conn) = guard.as_ref() else {
-            return 0;
+            return (0, 0);
         };
         let display = conn.display as *mut XDisplay;
         unsafe {
@@ -572,15 +581,63 @@ mod edges {
             };
             let Some(active) = prop(root, atom("_NET_ACTIVE_WINDOW"), x11_dl::xlib::XA_WINDOW)
             else {
-                return 0;
+                return (0, 0);
             };
             if active == 0 {
-                return 0;
+                return (0, 0);
             }
             match prop(active, atom("_NET_WM_PID"), x11_dl::xlib::XA_CARDINAL) {
-                Some(pid) if pid as u32 == std::process::id() => 1,
-                _ => 2,
+                Some(pid) if pid as u32 == std::process::id() => (1, active),
+                _ => (2, active),
             }
+        }
+    }
+
+    /// The window manager's managed windows, bottom to top (`_NET_CLIENT_LIST_STACKING`).
+    pub fn stacking() -> Vec<u64> {
+        let Ok(xlib) = Xlib::open() else {
+            return Vec::new();
+        };
+        if open_conn(&xlib).is_none() {
+            return Vec::new();
+        }
+        let _kick = Kick;
+        let Ok(guard) = CONN.lock() else {
+            return Vec::new();
+        };
+        let Some(conn) = guard.as_ref() else {
+            return Vec::new();
+        };
+        let display = conn.display as *mut XDisplay;
+        unsafe {
+            let root = (xlib.XDefaultRootWindow)(display);
+            let c = std::ffi::CString::new("_NET_CLIENT_LIST_STACKING").unwrap();
+            let name = (xlib.XInternAtom)(display, c.as_ptr(), 0);
+            let (mut k, mut f, mut n, mut left) = (0u64, 0, 0u64, 0u64);
+            let mut data: *mut u8 = std::ptr::null_mut();
+            let rc = (xlib.XGetWindowProperty)(
+                display,
+                root,
+                name,
+                0,
+                4096,
+                0,
+                x11_dl::xlib::XA_WINDOW,
+                &mut k,
+                &mut f,
+                &mut n,
+                &mut left,
+                &mut data,
+            );
+            let out = if rc == 0 && !data.is_null() && f == 32 {
+                std::slice::from_raw_parts(data as *const u64, n as usize).to_vec()
+            } else {
+                Vec::new()
+            };
+            if !data.is_null() {
+                (xlib.XFree)(data as *mut _);
+            }
+            out
         }
     }
 
@@ -973,6 +1030,31 @@ pub fn is_mapped(_window: &Window) -> bool {
 #[cfg(target_os = "linux")]
 pub fn foreign_active() -> bool {
     edges::foreign_active()
+}
+
+/// The window manager's windows, bottom to top.
+#[cfg(target_os = "linux")]
+pub fn stacking() -> Vec<u64> {
+    edges::stacking()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn stacking() -> Vec<u64> {
+    Vec::new()
+}
+
+/// The X id of the active window when it is one of Rimba's (0 otherwise).
+#[cfg(target_os = "linux")]
+pub fn own_active_xid() -> u64 {
+    match edges::active_window() {
+        (1, x) => x,
+        _ => 0,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn own_active_xid() -> u64 {
+    0
 }
 
 #[cfg(not(target_os = "linux"))]

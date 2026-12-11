@@ -1,0 +1,14 @@
+<!doctype html>
+<!-- A page for the split view checks (g90): one flat colour from ?c=rrggbb, its name in the title,
+     a text field that keeps what is typed, and a counter that shows the page stays live. -->
+<meta charset="utf-8">
+<title>split</title>
+<style>html,body{margin:0;height:100%}body{display:grid;place-items:center;font:16px sans-serif}input{width:160px}</style>
+<input id="t" autocomplete="off">
+<script>
+  const q = new URLSearchParams(location.search);
+  document.body.style.background = '#' + (q.get('c') || 'ffffff');
+  document.title = 'split ' + (q.get('name') || '');
+  window.ticks = 0;
+  setInterval(() => window.ticks++, 100);
+</script>

@@ -10,6 +10,7 @@
   let kind = $state('tab');
   let title = $state('');
   let src = $state('');
+  let note = $state(''); // "New window" while a tab is outside every Rimba window
 
   // Drawn off-screen into a window of Rimba's own (`?osr`): rounded and anti-aliased, with the
   // lifted item's shadow when a compositor runs (Rust sets `glass` and the margins --pm-*).
@@ -20,8 +21,13 @@
       kind = d.kind;
       title = d.title;
       src = d.src;
+      note = '';
     });
-    return off;
+    const offNote = on('flyer.note', (d) => (note = d.text));
+    return () => {
+      off();
+      offNote();
+    };
   });
 </script>
 
@@ -31,6 +37,7 @@
   {:else if kind === 'tab'}
     {#if src}<img class="ic" {src} alt="" width="16" height="16" />{:else}<span class="ic ic--g"><Globe size={16} strokeWidth={1.8} /></span>{/if}
     <span class="t">{title || 'New tab'}</span>
+    {#if note}<span class="note">{note}</span>{/if}
   {:else}
     <span class="ic ic--g"><Link size={16} strokeWidth={1.8} /></span>
     <span class="t">{title}</span>
@@ -60,4 +67,6 @@
   .ic { flex: 0 0 16px; width: 16px; height: 16px; border-radius: 3px; object-fit: contain; }
   .ic--g { display: grid; place-items: center; color: var(--ink-3); }
   .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Tear-out: where the tab will go, in the accent's ink (DESIGN.md "Split view and windows"). */
+  .note { flex: none; font-size: 12px; line-height: 20px; padding-inline: 8px; border-radius: var(--r-pill); background: var(--moss-tint); color: var(--moss-ink); }
 </style>

@@ -24,6 +24,8 @@ mod panel;
 mod platform;
 mod scheme;
 mod settingsview;
+mod split;
+mod splitview;
 mod tabs;
 mod toast;
 mod vault_server;
