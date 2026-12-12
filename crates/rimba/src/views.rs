@@ -2564,6 +2564,10 @@ wrap_load_handler! {
                 }
                 f.execute_java_script(Some(&CefString::from(crate::drop::DRAG_SCRIPT)), None, 0);
                 f.execute_java_script(Some(&CefString::from(crate::tabs::AUDIO_SCRIPT)), None, 0);
+                // YouTube's ads (youtube_ads.rs): in its pages and its embeds in other sites.
+                if let Some(js) = crate::youtube_ads::script_for(&CefString::from(&f.url()).to_string()) {
+                    f.execute_java_script(Some(&CefString::from(js)), None, 0);
+                }
                 if f.is_main() == 1 {
                     let url = CefString::from(&f.url()).to_string();
                     if let Some(js) = cosmetic_script(self.tab, &url) {
@@ -2820,6 +2824,7 @@ wrap_life_span_handler! {
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             if let Some(b) = browser {
+                crate::youtube_ads::forget(b.identifier());
                 crate::tabs::on_browser_closed(self.tab, b.identifier());
             }
         }

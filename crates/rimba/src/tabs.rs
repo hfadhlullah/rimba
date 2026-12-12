@@ -811,6 +811,17 @@ pub fn fav_states() -> Vec<(u32, bool, bool)> {
     })
 }
 
+/// Every tab's browser (favorites' too), for a change that reaches all pages.
+pub fn all_browsers() -> Vec<Browser> {
+    with_tabs(|t| {
+        t.list
+            .iter()
+            .chain(t.favtabs.iter())
+            .filter_map(|x| x.browser.clone())
+            .collect()
+    })
+}
+
 pub fn with_tab_browser(id: u32, f: impl FnOnce(&mut Browser)) {
     let browser = with_tabs(|t| t.tab(id).and_then(|x| x.browser.clone()));
     if let Some(mut b) = browser {
@@ -1206,6 +1217,7 @@ pub fn on_browser_created(tab: u32, browser: &Browser) {
                 x.browser_id = Some(id);
                 x.sleeping = false;
                 x.audible.clear();
+                crate::youtube_ads::attach(browser);
                 if x.muted {
                     if let Some(h) = browser.host() {
                         h.set_audio_muted(1);

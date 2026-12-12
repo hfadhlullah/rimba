@@ -448,6 +448,9 @@ pub fn set(key: &str, value: &str) {
         }
     }
     eprintln!("[settings] {key}={value}");
+    if key == "adblock" {
+        crate::youtube_ads::refresh();
+    }
     if key.starts_with("list_") {
         views::rebuild_blocker();
     }
@@ -503,6 +506,7 @@ pub fn allow_add(host: &str) {
     }
     eprintln!("[settings] allow {h}");
     emit_all();
+    crate::youtube_ads::refresh();
 }
 
 pub fn allow_remove(host: &str) {
@@ -513,6 +517,7 @@ pub fn allow_remove(host: &str) {
     STATE.lock().unwrap().allow.retain(|a| *a != h);
     eprintln!("[settings] unallow {h}");
     emit_all();
+    crate::youtube_ads::refresh();
 }
 
 // ------------------------------------------------------------------ the window

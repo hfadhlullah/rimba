@@ -32,6 +32,7 @@ mod vault_server;
 mod views;
 mod window;
 mod xsurface;
+mod youtube_ads;
 
 use cef::*;
 
