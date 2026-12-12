@@ -3,7 +3,7 @@
 // reveal and comes back.
 import { mkdtempSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep, cdp, sh, windowId, geometry, click, startRimba, stopRimba, logText, until, serve, webPages, sidebarTabs, check, shot, TMP } from './lib.mjs';
+import { sleep, cdp, sh, windowId, geometry, click, startRimba, stopRimba, logText, until, serve, webPages, sidebarTabs, check, shot, named, TMP } from './lib.mjs';
 const out = process.env.OUT || '.';
 const dl = mkdtempSync(join(TMP, 'rimba-dl-'));
 const srv = serve(8130, { '/download.txt': (req, res) => { res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="hello.txt"' }); res.end('hello from rimba'); } });
@@ -18,12 +18,24 @@ try {
 
   // downloads (the pointer may start at the left edge from an earlier test, which opens the sidebar over the link)
   sh(`xdotool mousemove ${g.x + 700} ${g.y + 400}`); await sleep(1200);
-  await click(...(await pos('dl'))); await sleep(2500);
+  await click(...(await pos('dl')));
+  // Chromium's "download started" animation (a square popup flying to a toolbar Rimba does not
+  // have) showed as a blank box at the top left: Rimba hides it as it gets its size.
+  const squares = new Set();
+  for (let i = 0; i < 25; i++) {
+    await sleep(60);
+    for (const l of sh(`for w in $(xdotool search --onlyvisible --name "" 2>/dev/null); do n=$(xdotool getwindowname $w 2>/dev/null); [ -z "$n" ] && xdotool getwindowgeometry $w | grep -oE "Geometry: ([0-9]+)x\\1$" && echo " $w"; done; true`).split('\n')) if (/Geometry: (\d+)x\1$/.test(l) && !/: [1-9]x/.test(l) && !/: 1[0-4]x/.test(l)) squares.add(l);
+  }
+  check('G-12 no blank download popup (Chromium\'s download animation) shows', squares.size === 0, JSON.stringify([...squares]));
+  await sleep(1000);
   check('G-12 a download is saved in the download folder without a dialog', existsSync(join(dl, 'hello.txt')) && readFileSync(join(dl, 'hello.txt'), 'utf8') === 'hello from rimba', dl);
-  const toast = await sb("document.querySelector('.toast')?.textContent || ''");
+  // The toast window at the page's bottom right (the sidebar is too narrow for a file name).
+  const toast = await cdp('#toast', "document.querySelector('.toast')?.textContent || ''");
   check('G-12 a toast says "Downloaded hello.txt" with a Show button', /Downloaded hello\.txt/.test(toast) && /Show/.test(toast), JSON.stringify(toast));
+  const tw = named('Rimba toast'), tg = tw && geometry(tw);
+  check('G-12 the download toast sits at the page\'s bottom right, inside the window', !!tg && tg.x + tg.w <= g.x + g.w && tg.x + tg.w >= g.x + g.w - 60 && tg.y + tg.h <= g.y + g.h && tg.y > g.y + g.h - 120, JSON.stringify(tg));
   shot(`${out}/g14-download-toast.png`);
-  await sb("document.querySelector('.toast__act')?.click(); 1"); await sleep(600);
+  await cdp('#toast', "document.querySelector('.toast__undo')?.click(); 1"); await sleep(600);
   check('G-12 Show opens the folder (xdg-open called)', logText(h).includes(`[download] show ${dl}`));
 
   // find in page

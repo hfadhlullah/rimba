@@ -54,7 +54,11 @@ active: boolean, };
 
 export type FavsList = { favs: Array<FavInfo>, };
 
-export type ToastShow = { text: string, undo: boolean, };
+export type ToastShow = { text: string, undo: boolean, 
+/**
+ * The button's word when it is not Undo ("Show" for a finished download).
+ */
+label: string | null, };
 
 export type DropNear = { v: number, };
 

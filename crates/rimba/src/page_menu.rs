@@ -261,9 +261,11 @@ pub fn run(
     .filter(|s| *s >= 1.0)
     .unwrap_or(1.0);
     let page_at = (params.xcoord(), params.ycoord());
+    // In split view the click is in one pane's page: its own place, not the first pane's.
+    let (ox, oy) = views::pane_offset(browser.host().map_or(0, |h| h.window_handle()));
     let at = (
-        card.x + (page_at.0 as f32 * scale).round() as i32,
-        card.y + (page_at.1 as f32 * scale).round() as i32,
+        card.x + ox + (page_at.0 as f32 * scale).round() as i32,
+        card.y + oy + (page_at.1 as f32 * scale).round() as i32,
     );
     let rows: i32 = groups.iter().map(|g| g.len() as i32).sum();
     let size = (264, 8 + 44 + 9 * groups.len() as i32 + 34 * rows);

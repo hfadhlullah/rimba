@@ -69,8 +69,6 @@ try {
   await download('/hello.pdf');
   await until(() => existsSync(join(dl, 'hello.pdf')), 'hello.pdf saved');
   await sleep(800);
-  // The "Downloaded" toast (6 s) sits in the sidebar's flow while it shows: wait it out.
-  await sleep(6500);
   check('G-01 the downloads button shows after a download', (await sb("!!document.getElementById('downloadsBtn')")) === true);
   await bridge('toast.hide'); await sleep(300);
   await reveal();

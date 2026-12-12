@@ -22,6 +22,17 @@ thread_local! {
 
 /// Show `text`. With `undo`, the toast has an Undo button that runs it.
 pub fn show(text: &str, undo: Option<Box<dyn FnOnce()>>) {
+    show_with(text, undo, None, false);
+}
+
+/// Show `text` at the page's bottom right with a `label` button that runs `action` (a finished
+/// download: "Show"), for the 6 s an Undo toast stays.
+pub fn show_action(text: &str, label: &str, action: Box<dyn FnOnce()>) {
+    show_with(text, Some(action), Some(label.to_string()), true);
+}
+
+fn show_with(text: &str, undo: Option<Box<dyn FnOnce()>>, label: Option<String>, right: bool) {
+    views::with_ui(|ui| ui.toast_right = right);
     let has_undo = undo.is_some();
     UNDO.with(|u| *u.borrow_mut() = undo);
     let mine = GENERATION.with(|g| {
@@ -34,6 +45,7 @@ pub fn show(text: &str, undo: Option<Box<dyn FnOnce()>>) {
         &messages::to_json(&ToastShow {
             text: text.to_string(),
             undo: has_undo,
+            label,
         }),
     );
     if !views::show_toast_window() {

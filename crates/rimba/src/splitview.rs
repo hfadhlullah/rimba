@@ -490,14 +490,20 @@ pub fn event(ev: &Ev) -> bool {
         }),
         Ev::Button {
             button: 1, press, ..
-        } => ST.with(|st| {
-            let mut st = st.borrow_mut();
-            st.dragging = press.then_some(k);
+        } => {
+            ST.with(|st| {
+                let mut st = st.borrow_mut();
+                st.dragging = press.then_some(k);
+                if !press {
+                    st.dividers[k].hot = false;
+                    draw_divider(&st.dividers[k]);
+                }
+            });
+            // Let go: where the divider ended is applied at once.
             if !press {
-                st.dividers[k].hot = false;
-                draw_divider(&st.dividers[k]);
+                apply_pending();
             }
-        }),
+        }
         Ev::Motion { x, y, .. } => {
             let go = ST.with(|st| {
                 let st = st.borrow();
@@ -516,12 +522,47 @@ pub fn event(ev: &Ev) -> bool {
                             / (d.area.h - split::GAP).max(1) as f32
                     }
                 };
-                crate::tabs::set_split_frac(&d.path, frac);
+                PENDING.with(|p| *p.borrow_mut() = Some((d.path.clone(), frac)));
+                resize_soon();
             }
         }
         _ => {}
     }
     true
+}
+
+/// The pages of a split get at most one new size per `FRAME` while the divider is dragged: each
+/// size is a whole relayout of each page, and a page like a video grid takes longer than the
+/// pointer's events come, so a size per event left the pages behind the divider.
+const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
+
+thread_local! {
+    static PENDING: RefCell<Option<(Vec<u8>, f32)>> = const { RefCell::new(None) };
+    static LAST: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    static SOON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn resize_soon() {
+    let since = LAST.with(|l| l.get()).map(|t| t.elapsed());
+    match since {
+        Some(e) if e < FRAME => {
+            if !SOON.with(|s| s.replace(true)) {
+                let wait = (FRAME - e).as_millis() as i64 + 1;
+                crate::bridge::post_ui_delayed(wait, || {
+                    SOON.with(|s| s.set(false));
+                    resize_soon();
+                });
+            }
+        }
+        _ => apply_pending(),
+    }
+}
+
+fn apply_pending() {
+    if let Some((path, frac)) = PENDING.with(|p| p.borrow_mut().take()) {
+        LAST.with(|l| l.set(Some(std::time::Instant::now())));
+        crate::tabs::set_split_frac(&path, frac);
+    }
 }
 
 #[cfg(test)]

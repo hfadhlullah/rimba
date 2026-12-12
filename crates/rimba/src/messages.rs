@@ -126,11 +126,13 @@ pub struct FavsList {
     pub favs: Vec<FavInfo>,
 }
 
-/// `toast.show`: the text of the toast window and whether it has an Undo button.
+/// `toast.show`: the text of the toast window and whether it has a button (Undo, or `label`).
 #[derive(Serialize, TS)]
 pub struct ToastShow {
     pub text: String,
     pub undo: bool,
+    /// The button's word when it is not Undo ("Show" for a finished download).
+    pub label: Option<String>,
 }
 
 /// One search engine in Settings.

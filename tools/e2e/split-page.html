@@ -11,4 +11,17 @@
   document.title = 'split ' + (q.get('name') || '');
   window.ticks = 0;
   setInterval(() => window.ticks++, 100);
+  // ?heavy=1: a page that is slow to lay out (thousands of wrapped boxes, as a video grid), for
+  // the divider's resize timing. The flat colour stays visible behind them.
+  if (q.get('heavy')) {
+    const g = document.createElement('div');
+    g.style.cssText = 'position:fixed;inset:40px 0 0 0;display:flex;flex-wrap:wrap;gap:4px;overflow:hidden;pointer-events:none';
+    for (let i = 0; i < 6000; i++) {
+      const b = document.createElement('span');
+      b.textContent = 'card ' + i + ' some words to wrap';
+      b.style.cssText = 'flex:1 1 140px;padding:4px;font:12px sans-serif;border-radius:6px;background:rgba(0,0,0,.08)';
+      g.appendChild(b);
+    }
+    document.body.appendChild(g);
+  }
 </script>

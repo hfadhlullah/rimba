@@ -8,6 +8,7 @@
   // moves: it rises and fades in.
   let text = $state('');
   let undo = $state(false);
+  let label = $state('Undo');
   let shown = $state(false);
   let box: HTMLElement | undefined = $state();
 
@@ -28,6 +29,7 @@
       on('toast.show', (d) => {
         text = d.text;
         undo = d.undo;
+        label = d.label ?? 'Undo';
         report();
         // A toast replacing another one starts its motion again.
         shown = false;
@@ -43,7 +45,7 @@
   <div class="toast__in" bind:this={box}>
     <span class="toast__t">{text}</span>
     {#if undo}
-      <button class="toast__undo" onclick={() => send('toast.undo')}>Undo</button>
+      <button class="toast__undo" onclick={() => send('toast.undo')}>{label}</button>
     {/if}
   </div>
 </div>

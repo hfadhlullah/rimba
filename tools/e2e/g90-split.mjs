@@ -71,6 +71,16 @@ try {
   check('G-01 a divider is shown between the panes', !!named('Rimba split divider'));
   shot(`split-2-light-${W}.png`);
 
+  // The page menu of the right pane opens at the pointer, not at the same spot in the left pane.
+  for (const [who, cx] of [['b', Math.round(g.x + g.w * 0.8)], ['a', Math.round(g.x + g.w * 0.3)]]) {
+    const cy = Math.round(g.y + g.h * 0.2);
+    sh(`xdotool mousemove ${cx} ${cy} click 3`); await sleep(900);
+    const m = named('Rimba menu');
+    const mg = m ? geometry(m) : null;
+    check(`the right-click menu in pane ${who} opens at the pointer`, !!mg && Math.abs(mg.x - cx) <= 12 && Math.abs(mg.y - cy) <= 12, `${JSON.stringify(mg)} pointer ${cx},${cy}`);
+    sh('xdotool key Escape'); await sleep(500);
+  }
+
   // ---- G-02 a third pane: c below b, then a fourth is refused
   await dragTab('c', g.x + g.w * 0.8, g.y + g.h - 70);
   await waitPages(3);

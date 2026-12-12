@@ -685,6 +685,14 @@ fn event_loop(fd: i32, mut wake: UnixStream) {
                     }
                     xlib::MapNotify => {
                         let m = ev.map;
+                        if m.event == root
+                            && m.override_redirect != 0
+                            && is_download_animation(xlib, display, m.window)
+                        {
+                            // It maps at 1x1 and gets its size next: judged then (ConfigureNotify).
+                            ANIM_CANDIDATES.with(|c| c.borrow_mut().push(m.window));
+                            continue;
+                        }
                         if m.event != m.window
                             && conn.hosts.contains(&m.event)
                             && !conn.gcs.contains_key(&m.window)
@@ -702,6 +710,17 @@ fn event_loop(fd: i32, mut wake: UnixStream) {
                     }
                     xlib::ConfigureNotify => {
                         let c = ev.configure;
+                        if c.event == root
+                            && ANIM_CANDIDATES.with(|v| v.borrow().contains(&c.window))
+                            && c.width > 1
+                        {
+                            ANIM_CANDIDATES.with(|v| v.borrow_mut().retain(|w| *w != c.window));
+                            if c.width == c.height && c.width >= 32 && c.width <= 256 {
+                                (xlib.XUnmapWindow)(display, c.window);
+                                (xlib.XFlush)(display);
+                            }
+                            continue;
+                        }
                         if c.event == c.window && conn.gcs.contains_key(&c.window) {
                             events.push(Ev::Configured {
                                 xid: c.window,
@@ -1216,6 +1235,85 @@ fn with<R>(f: impl FnOnce(&Xlib, &mut Conn, *mut xlib::Display) -> R) -> Option<
     let conn = guard.as_mut()?;
     let display = conn.display as *mut xlib::Display;
     Some(f(xlib, conn, display))
+}
+
+/// Until when (ms since the epoch) a new download may bring Chromium's "download started"
+/// animation: an icon in a popup of its own that flies to the toolbar's download button. Rimba has
+/// no toolbar, so it was a blank box at the window's top left; it is unmapped as it appears.
+static DOWNLOAD_ANIM_UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+thread_local! {
+    /// Windows that look like the animation and have not had their size yet.
+    static ANIM_CANDIDATES: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// A download started: for the next 3 s, Chromium's animation popup is hidden as it maps.
+pub fn expect_download_animation() {
+    DOWNLOAD_ANIM_UNTIL.store(now_ms() + 3000, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Chromium's download animation: shortly after a download starts, an override-redirect window of
+/// this process with no name, of the popup type (`_NET_WM_WINDOW_TYPE_NOTIFICATION`); it maps at
+/// 1x1, and the size it gets next is square (64 px at 1x). A `<select>` list or an autofill popup
+/// has the same type but is not square, and the time limit keeps the rule away from the rest.
+fn is_download_animation(xlib: &Xlib, display: *mut xlib::Display, win: u64) -> bool {
+    if now_ms() > DOWNLOAD_ANIM_UNTIL.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    let longs = |prop: &str| -> Vec<u64> {
+        unsafe {
+            let (mut ty, mut fmt, mut n, mut after) = (0u64, 0i32, 0u64, 0u64);
+            let mut data: *mut c_uchar = std::ptr::null_mut();
+            let r = (xlib.XGetWindowProperty)(
+                display,
+                win,
+                atom(xlib, display, prop),
+                0,
+                64,
+                0,
+                0,
+                &mut ty,
+                &mut fmt,
+                &mut n,
+                &mut after,
+                &mut data,
+            );
+            if r != 0 || data.is_null() {
+                return Vec::new();
+            }
+            let v = if fmt == 32 {
+                std::slice::from_raw_parts(data as *const std::os::raw::c_ulong, n as usize)
+                    .to_vec()
+            } else {
+                Vec::new()
+            };
+            (xlib.XFree)(data as *mut _);
+            v
+        }
+    };
+    if longs("_NET_WM_PID").first() != Some(&(std::process::id() as u64)) {
+        return false;
+    }
+    let notification = atom(xlib, display, "_NET_WM_WINDOW_TYPE_NOTIFICATION");
+    if !longs("_NET_WM_WINDOW_TYPE").contains(&notification) {
+        return false;
+    }
+    let mut name: *mut std::os::raw::c_char = std::ptr::null_mut();
+    let named = unsafe {
+        let ok = (xlib.XFetchName)(display, win, &mut name) != 0 && !name.is_null();
+        let named = ok && *name != 0;
+        if !name.is_null() {
+            (xlib.XFree)(name as *mut _);
+        }
+        named
+    };
+    !named
 }
 
 fn atom(xlib: &Xlib, display: *mut xlib::Display, name: &str) -> u64 {

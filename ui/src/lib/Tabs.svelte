@@ -70,6 +70,8 @@
     others.splice(drag.index, 0, { kind: 'slot' });
     return others;
   });
+  // Rows as they take room: a split's pages share one row.
+  const drawn = $derived(rows.filter((r, i) => r.kind === 'slot' || combo(r.tab.id, i) !== 'skip').length);
   const lifted = $derived(drag?.started ? tabs.find((t) => t.id === drag!.id) : undefined);
 
   function rects(): Map<string, number> {
@@ -344,7 +346,7 @@
   <nav
     bind:this={list}
     class="tabs"
-    class:is-many={rows.length >= 2}
+    class:is-many={drawn >= 2}
     class:fadey={fadeTop || fadeBottom}
     class:fade-top={fadeTop}
     class:fade-bottom={fadeBottom}

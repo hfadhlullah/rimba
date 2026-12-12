@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::messages::{self, DownloadInfo, Downloads, Toast};
+use crate::messages::{self, DownloadInfo, Downloads};
 
 /// The most downloads the list keeps (newest first); the popup shows the first few.
 const KEEP: usize = 50;
@@ -221,14 +221,9 @@ wrap_download_handler! {
             if first {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 eprintln!("[download] complete {}", path.display());
-                crate::views::emit_sidebar(
-                    "toast",
-                    &messages::to_json(&Toast {
-                        text: format!("Downloaded {name}"),
-                        kind: Some("download".into()),
-                        action_id: Some(id),
-                    }),
-                );
+                // Rimba's toast window, at the page's bottom right: the sidebar is too narrow for
+                // a file name and is often hidden.
+                crate::toast::show_action(&format!("Downloaded {name}"), "Show", Box::new(move || show(id)));
             }
         }
     }
@@ -236,6 +231,7 @@ wrap_download_handler! {
 
 /// A new download: first in the list (the oldest past `KEEP` drop off).
 fn track_start(id: u32, path: &Path) {
+    crate::xsurface::expect_download_animation();
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.list.retain(|e| e.id != id);

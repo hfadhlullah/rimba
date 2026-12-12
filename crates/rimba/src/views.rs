@@ -61,6 +61,8 @@ pub struct Ui {
     pub toast_open: bool,
     /// The toast's content width, as its page reported it.
     pub toast_w: i32,
+    /// The toast sits at the page's bottom right, not centred (a finished download).
+    pub toast_right: bool,
     /// The flyer's window and page: the dragged tab or card, and a saved item on its way to the Shelf.
     pub flyer: Option<BrowserView>,
     pub flyer_win: Option<Window>,
@@ -912,6 +914,22 @@ pub fn card_window_rect() -> Rect {
     with_ui(|ui| card_rect(ui))
 }
 
+/// In split view, how far the pane showing page window `xid` is from the page area's top left
+/// (where `card_window_rect` starts); (0, 0) for anything else.
+pub fn pane_offset(xid: u64) -> (i32, i32) {
+    if xid == 0 {
+        return (0, 0);
+    }
+    split_layout()
+        .and_then(|(area, panes)| {
+            panes
+                .into_iter()
+                .find(|p| p.1 == xid)
+                .map(|p| (p.2.x - area.x, p.2.y - area.y))
+        })
+        .unwrap_or((0, 0))
+}
+
 /// Gap between the sidebar panel and the tab window's edges, and the panel's corner radius
 /// (the concept's floating panel: `.side` is inset 8 px with 16 px corners).
 pub const SIDE_INSET: i32 = 8;
@@ -1154,8 +1172,13 @@ fn toast_rect(ui: &Ui) -> Rect {
         .clamp(160, TOAST_MAX_W)
         .min(b.width - 2 * CMD_MARGIN)
         .max(160);
+    let x = if ui.toast_right {
+        b.x + b.width - width - TOAST_BOTTOM
+    } else {
+        b.x + (b.width - width) / 2
+    };
     Rect {
-        x: b.x + (b.width - width) / 2,
+        x,
         y: b.y + b.height - TOAST_H - TOAST_BOTTOM,
         width,
         height: TOAST_H,
