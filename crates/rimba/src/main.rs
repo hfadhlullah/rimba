@@ -49,6 +49,10 @@ fn main() {
     // `execute_process`): the pin to it is passed only then.
     if is_browser {
         vault_server::ensure_identity();
+        // Which launcher entry started Rimba, read before Chromium moves the process into a
+        // systemd unit of its own (see `platform::app_id`).
+        #[cfg(target_os = "linux")]
+        let _ = platform::app_id();
     }
     let mut app = app::RimbaApp::new();
     let ret = execute_process(
@@ -70,6 +74,7 @@ fn main() {
         eprintln!("[data] cannot secure {}: {e}", data_dir.display());
     }
     let _ = std::fs::create_dir_all(&cache);
+    wait_for_quit(&data_dir, &cache);
     clear_stale_lock(&cache);
     let settings = Settings {
         no_sandbox: 1,
@@ -104,6 +109,39 @@ fn main() {
 /// toolbox (hostname "toolbx") and ended without cleaning up leaves a lock the host build reads
 /// as "in use on another computer" and asks to unlock. The toolbox shares the host's process
 /// ids, so a lock whose process is gone, or is no Rimba, is left over: remove it.
+/// The file a quitting Rimba writes its pid to (in the data directory).
+pub const QUITTING: &str = "quitting.pid";
+
+/// The pid holding the profile's lock (`SingletonLock` points to `<host>-<pid>`).
+fn lock_pid(profile: &std::path::Path) -> Option<u32> {
+    let target = std::fs::read_link(profile.join("SingletonLock")).ok()?;
+    target.to_string_lossy().rsplit('-').next()?.parse().ok()
+}
+
+/// Rimba was started again just after it was closed: the closing one still holds the profile
+/// for a second or two, and this start would find it taken and end without a window. When the
+/// lock belongs to a Rimba that said it is quitting, wait for it to be gone (up to 10 s). A Rimba
+/// that is running and not quitting keeps the lock: this start hands it the command line, as before.
+fn wait_for_quit(data_dir: &std::path::Path, profile: &std::path::Path) {
+    let marker = data_dir.join(QUITTING);
+    let quitting: Option<u32> = std::fs::read_to_string(&marker)
+        .ok()
+        .and_then(|s| s.trim().parse().ok());
+    let Some(pid) = quitting else { return };
+    let alive = || std::path::Path::new(&format!("/proc/{pid}")).exists();
+    if lock_pid(profile) == Some(pid) && alive() {
+        eprintln!("[profile] the last Rimba (pid {pid}) is still closing: waiting for it");
+        let start = std::time::Instant::now();
+        while alive() && start.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        eprintln!("[profile] waited {} ms", start.elapsed().as_millis());
+    }
+    if !alive() {
+        let _ = std::fs::remove_file(&marker);
+    }
+}
+
 fn clear_stale_lock(profile: &std::path::Path) {
     let lock = profile.join("SingletonLock");
     let Ok(target) = std::fs::read_link(&lock) else {

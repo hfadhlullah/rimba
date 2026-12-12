@@ -87,6 +87,10 @@ pub struct TabInfo {
     pub loading: bool,
     /// False for a restored tab that has not been opened yet.
     pub loaded: bool,
+    /// The page is making sound now.
+    pub audible: bool,
+    /// Its sound is muted.
+    pub muted: bool,
 }
 
 /// `tabs.list`: every tab in order and which one is active (none in the new-tab state).

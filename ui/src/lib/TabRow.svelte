@@ -2,6 +2,9 @@
   import X from '@lucide/svelte/icons/x';
   import Globe from '@lucide/svelte/icons/globe';
   import SettingsIcon from '@lucide/svelte/icons/settings';
+  import Volume2 from '@lucide/svelte/icons/volume-2';
+  import VolumeX from '@lucide/svelte/icons/volume-x';
+  import { send } from './bridge';
   import type { TabInfo } from './messages';
 
   // One row of the tab list: DESIGN.md "Tab row". 40 px tall; 12 px inset, 16 px icon slot,
@@ -23,6 +26,12 @@
     }
   });
   const title = $derived(tab.title || host || tab.url || 'New tab');
+
+  // The speaker: shown while the page makes sound or is muted; a click mutes or unmutes it.
+  function mute(e: MouseEvent) {
+    e.stopPropagation();
+    send('tab.mute', { id: String(tab.id), on: tab.muted ? '0' : '1' });
+  }
 
   // Middle-click closes. The browser's own auxclick fires on button release.
   function aux(e: MouseEvent) {
@@ -49,6 +58,11 @@
     {/if}
     <span class="tab__t">{title}</span>
   </button>
+  {#if tab.muted || tab.audible}
+    <button class="tab__snd" class:is-muted={tab.muted} aria-label={tab.muted ? 'Unmute tab' : 'Mute tab'} title={tab.muted ? 'Unmute tab' : 'Mute tab'} onclick={mute}>
+      {#if tab.muted}<VolumeX size={14} strokeWidth={1.8} />{:else}<Volume2 size={14} strokeWidth={1.8} />{/if}
+    </button>
+  {/if}
   {#if !part}
     <button class="tab__x" data-anim="close" aria-label="Close tab" title="Close tab (Ctrl+W)" onclick={onclose}>
       <X size={12} strokeWidth={1.8} />
@@ -133,11 +147,21 @@
     opacity: 0;
   }
   .tab.is-active .tab__x, .tab:focus-within .tab__x { opacity: 1; }
+  .tab__snd {
+    width: 24px;
+    height: 24px;
+    flex: 0 0 24px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    color: var(--ink-2);
+  }
+  .tab__snd.is-muted { color: var(--ink-3); }
   .tab:focus-within:not(:hover) .tab__grip { opacity: 0; }
   @media (hover: hover) and (pointer: fine) {
     .tab:not(.is-active):hover { background: var(--well); color: var(--ink); transition: background-color var(--t-hover) var(--ease-out), color var(--t-hover) var(--ease-out); }
     .tab:hover .tab__x { opacity: 1; }
-    .tab__x:hover { background: var(--well-2); color: var(--ink); }
+    .tab__x:hover, .tab__snd:hover { background: var(--well-2); color: var(--ink); }
     .tab:hover .tab__grip { opacity: 1; }
     .tab:hover .tab__main > :global(.gl), .tab:hover .tab__main > .tab__fav, .tab:hover .tab__main > .tab__spin { opacity: 0; }
   }

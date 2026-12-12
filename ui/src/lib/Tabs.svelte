@@ -93,7 +93,7 @@
   }
 
   function down(e: PointerEvent) {
-    if (e.button !== 0 || (e.target as HTMLElement).closest('.tab__x')) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest('.tab__x, .tab__snd')) return;
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
     if (!el) return;
     const r = el.getBoundingClientRect();
@@ -305,13 +305,14 @@
     menu = { id: +el.dataset.tab!, x, y };
   }
 
-  function menuDo(what: 'fav' | 'close' | 'unsplit' | 'window') {
+  function menuDo(what: 'fav' | 'close' | 'unsplit' | 'window' | 'mute') {
     const m = menu;
     menu = null;
     if (!m) return;
     if (what === 'fav') send('fav.promote', { tab: String(m.id), at: '9999' });
     else if (what === 'unsplit') send('tab.unsplit', { id: String(m.id) });
     else if (what === 'window') send('tab.window', { id: String(m.id) });
+    else if (what === 'mute') send('tab.mute', { id: String(m.id), on: tabs.find((t) => t.id === m.id)?.muted ? '0' : '1' });
     else send('tab.close', { id: String(m.id) });
   }
 
@@ -396,6 +397,7 @@
   <div class="menu-scrim" onpointerdown={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }} onkeydown={(e) => e.key === 'Escape' && (menu = null)}></div>
   <div class="menu" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
     <button role="menuitem" onclick={() => menuDo('fav')}>Add to Favorites</button>
+    <button role="menuitem" onclick={() => menuDo('mute')}>{tabs.find((t) => t.id === menu!.id)?.muted ? 'Unmute tab' : 'Mute tab'}</button>
     <button role="menuitem" onclick={() => menuDo('window')}>Move to new window</button>
     {#if groups.some((g) => g.tabs.includes(menu!.id))}
       <button role="menuitem" onclick={() => menuDo('unsplit')}>Unsplit</button>

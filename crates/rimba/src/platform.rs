@@ -712,6 +712,25 @@ mod edges {
                 class.as_ptr(),
                 class.len() as i32,
             );
+            // The launcher entry, named outright: KDE ties a window to its dock or taskbar entry
+            // by it, and only guesses from WM_CLASS or the process's systemd unit without it.
+            // Chromium moves the process into a unit of its own (app-org.chromium.Chromium-<pid>),
+            // so the guess named no entry: the dock's Rimba icon was not tied to the window, and
+            // clicking it neither minimised nor restored Rimba.
+            let utf8 = (xlib.XInternAtom)(display, c"UTF8_STRING".as_ptr(), 0);
+            let id = crate::platform::app_id();
+            for name in [c"_KDE_NET_WM_DESKTOP_FILE", c"_GTK_APPLICATION_ID"] {
+                (xlib.XChangeProperty)(
+                    display,
+                    xid,
+                    (xlib.XInternAtom)(display, name.as_ptr(), 0),
+                    utf8,
+                    8,
+                    0,
+                    id.as_ptr(),
+                    id.len() as i32,
+                );
+            }
             (xlib.XFlush)(display);
         }
     }
@@ -1005,6 +1024,77 @@ pub fn set_skip_taskbar(window: &Window, skip: bool) {
     edges::set_skip(window, skip);
 }
 
+/// Rimba's launcher entry (the desktop file's name without `.desktop`), what the windows tell the
+/// desktop they belong to. `RIMBA_APP_ID` when set; else the systemd unit the desktop launched
+/// Rimba in (`app-rimba\x2ddev@<id>.service` is `rimba-dev`), when such an entry exists; else
+/// `rimba-dev`. Read at start (`main`), before Chromium moves the process into a unit of its own.
+pub fn app_id() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        if let Ok(id) = std::env::var("RIMBA_APP_ID") {
+            if !id.is_empty() {
+                return id;
+            }
+        }
+        let cgroup = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+        unit_app_id(&cgroup)
+            .filter(|id| desktop_entry_exists(id))
+            .unwrap_or_else(|| "rimba-dev".to_string())
+    })
+}
+
+/// The application id in a systemd app unit (`app[-<launcher>]-<id>[@<random>].service` or
+/// `app[-<launcher>]-<id>[-<random>].scope`), with systemd's `\xNN` escapes undone.
+fn unit_app_id(cgroup: &str) -> Option<String> {
+    let unit = cgroup.lines().last()?.rsplit('/').next()?;
+    let rest = unit.strip_prefix("app-")?;
+    let id = if let Some((id, _)) = rest.split_once('@') {
+        id
+    } else if let Some(scope) = rest.strip_suffix(".scope") {
+        scope.rsplit_once('-').map_or(scope, |(id, _)| id)
+    } else {
+        rest.strip_suffix(".service")?
+    };
+    let mut out = String::new();
+    let mut chars = id.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let rest: String = chars.by_ref().take(3).collect();
+            let b = rest
+                .strip_prefix('x')
+                .and_then(|h| u8::from_str_radix(h, 16).ok())?;
+            out.push(b as char);
+        } else {
+            out.push(c);
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Whether `<id>.desktop` is installed in one of the XDG application folders.
+fn desktop_entry_exists(id: &str) -> bool {
+    let home = std::env::var("XDG_DATA_HOME")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .map(|h| format!("{h}/.local/share"))
+        });
+    let dirs = std::env::var("XDG_DATA_DIRS")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".to_string());
+    home.into_iter()
+        .chain(dirs.split(':').map(str::to_string))
+        .any(|d| {
+            std::path::Path::new(&d)
+                .join("applications")
+                .join(format!("{id}.desktop"))
+                .exists()
+        })
+}
+
 /// Stack an overlay window with its tab window (WM_TRANSIENT_FOR), not above every window on the
 /// desktop.
 #[cfg(target_os = "linux")]
@@ -1087,3 +1177,28 @@ pub fn watch_window(window: &Window) {
 
 #[cfg(not(target_os = "linux"))]
 pub fn watch_window(_window: &Window) {}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::unit_app_id;
+
+    #[test]
+    fn app_id_from_the_launch_unit() {
+        let u = |s: &str| {
+            unit_app_id(&format!(
+                "0::/user.slice/user-1000.slice/user@1000.service/app.slice/{s}"
+            ))
+        };
+        assert_eq!(
+            u(r"app-rimba\x2ddev@1516af7b3f1d45d69fec895a7236b50a.service").as_deref(),
+            Some("rimba-dev")
+        );
+        assert_eq!(
+            u("app-org.kde.dolphin-4242.scope").as_deref(),
+            Some("org.kde.dolphin")
+        );
+        assert_eq!(u("app-rimba.service").as_deref(), Some("rimba"));
+        assert_eq!(u("session-2.scope"), None);
+        assert_eq!(u(r"app-bad\zz@1.service"), None);
+    }
+}

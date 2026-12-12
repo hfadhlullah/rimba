@@ -59,7 +59,10 @@
     if (lift?.started) list.splice(lift.idx, 0, { k: 'slot', fresh: false });
     else if (tabOver !== null || (placeholder && ordered.length === 0)) list.splice(Math.min(tabOver ?? 0, list.length), 0, { k: 'slot', fresh: true });
     const cap = cols * 2;
-    if (!dragging && list.length > cap) {
+    // Every tile shows while a tile is moved, and while a tab row is held over the grid; a tab
+    // dragged elsewhere in the sidebar leaves the grid as it was (it opens when the tab reaches it).
+    const all = !!lift?.started || (tabDrag && tabOver !== null);
+    if (!all && list.length > cap) {
       if (!expanded) {
         const shown = cap - 1;
         list = [...list.slice(0, shown), { k: 'more', n: list.length - shown, open: false }];

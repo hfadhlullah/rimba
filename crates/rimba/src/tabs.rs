@@ -30,6 +30,21 @@ const SLEEP_TICK_MS: i64 = 30_000;
 const PROBE_WAIT_MS: i64 = 3000;
 /// The page's answer to `SLEEP_PROBE`: `1` when it must stay awake, `0` when it may sleep.
 pub const MSG_SLEEP_PROBE: &str = "__rimba:sleepprobe__";
+/// A frame's report from `AUDIO_SCRIPT`: `1` or `0`, then the frame's key.
+pub const MSG_AUDIO: &str = "__rimba:audio__";
+
+/// Run in every frame of a page: reports when a media element starts or stops making sound, so
+/// the tab row can show a speaker. Media events do not bubble, but they reach a capturing
+/// listener on the document. (Sound from Web Audio, or from an element never added to the page,
+/// is not seen.)
+pub const AUDIO_SCRIPT: &str = r#"(()=>{
+  if (window.__rimbaAudio) return; window.__rimbaAudio = 1;
+  const key = Math.random().toString(36).slice(2, 10); let was = false;
+  const say = (on) => { if (on !== was) { was = on; console.debug('__rimba:audio__' + (on ? '1' : '0') + key); } };
+  const check = () => { let on = false; try { for (const m of document.querySelectorAll('video,audio')) if (!m.paused && !m.ended && !m.muted && m.volume > 0) on = true; } catch (_) {} say(on); };
+  for (const e of ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied', 'abort']) document.addEventListener(e, () => setTimeout(check, 0), true);
+  window.addEventListener('pagehide', () => say(false));
+})();"#;
 
 /// Run in a background tab before it sleeps: says `1` for a page with edited form fields, a
 /// beforeunload handler that wants a prompt, or a media element playing, which stays awake. (Sound from Web Audio
@@ -79,6 +94,11 @@ pub struct Tab {
     pub typed: bool,
     /// The main page failed to load (an error page): not history.
     pub load_failed: bool,
+    /// The page's frames that are playing sound now (`AUDIO_SCRIPT`), by the key each reports.
+    pub audible: HashSet<String>,
+    /// Its sound is muted (the speaker on its row, or its right-click menu). Kept while the tab
+    /// sleeps and put back on its next browser.
+    pub muted: bool,
     /// Restored from the last session and not loaded yet: its first load is not a new visit.
     pub restored: bool,
     /// The page being loaded is not a new visit (a restore, a reload, back or forward).
@@ -239,6 +259,8 @@ impl Tabs {
             can_forward: false,
             typed: false,
             load_failed: false,
+            audible: Default::default(),
+            muted: false,
             restored: false,
             skip_visit: false,
             visited: None,
@@ -834,6 +856,8 @@ pub fn emit_list() {
                 favicon: x.favicon.clone(),
                 loading: x.loading,
                 loaded: x.browser.is_some(),
+                audible: !x.audible.is_empty(),
+                muted: x.muted,
             })
             .collect(),
     });
@@ -846,6 +870,8 @@ pub fn emit_list() {
             favicon: String::new(),
             loading: false,
             loaded: true,
+            audible: false,
+            muted: false,
         });
         if crate::settingsview::is_open() {
             payload.active = Some(crate::settingsview::TAB_ID);
@@ -1011,6 +1037,7 @@ impl Tab {
     /// tab's first load, a reload and back or forward are not.
     fn load_started(&mut self, transition: u32) {
         self.load_failed = false;
+        self.audible.clear();
         self.visited = None;
         self.skip_visit = !self.typed && (self.restored || !counts_as_visit(transition));
         self.restored = false;
@@ -1039,11 +1066,49 @@ impl Tab {
 /// A navigation of a tab's main page started: it has not failed yet, and a title that comes
 /// now belongs to the new page, not to the one recorded. `transition` is CEF's raw value.
 pub fn on_load_start(tab: u32, transition: u32) {
-    with_tabs(|t| {
-        if let Some(x) = t.tab(tab) {
+    let was_audible = with_tabs(|t| {
+        t.tab(tab).is_some_and(|x| {
+            let was = !x.audible.is_empty();
             x.load_started(transition);
-        }
+            was
+        })
     });
+    if was_audible {
+        emit_list();
+    }
+}
+
+/// A frame of the tab's page started (`on`) or stopped making sound.
+pub fn on_audio(tab: u32, on: bool, key: &str) {
+    let changed = with_tabs(|t| {
+        t.tab(tab).is_some_and(|x| {
+            let was = !x.audible.is_empty();
+            if on {
+                x.audible.insert(key.to_string());
+            } else {
+                x.audible.remove(key);
+            }
+            was != !x.audible.is_empty()
+        })
+    });
+    if changed {
+        emit_list();
+    }
+}
+
+/// Mutes the tab's sound, or turns it back on.
+pub fn set_muted(tab: u32, muted: bool) {
+    let browser = with_tabs(|t| {
+        t.tab(tab).map(|x| {
+            x.muted = muted;
+            x.browser.clone()
+        })
+    });
+    let Some(browser) = browser else { return };
+    if let Some(h) = browser.and_then(|b| b.host()) {
+        h.set_audio_muted(muted as i32);
+    }
+    emit_list();
 }
 
 /// The main page could not be loaded (the error page, and its title, are not history).
@@ -1140,6 +1205,12 @@ pub fn on_browser_created(tab: u32, browser: &Browser) {
                 x.creating = false;
                 x.browser_id = Some(id);
                 x.sleeping = false;
+                x.audible.clear();
+                if x.muted {
+                    if let Some(h) = browser.host() {
+                        h.set_audio_muted(1);
+                    }
+                }
                 Some(active)
             }
             None => None,
@@ -1468,6 +1539,11 @@ pub fn quit() {
 
 /// Save the session, then close every page and popup; the window closes when they have.
 fn start_quit() {
+    // A Rimba started while this one is still closing waits for it (see `main::wait_for_quit`).
+    let _ = std::fs::write(
+        crate::app::data_dir().join(crate::QUITTING),
+        std::process::id().to_string(),
+    );
     drop_prerender();
     let (pages, popups, popup_browsers) = with_tabs(|t| {
         t.quitting = true;
@@ -2651,10 +2727,26 @@ fn gather(t: &mut Tabs, n: &crate::split::Node) {
 
 /// A tab dropped on the `edge` of the shown pane `target` (split view): it joins the split there
 /// (leaving any split it was in), and becomes the active pane. False when that cannot be: a
-/// favorite, the same tab, or a full split.
+/// favorite, the same tab, or a full split. A tab dropped on a favorite's page splits with a
+/// new tab of that page: the favorite itself stays a favorite (and stays loaded).
 pub fn split_with(target: u32, edge: crate::split::Edge, tab: u32) -> bool {
     if target == tab {
         return false;
+    }
+    let fav_url = with_tabs(|t| {
+        if !t.is_fav_tab(target) || t.index_of(tab).is_none() {
+            return None;
+        }
+        let x = t.tab(target)?;
+        Some(x.url.clone())
+    });
+    if let Some(url) = fav_url {
+        if url.is_empty() {
+            return false;
+        }
+        eprintln!("[split] tab {tab} dropped on favorite {target}: a new tab of its page joins it");
+        let page = open(&url, false, Some(tab));
+        return split_with(page, edge, tab);
     }
     let done = with_tabs(|t| {
         if t.index_of(tab).is_none() || t.index_of(target).is_none() {

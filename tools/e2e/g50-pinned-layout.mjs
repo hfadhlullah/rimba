@@ -10,6 +10,8 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { sleep, sh, move, cdp, bridge, mainWin, geometry, until, startRimba, stopRimba, check, results, TMP } from './lib.mjs';
 import { pixelAt, box, isPage } from './panel-lib.mjs';
+// The corner pieces are off by default (they kept KDE's dock from minimising Rimba): on here.
+process.env.RIMBA_CORNERS ??= '1';
 
 const MODE = process.env.E2E_COMPOSITOR || 'none';
 const PORT = 8501;

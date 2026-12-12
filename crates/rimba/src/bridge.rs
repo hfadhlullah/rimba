@@ -324,6 +324,11 @@ fn dispatch(cmd: &str, query: &str) {
                 crate::tabs::move_to(id, to);
             }
         }
+        "tab.mute" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::tabs::set_muted(id, param(query, "on").as_deref() != Some("0"));
+            }
+        }
         "tab.window" => {
             if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
                 crate::tabs::new_window(None, Some(id));

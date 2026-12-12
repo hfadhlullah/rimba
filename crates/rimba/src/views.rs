@@ -2563,6 +2563,7 @@ wrap_load_handler! {
                     crate::tabs::on_load_start(self.tab, transition.get_raw());
                 }
                 f.execute_java_script(Some(&CefString::from(crate::drop::DRAG_SCRIPT)), None, 0);
+                f.execute_java_script(Some(&CefString::from(crate::tabs::AUDIO_SCRIPT)), None, 0);
                 if f.is_main() == 1 {
                     let url = CefString::from(&f.url()).to_string();
                     if let Some(js) = cosmetic_script(self.tab, &url) {
@@ -2648,6 +2649,12 @@ wrap_display_handler! {
             }
             if text == crate::hint::MSG_HOVER_END {
                 crate::bridge::post_ui(move || crate::hint::ended(tab));
+                return 1;
+            }
+            if let Some(v) = text.strip_prefix(crate::tabs::MSG_AUDIO) {
+                let on = v.starts_with('1');
+                let key = v.get(1..).unwrap_or_default().to_string();
+                crate::bridge::post_ui(move || crate::tabs::on_audio(tab, on, &key));
                 return 1;
             }
             if let Some(v) = text.strip_prefix(crate::tabs::MSG_SLEEP_PROBE) {

@@ -24,7 +24,15 @@ favicon: string, loading: boolean,
 /**
  * False for a restored tab that has not been opened yet.
  */
-loaded: boolean, };
+loaded: boolean, 
+/**
+ * The page is making sound now.
+ */
+audible: boolean, 
+/**
+ * Its sound is muted.
+ */
+muted: boolean, };
 
 export type TabsList = { active: number | null, tabs: Array<TabInfo>, 
 /**

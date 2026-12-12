@@ -1937,6 +1937,10 @@ fn corner_shape(r: i32, corner: usize) -> Vec<x11_dl::xlib::XRectangle> {
 /// Show the corners of the page card `screen` (screen pixels) of the window `parent`, whose
 /// client area starts at `origin`, in the window colour `color`; `hide_corners` removes them.
 pub fn show_corners(screen: (i32, i32, i32, i32), origin: (i32, i32), parent: u64, color: u32) {
+    // Off, for the same reason as the window's corners (`show_window_corners`).
+    if std::env::var_os("RIMBA_CORNERS").is_none() {
+        return hide_corners();
+    }
     if !xsurface::open() || parent == 0 {
         return;
     }
@@ -2208,6 +2212,14 @@ fn draw_win_corners(c: &WinCorners) {
 
 /// Show the window's corner pieces for the window `parent` at `screen` (screen pixels).
 pub fn show_window_corners(screen: (i32, i32, i32, i32), parent: u64, color: u32) {
+    // Off: with these pieces (top-level windows transient for Rimba's window) on screen, a click
+    // on Rimba's dock icon in KDE minimised the window and it came straight back, after which the
+    // dock could no longer minimise or restore it. Without them the window keeps its rounded
+    // shape (stepped, not anti-aliased). `RIMBA_CORNERS=1` turns them back on, to work on a way
+    // to have both.
+    if std::env::var_os("RIMBA_CORNERS").is_none() {
+        return hide_window_corners();
+    }
     if !xsurface::open() || parent == 0 || !xsurface::composited() {
         return hide_window_corners();
     }

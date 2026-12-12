@@ -12,6 +12,8 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { sleep, sh, cdp, bridge, mainWin, geometry, until, startRimba, stopRimba, check, results, TMP } from './lib.mjs';
 import { pixelAt } from './panel-lib.mjs';
+// The corner pieces are off by default (they kept KDE's dock from minimising Rimba): on here.
+process.env.RIMBA_CORNERS ??= '1';
 
 const PORT = 8481;
 const srv = createServer((q, r) => {
