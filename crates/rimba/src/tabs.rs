@@ -8,7 +8,7 @@
 //! no browser until it is first opened (lazy loading).
 //!
 //! A favorite's page is a tab too (same park and present path), but it lives in
-//! `favtabs`, not in `list`: it is never in the tab list, the saved session, Ctrl+Tab or
+//! `favtabs`, not in `list`: it is never in the tab list, the saved session or
 //! Ctrl+1..9. It exists only while the favorite is loaded; Ctrl+W removes it (see `favorites.rs`).
 
 use cef::*;
@@ -2858,19 +2858,32 @@ pub fn set_split_frac(path: &[u8], frac: f32) {
 }
 
 fn neighbour(step: isize) {
+    // Ctrl+Tab goes through what the sidebar shows, top to bottom: the favorites that are open
+    // (their page loaded), in grid order, then the tabs.
+    let favs = crate::favorites::order();
+    let shown = views::shown_tab();
     let target = with_tabs(|t| {
-        let here = t.here();
-        let n = here.len() as isize;
+        let mut ring: Vec<u32> = favs
+            .iter()
+            .filter_map(|f| {
+                t.favtabs
+                    .iter()
+                    .find(|x| x.fav == Some(*f) && (x.browser.is_some() || shown == Some(x.id)))
+                    .map(|x| x.id)
+            })
+            .collect();
+        ring.extend(t.here());
+        let n = ring.len() as isize;
         if n == 0 {
             return None;
         }
-        // With no normal tab shown (a favorite, or none) the position is "before the first tab".
-        let idx = match t.active.and_then(|a| here.iter().position(|x| *x == a)) {
+        let here = t.active.filter(|a| ring.contains(a)).or(shown);
+        let idx = match here.and_then(|a| ring.iter().position(|x| *x == a)) {
             Some(i) => (i as isize + step).rem_euclid(n),
             None if step > 0 => 0,
             None => n - 1,
         };
-        Some(here[idx as usize])
+        Some(ring[idx as usize])
     });
     if let Some(id) = target {
         activate(id);

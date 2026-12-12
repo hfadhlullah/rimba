@@ -6,8 +6,8 @@
 //    with Undo, drag reorders; all of it survives a restart on the same data directory, and the
 //    favorite shown at quit is shown again;
 //  - a schema 2 database upgrades with its tabs and history;
-//  - the window list never shows more than the one Rimba window, Ctrl+Tab and Ctrl+1..9 skip
-//    favorites, and the command bar offers favorites as tiles (empty) or rows (typing).
+//  - the window list never shows more than the one Rimba window, Ctrl+1..9 skip favorites and
+//    Ctrl+Tab goes through the open ones before the tabs, and the command bar offers favorites as tiles (empty) or rows (typing).
 // Favorites are told apart by host, so each page here has a host of its own: fa.localhost,
 // fb.localhost, ... (they resolve to 127.0.0.1) and the normal tabs are on localhost.
 // Usage: node g23-favorites.mjs     (see run.sh)
@@ -229,15 +229,17 @@ try {
   const top = wl.filter((w) => inList.has(w.id));
   check('G-09 the other tab windows are withdrawn: one is viewable and none of the rest is in the WM client list', top.length === 1 && top[0].viewable && wl.filter((w) => !w.viewable).every((w) => !inList.has(w.id)), JSON.stringify(wl.map((w) => [w.viewable, inList.has(w.id)])));
   await bridge('tab.activate', { id: String(await rowId('A')) }); await sleep(900);
+  // What is shown: a tab row's name, or F<n> for the n-th tile of t3.
+  const who = async () => { const a = (await tiles()).find((t) => t.active); return a ? `F${t3.findIndex((t) => t.id === a.id)}` : await activeRow(); };
   const seen = [];
-  for (let i = 0; i < 4; i++) { sh('xdotool key ctrl+Tab'); await sleep(900); seen.push(await activeRow()); }
-  check('G-09 Ctrl+Tab cycles normal tabs only (A, B, A, B), never a favorite', seen.join() === 'B,A,B,A', seen.join());
+  for (let i = 0; i < 6; i++) { sh('xdotool key ctrl+Tab'); await sleep(900); seen.push(await who()); }
+  check('G-09 Ctrl+Tab goes through what the sidebar shows: the open favorites in grid order, then the tabs (B, F0, F1, F2, F3, A)', seen.join() === 'B,F0,F1,F2,F3,A', seen.join());
   await clickEl(tileSel(t3[0].id)); await sleep(1000);
   sh('xdotool key ctrl+Tab'); await sleep(900);
-  check('G-09 Ctrl+Tab from a shown favorite goes to the first normal tab', (await activeRow()) === 'A', await activeRow());
+  check('G-09 Ctrl+Tab from a shown favorite goes to the next open favorite', (await who()) === 'F1', await who());
   await clickEl(tileSel(t3[0].id)); await sleep(1000);
   sh('xdotool key ctrl+shift+Tab'); await sleep(900);
-  check('G-09 Ctrl+Shift+Tab from a shown favorite goes to the last normal tab', (await activeRow()) === 'B', await activeRow());
+  check('G-09 Ctrl+Shift+Tab from the first favorite goes round to the last tab', (await who()) === 'B', await who());
   sh('xdotool key ctrl+1'); await sleep(800);
   const one = await activeRow();
   sh('xdotool key ctrl+2'); await sleep(800);

@@ -38,6 +38,11 @@ fn with_favs<R>(f: impl FnOnce(&mut State) -> R) -> R {
     FAVS.with(|s| f(&mut s.borrow_mut()))
 }
 
+/// The favorites' ids in grid order.
+pub fn order() -> Vec<u32> {
+    with_favs(|s| s.list.iter().map(|f| f.id).collect())
+}
+
 impl From<FavoriteRow> for Fav {
     fn from(r: FavoriteRow) -> Fav {
         Fav {
