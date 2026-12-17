@@ -1428,6 +1428,22 @@ pub fn on_popup_destroyed(window: &Window) {
 }
 
 /// A popup browser exists (a page's `window.open` with features, in a window CEF made).
+/// Whether the window manager's active window is a popup's or DevTools' window (Rimba's process,
+/// but not one of Rimba's own windows).
+fn popup_active() -> bool {
+    let xid = crate::platform::own_active_xid();
+    if xid == 0 {
+        return false;
+    }
+    with_tabs(|t| {
+        t.popups.iter().any(|w| w.window_handle() == xid)
+            || t
+                .popup_browsers
+                .iter()
+                .any(|b| b.host().is_some_and(|h| h.window_handle() == xid))
+    })
+}
+
 pub fn on_popup_browser_created(browser: &Browser) {
     let quitting = with_tabs(|t| {
         t.alive += 1;
@@ -1680,6 +1696,13 @@ pub fn refocus() {
 /// overlay closes the window manager may not have handed the focus back yet. A real switch to
 /// another app stays foreign through the retries, and Rimba does not take the focus.
 fn refocus_try(left: u32) {
+    // A window of Rimba's own that is not one of its windows (DevTools, a sign-in popup) has the
+    // keyboard: it keeps it. Taking it back for the page made KWin activate Rimba's window, the
+    // DevTools window took the activation back, and each activation of Rimba's window refocused
+    // again: tens of thousands of times, Rimba froze (tools/e2e/kwin/devtools_focus.py).
+    if popup_active() {
+        return;
+    }
     if crate::platform::foreign_active() {
         if left > 0 {
             crate::bridge::post_ui_delayed(100, move || refocus_try(left - 1));
