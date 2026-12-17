@@ -3048,6 +3048,7 @@ wrap_client! {
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(PageMenuHandler::new(self.tab)) }
         fn dialog_handler(&self) -> Option<DialogHandler> { Some(crate::file_chooser::PageDialogHandler::new()) }
         fn focus_handler(&self) -> Option<FocusHandler> { Some(PageFocusHandler::new(self.tab)) }
+        fn permission_handler(&self) -> Option<PermissionHandler> { Some(MicPermissionHandler::new()) }
     }
 }
 
@@ -3212,6 +3213,52 @@ wrap_client! {
         fn download_handler(&self) -> Option<DownloadHandler> { Some(crate::downloads::PageDownloadHandler::new()) }
         fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(PopupKeyboardHandler::new()) }
         fn dialog_handler(&self) -> Option<DialogHandler> { Some(crate::file_chooser::PageDialogHandler::new()) }
+        fn permission_handler(&self) -> Option<PermissionHandler> { Some(MicPermissionHandler::new()) }
+    }
+}
+
+// The microphone is allowed for every page, without asking (voice chat on chatgpt.com and the
+// like). Rimba has no Chrome toolbar for Chrome's own permission bubble to hang from, so without
+// this the request was silently denied. Everything else (camera, screen, other permissions) keeps
+// CEF's default handling. Stopgap until a per-site prompt exists.
+wrap_permission_handler! {
+    struct MicPermissionHandler;
+
+    impl PermissionHandler {
+        fn on_request_media_access_permission(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut MediaAccessCallback>,
+        ) -> i32 {
+            let mic = MediaAccessPermissionTypes::DEVICE_AUDIO_CAPTURE.get_raw();
+            match callback {
+                Some(cb) if requested_permissions == mic => {
+                    cb.cont(mic);
+                    1
+                }
+                _ => 0,
+            }
+        }
+
+        fn on_show_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            _prompt_id: u64,
+            _requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut PermissionPromptCallback>,
+        ) -> i32 {
+            match callback {
+                Some(cb) if requested_permissions == PermissionRequestTypes::MIC_STREAM.get_raw() => {
+                    cb.cont(PermissionRequestResult::ACCEPT);
+                    1
+                }
+                _ => 0,
+            }
+        }
     }
 }
 
