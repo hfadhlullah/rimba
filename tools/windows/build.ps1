@@ -34,6 +34,8 @@ if (-not $dll) { throw 'cargo made no rimba DLL' }
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory "$out\licenses" | Out-Null
 Copy-Item "$cef\bootstrap.exe" "$out\rimba.exe"
+$version = [regex]::Match([IO.File]::ReadAllText("$PWD\Cargo.toml"), '(?m)^version = "([\d.]+)"').Groups[1].Value
+python -I tools\windows\resources.py "$out\rimba.exe" assets\icons\rimba.ico $version
 Copy-Item $dll.FullName "$out\rimba.dll"
 Copy-Item "$cef\*" $out -Include *.dll, *.pak, *.bin, *.dat, vk_swiftshader_icd.json
 Copy-Item "$cef\locales" $out -Recurse
@@ -66,14 +68,14 @@ WORKS
   Tabs, favorites, spaces, the Ctrl+Tab list, the command bar (Ctrl+T, Ctrl+L), Settings, the page
   menu, the Box (Ctrl+D or the page menu saves the page), ad blocking, bookmarks from Chrome and Firefox (Settings,
   Search and Box), downloads that can be stopped or moved to the Recycle Bin, and all of it again
-  after a restart. Dragging inside the sidebar, and a tab onto the Save zone.
+  after a restart. Dragging inside the sidebar, and a tab onto the Save zone. Dragging text,
+  pictures and links from a page, and files from Explorer, onto the Save zone.
 
 NOT YET
-  - Dragging pictures, links, text or files from a page or from Explorer into the Box.
   - Several windows (Ctrl+N), a tab dragged out of the window, split view: these do nothing for now.
   - Opening a saved or downloaded file in its program: Rimba shows it in its folder.
   - "Save page as" and "Screenshot to a file": Rimba says that there is no file dialog.
-  - Rimba Vault (passwords), Rimba's icon, and H.264, AAC and protected video.
+  - Rimba Vault (passwords), and H.264, AAC and protected video.
   - Esc does not close the Ctrl+Tab list: Windows opens the Start menu for Ctrl+Esc.
   - The window layouts Windows 11 offers when the pointer rests on the maximise button.
   - An installer.

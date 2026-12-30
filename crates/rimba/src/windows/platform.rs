@@ -25,7 +25,10 @@ use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL};
-use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows_sys::Win32::UI::Shell::{
+    DefSubclassProc, RemoveWindowSubclass, SetCurrentProcessExplicitAppUserModelID,
+    SetWindowSubclass,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::WindowId;
@@ -59,6 +62,10 @@ fn hwnd(window: &Window) -> HWND {
 /// starts, in the browser process.
 pub fn start_process() {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    // One button on the taskbar for all of Rimba's windows, the one its shortcut makes
+    // (tools/windows/installer.iss has the same name).
+    let name: Vec<u16> = "Rimba.Browser\0".encode_utf16().collect();
+    unsafe { SetCurrentProcessExplicitAppUserModelID(name.as_ptr()) };
 }
 
 /// Pointer position on screen, in pixels.
@@ -323,8 +330,27 @@ pub fn forget_window(xid: u64) {
 pub fn set_shape(_window: &Window, _w: i32, _h: i32, _radius: i32, _corners: i32, _clip_left: i32) {
 }
 
-/// The program's icon comes with its version details (part 3 of the port).
-pub fn set_window_icon(_window: &Window) {}
+/// Rimba's icon on the window (its title bar if it has one, the taskbar, Alt+Tab). Chromium gives a
+/// window its own when it is not told another, whatever icon the program has.
+pub fn set_window_icon(window: &Window) {
+    let icon = |png: &[u8]| {
+        let image = image_create()?;
+        (image.add_png(1.0, Some(png)) == 1).then_some(())?;
+        Some(image)
+    };
+    // Twice the size each is shown at on a screen at 100%: Windows scales down well, not up.
+    let small = icon(include_bytes!(
+        "../../../../assets/icons/hicolor/32x32/apps/rimba.png"
+    ));
+    let large = icon(include_bytes!(
+        "../../../../assets/icons/hicolor/64x64/apps/rimba.png"
+    ));
+    let (Some(mut small), Some(mut large)) = (small, large) else {
+        return eprintln!("[window] Rimba's icon cannot be read");
+    };
+    window.set_window_icon(Some(&mut small));
+    window.set_window_app_icon(Some(&mut large));
+}
 
 // Only for panels that are CEF windows (`RIMBA_PANELS=views`), which Windows never had.
 pub fn place_window(_window: &Window, _r: &Rect) {}

@@ -415,6 +415,7 @@ wrap_window_delegate! {
             if let Some(view) = self.view.borrow().as_ref() {
                 window.add_child_view(Some(&mut View::from(view)));
             }
+            crate::platform::set_window_icon(window);
             window.show();
             crate::tabs::on_popup_created(window.clone());
         }

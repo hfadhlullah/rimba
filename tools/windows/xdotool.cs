@@ -57,6 +57,9 @@ static class XDoTool {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref GUITHREADINFO i);
   [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtrW(IntPtr w, int i);
+  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr w, uint m, IntPtr a, IntPtr b, uint f, uint ms, out IntPtr r);
+  [DllImport("user32.dll")] static extern IntPtr GetClassLongPtrW(IntPtr w, int i);
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern uint ExtractIconExW(string f, int i, IntPtr[] big, IntPtr[] small, uint n);
   [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
   [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
@@ -251,6 +254,11 @@ static class XDoTool {
     }
   }
 
+  static void SaveIcon(IntPtr icon, string path) {
+    if (icon == IntPtr.Zero) throw new Exception("no icon");
+    using (var i = Icon.FromHandle(icon)) using (var b = i.ToBitmap()) { b.Save(path, ImageFormat.Png); Console.WriteLine(b.Width + "x" + b.Height); }
+  }
+
   static string State(IntPtr w) {
     var s = new List<string>();
     if (Child(w) || (ExStyle(w) & 0x80) != 0) { s.Add("_NET_WM_STATE_SKIP_TASKBAR"); s.Add("_NET_WM_STATE_SKIP_PAGER"); }
@@ -436,6 +444,14 @@ static class XDoTool {
             IsZoomed(w) ? "true" : "false", IsIconic(w) ? "true" : "false", Style(w), ExStyle(w), hr == 0 ? corner : -1, Class(w)));
           break;
         }
+        case "icon": { // icon <window> small|big <picture>: the icon Windows shows for it
+          var w = Id(next()); bool big = next() == "big"; IntPtr r;
+          SendMessageTimeoutW(w, 0x7F, new IntPtr(big ? 1 : 2), IntPtr.Zero, 2, 2000, out r);
+          if (r == IntPtr.Zero) r = GetClassLongPtrW(w, big ? -14 : -34);
+          SaveIcon(r, next()); break;
+        }
+        case "exeicon": { var r = new IntPtr[1]; ExtractIconExW(next(), 0, r, null, 1); SaveIcon(r[0], next()); break; }
+        case "version": { var v = FileVersionInfo.GetVersionInfo(next()); Console.WriteLine(v.ProductName + " | " + v.FileDescription + " | " + v.CompanyName + " | " + v.ProductVersion); break; }
         case "strangers": // Chromium's own windows over the page: seen, not the main one, and without a name of Rimba's
           foreach (var w in Tops())
             if (IsWindowVisible(w) && w != MainOf(Pid(w)) && Class(w).StartsWith("Chrome_WidgetWin") && !Name(w).StartsWith("Rimba")) { var r = Client(w); Console.WriteLine(Class(w) + " '" + Name(w) + "' " + (r.R - r.L) + "x" + (r.B - r.T)); }
