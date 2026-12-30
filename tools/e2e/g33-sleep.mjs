@@ -9,7 +9,7 @@
 import { mkdtempSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { join } from 'node:path';
-import { WIN, sleep, check, startRimba, stopRimba, until, serve, webPages, sidebarTabs, bridge, dbRows, logText, TMP, wmQuit } from './lib.mjs';
+import { WIN, PORT, sleep, check, startRimba, stopRimba, until, serve, webPages, sidebarTabs, bridge, dbRows, logText, TMP, wmQuit } from './lib.mjs';
 
 const DELAY = +(process.env.RIMBA_SLEEP_SECS || 8);
 const srv = serve(8133, { '/slow.html': () => {} }); // never answers: a load that stays in progress
@@ -18,10 +18,20 @@ const data = mkdtempSync(join(TMP, 'rimba-g33-'));
 const env = { RIMBA_SLEEP_SECS: String(DELAY) };
 const tab = async (n) => (await sidebarTabs()).find((t) => t.title === `Sleep ${n}`);
 const loaded = async (n) => (await tab(n))?.loaded;
+const processes = async () => {
+  const { webSocketDebuggerUrl: url } = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json();
+  const ws = new WebSocket(url);
+  return new Promise((ok, no) => {
+    ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'SystemInfo.getProcessInfo' }));
+    ws.onmessage = (m) => { ws.close(); ok(JSON.parse(m.data).result.processInfo); };
+    ws.onerror = no;
+  });
+};
 // Renderers (forked from the sandboxed zygote, so they keep its `--type=zygote` name) among the
 // descendants of the browser process.
 const renderers = (h) => {
-  if (WIN) return execSync(`powershell -NoProfile -Command "@(Get-CimInstance Win32_Process -Filter 'ParentProcessId=${h.proc.pid}' | Where-Object CommandLine -Match 'type=renderer').Count"`, { encoding: 'utf8' }).trim();
+  // Windows: as Chromium counts them (listing processes there can take longer than the delay).
+  if (WIN) return processes().then((all) => all.filter((p) => p.type === 'renderer').length);
   const rows = execSync('ps -eo pid=,ppid=,args=', { encoding: 'utf8' }).split('\n').filter(Boolean).map((l) => { const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l); return { pid: +m[1], ppid: +m[2], args: m[3] }; });
   const mine = new Set([h.proc.pid]);
   for (let grew = true; grew;) { grew = false; for (const r of rows) if (!mine.has(r.pid) && mine.has(r.ppid)) { mine.add(r.pid); grew = true; } }
@@ -39,12 +49,12 @@ try {
   // E and F are the shown tab and the loading one; A is the one to sleep (leave it).
   await bridge('tab.activate', { id: String((await tab('E')).id) }); await sleep(500);
   const t0 = Date.now();
-  const r0 = +renderers(h), w0 = (await webPages()).length;
+  const r0 = +(await renderers(h)), w0 = (await webPages()).length;
   // let A's page hold a value and a draft the sleep may lose
   const asleepA = await until(async () => (await loaded('A')) === false && Date.now(), 'A to sleep', (DELAY + 12) * 1000);
   const took = (asleepA - t0) / 1000;
   await sleep(1200);
-  const r1 = +renderers(h), w1 = (await webPages()).length;
+  const r1 = +(await renderers(h)), w1 = (await webPages()).length;
   console.log(`   renderers ${r0} -> ${r1}, page targets ${w0} -> ${w1}, A slept ${took.toFixed(1)} s after the check started`);
   check('G-01 after the delay the background tab\'s window and renderer are gone', w1 < w0 && r1 < r0, `page targets ${w0}->${w1}, renderers ${r0}->${r1}`);
   const rowsA = dbRows(data, "select url from tabs").flat();
