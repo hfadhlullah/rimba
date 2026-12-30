@@ -78,7 +78,9 @@ fn main() {
     wait_for_quit(&data_dir, &cache);
     clear_stale_lock(&cache);
     let settings = Settings {
-        no_sandbox: 1,
+        // Renderers run in Chromium's sandbox. Without a usable one (no user namespaces and no
+        // setuid helper) the engine refuses to start, rather than running pages unprotected.
+        no_sandbox: 0,
         root_cache_path: CefString::from(cache.to_string_lossy().as_ref()),
         cache_path: CefString::from(cache.to_string_lossy().as_ref()),
         log_severity: LogSeverity::WARNING,
