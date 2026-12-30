@@ -193,6 +193,28 @@ pub fn open_command(path: &Path) -> Command {
     c
 }
 
+/// Move a file to the Recycle Bin; false when it stays where it is. Where there is no bin (a
+/// network drive) Windows asks before it deletes for good. May take a while.
+pub fn move_to_trash(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::{
+        FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+        FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW,
+    };
+    // A list of full paths, ended by an empty one.
+    let mut from: Vec<u16> = path.as_os_str().encode_wide().collect();
+    from.extend([0, 0]);
+    let mut op: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
+    op.wFunc = FO_DELETE;
+    op.pFrom = from.as_ptr();
+    op.fFlags =
+        (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOF_WANTNUKEWARNING)
+            as u16;
+    // SAFETY: `from` outlives the call and ends in two zeros.
+    let done = unsafe { SHFileOperationW(&mut op) } == 0 && op.fAnyOperationsAborted == 0;
+    done && !path.exists()
+}
+
 // ------------------------------------------------------------------ the frameless main window
 
 /// Make `window` Rimba's: no frame, but one that moves, resizes, snaps and maximises like any

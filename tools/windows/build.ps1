@@ -64,13 +64,13 @@ Licences of what it is built from:  the licenses folder
 
 WORKS
   Tabs, favorites, spaces, the Ctrl+Tab list, the command bar (Ctrl+T, Ctrl+L), Settings, the page
-  menu, the Box (Ctrl+D or the page menu saves the page), ad blocking, and all of it again after a
-  restart. Dragging inside the sidebar, and a tab onto the Save zone.
+  menu, the Box (Ctrl+D or the page menu saves the page), ad blocking, bookmarks from Chrome and Firefox (Settings,
+  Search and Box), downloads that can be stopped or moved to the Recycle Bin, and all of it again
+  after a restart. Dragging inside the sidebar, and a tab onto the Save zone.
 
 NOT YET
   - Dragging pictures, links, text or files from a page or from Explorer into the Box.
-  - Several windows (Ctrl+N, Move to new window), a tab dragged out of the window, split view:
-    these do nothing for now.
+  - Several windows (Ctrl+N), a tab dragged out of the window, split view: these do nothing for now.
   - Opening a saved or downloaded file in its program: Rimba shows it in its folder.
   - "Save page as" and "Screenshot to a file": Rimba says that there is no file dialog.
   - Rimba Vault (passwords), Rimba's icon, and H.264, AAC and protected video.

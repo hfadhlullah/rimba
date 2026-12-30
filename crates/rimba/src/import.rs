@@ -57,14 +57,18 @@ pub fn home() -> PathBuf {
         .unwrap_or_default()
 }
 
-const CHROME_DIRS: [&str; 5] = [
+// Windows' own places stand in the same lists: on the other system a folder is simply not there.
+const CHROME_DIRS: [&str; 7] = [
+    "AppData/Local/Google/Chrome/User Data",
+    "AppData/Local/Chromium/User Data",
     ".config/google-chrome",
     ".config/chromium",
     ".var/app/com.google.Chrome/config/google-chrome",
     ".var/app/org.chromium.Chromium/config/chromium",
     "snap/chromium/common/chromium",
 ];
-const FIREFOX_DIRS: [&str; 3] = [
+const FIREFOX_DIRS: [&str; 4] = [
+    "AppData/Roaming/Mozilla/Firefox/Profiles",
     ".mozilla/firefox",
     ".var/app/org.mozilla.firefox/.mozilla/firefox",
     "snap/firefox/common/.mozilla/firefox",
@@ -270,6 +274,20 @@ mod tests {
                 (Browser::Firefox, "def.default".to_string()),
             ]
         );
+        // Windows' places.
+        let win = home.join("win");
+        for (dir, file) in [
+            ("AppData/Local/Google/Chrome/User Data/Default", "Bookmarks"),
+            (
+                "AppData/Roaming/Mozilla/Firefox/Profiles/xyz.default-release",
+                "places.sqlite",
+            ),
+        ] {
+            std::fs::create_dir_all(win.join(dir)).unwrap();
+            std::fs::write(win.join(dir).join(file), CHROME).unwrap();
+        }
+        let found: Vec<String> = find_sources(&win).into_iter().map(|s| s.profile).collect();
+        assert_eq!(found, ["Default", "xyz.default-release"]);
         // A missing home finds nothing.
         assert!(find_sources(&home.join("nowhere")).is_empty());
         let _ = std::fs::remove_dir_all(&home);

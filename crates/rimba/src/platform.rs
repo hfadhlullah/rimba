@@ -995,6 +995,19 @@ pub fn open_command(path: &std::path::Path) -> std::process::Command {
     c
 }
 
+/// Move a file to the desktop's trash; false when it stays where it is. May take a while.
+#[cfg(target_os = "linux")]
+pub fn move_to_trash(path: &std::path::Path) -> bool {
+    std::process::Command::new("gio")
+        .args(["trash", "--"])
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 #[cfg(target_os = "linux")]
 pub fn set_skip_taskbar(window: &Window, skip: bool) {
     edges::set_skip(window, skip);

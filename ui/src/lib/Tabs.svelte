@@ -3,7 +3,7 @@
   import TabRow from './TabRow.svelte';
   import { tick, onMount } from 'svelte';
   import { Lift } from './lift';
-  import { on, send } from './bridge';
+  import { on, send, WINDOWS } from './bridge';
   import X from '@lucide/svelte/icons/x';
   import { overSpace, leaveSpaces } from './spaceDrop';
   import type { SpaceInfo, TabInfo, TabGroup } from './messages';
@@ -442,7 +442,7 @@
     <button role="menuitem" onclick={() => menuDo('rename')}>Rename tab</button>
     <button role="menuitem" onclick={() => menuDo('fav')}>Add to Favorites</button>
     <button role="menuitem" onclick={() => menuDo('mute')}>{tabs.find((t) => t.id === menu!.id)?.muted ? 'Unmute tab' : 'Mute tab'}</button>
-    <button role="menuitem" onclick={() => menuDo('window')}>Move to new window</button>
+    {#if !WINDOWS}<button role="menuitem" onclick={() => menuDo('window')}>Move to new window</button>{/if}
     {#each spaces.filter((s) => s.id !== tabs[0]?.space) as s (s.id)}
       <button role="menuitem" onclick={() => toSpace(s.id)}>Move to {s.name}</button>
     {/each}

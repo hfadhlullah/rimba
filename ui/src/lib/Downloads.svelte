@@ -5,7 +5,7 @@
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import X from '@lucide/svelte/icons/x';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
-  import { send } from './bridge';
+  import { send, WINDOWS } from './bridge';
   import type { DownloadInfo } from './messages';
 
   // The footer's downloads popup (DESIGN.md "Downloads"): this session's latest downloads in a
@@ -112,7 +112,7 @@
             {@render button(d, 'download.stop', 'Stop', `Stop ${d.name}`, X)}
           {:else if d.state === 'done'}
             {@render button(d, 'download.show', 'Show in folder', `Show ${d.name} in its folder`, FolderOpen)}
-            {@render button(d, 'download.trash', 'Move to trash', `Move ${d.name} to the trash`, Trash2)}
+            {@render button(d, 'download.trash', WINDOWS ? 'Move to Recycle Bin' : 'Move to trash', `Move ${d.name} to the ${WINDOWS ? 'Recycle Bin' : 'trash'}`, Trash2)}
           {:else}
             {@render button(d, 'download.forget', 'Remove from list', `Remove ${d.name} from the list`, X)}
           {/if}

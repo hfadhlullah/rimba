@@ -510,21 +510,19 @@ pub fn trash(id: u32) {
         .unwrap_or_default();
     // On a thread: a slow disk must not hold the interface.
     std::thread::spawn(move || {
-        let ok = std::process::Command::new("gio")
-            .args(["trash", "--"])
-            .arg(&path)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
+        let ok = crate::platform::move_to_trash(&path);
         crate::bridge::post_ui(move || {
+            let bin = if cfg!(windows) {
+                "Recycle Bin"
+            } else {
+                "trash"
+            };
             eprintln!("[download] trash {}: {ok}", path.display());
             if ok {
                 forget(id);
-                crate::toast::show(&format!("Moved {name} to the trash"), None);
+                crate::toast::show(&format!("Moved {name} to the {bin}"), None);
             } else {
-                crate::toast::show(&format!("Could not move {name} to the trash"), None);
+                crate::toast::show(&format!("Could not move {name} to the {bin}"), None);
             }
         });
     });
