@@ -54,10 +54,11 @@ try {
   if (WIN) strangers.push(sh('xdotool strangers || true'));
   check('and Move to trash', (await st(long)) === (WIN ? 'Move to Recycle Bin' : 'Move to trash'), await st(long));
   await click(); await until(async () => (await st(long)) === null, 'the row to go');
+  // Before the slow look into the bin: it stays 3 s.
+  check('a message says so', !!(await until(() => named('Rimba toast'), 'the message', 3000).then(() => 1, () => 0)));
   const bin = join(data, 'Trash/files');
   const inBin = WIN ? execFileSync('powershell', ['-NoProfile', '-Command', "(New-Object -ComObject Shell.Application).Namespace(10).Items() | ForEach-Object { $_.Path + '|' + $_.Name }"], { encoding: 'utf8' }) : existsSync(bin) ? String(readdirSync(bin)) : '';
   check('the file is in the trash, not deleted', !existsSync(join(dl, long)) && inBin.includes('Delivery label with a long name'), inBin.trim() || 'not there');
-  check('a message says so', named('Rimba toast') !== '');
   check('the other file is untouched', existsSync(join(dl, 'keep.pdf')) && (await st('keep.pdf')) !== null);
   check('the keyboard is still in the popup', (await sb("!!document.activeElement?.closest('.dl-pop')")) === true);
   for (const c of ['stop', 'trash', 'forget']) await bridge(`download.${c}`, { id: '999' });
