@@ -21,6 +21,21 @@ toolbox run -c rimba-dev just run https://example.com
 toolbox run -c rimba-dev just check         # fmt, clippy, tests, ui check
 ```
 
+### One file for any Linux
+
+`toolbox run -c rimba-dev just appimage` builds a release and packs it as
+`target/dist/Rimba-x86_64.AppImage` (needs `sudo dnf install squashfs-tools zstd desktop-file-utils`
+in the toolbox). It runs on x86-64 systems with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, current
+Fedora and Arch) and needs `fusermount3` or `fusermount` (package `fuse3`); without it, start it with
+`--appimage-extract-and-run`. Libraries some desktops lack (NSS, ATK, CUPS, OpenSSL 3...) come with it and
+are used only where the system has none (`tools/appimage/fallback-libs.txt`).
+
+Pages run in Chromium's sandbox, which needs unprivileged user namespaces. Ubuntu 23.10 and newer
+allow them only to programs with an AppArmor profile: Rimba then says so at the start and prints the
+command that adds one. It never starts without the sandbox by itself.
+
+`tools/appimage/check.sh fedora|arch|ubuntu24|ubuntu22|debian12` tests the file in a clean container.
+
 Optional pieces:
 
 - Ad blocking: `tools/fetch-filterlists.sh` downloads EasyList and EasyPrivacy into
