@@ -16,7 +16,7 @@
 //! tab.rename?id=&name= | sidebar.edit?on=0|1 | switcher.pick?id=
 //! toast.undo | toast.hide
 //! find.start?text= | find.next | find.prev | find.stop
-//! download.show?id= | download.open?id= | download.folder | downloads.seen
+//! download.show?id= | download.open?id= | download.stop?id= | download.trash?id= | download.forget?id= | download.folder | downloads.seen
 //! sidebar.expand?ts= | sidebar.collapse | sidebar.pin?on=0|1 | sidebar.hold?on=0|1 | sidebar.ready
 //! drop.item?kind=&data=&title=&names= | drop.hide | drop.ready
 //! box.open?id= | box.show | box.close?back=0|1 | shelf.collapse?on=0|1

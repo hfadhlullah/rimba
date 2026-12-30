@@ -466,6 +466,21 @@ fn dispatch(cmd: &str, query: &str) {
                 crate::downloads::open(id);
             }
         }
+        "download.stop" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::downloads::stop(id);
+            }
+        }
+        "download.trash" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::downloads::trash(id);
+            }
+        }
+        "download.forget" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::downloads::forget(id);
+            }
+        }
         "download.folder" => crate::downloads::open_folder(),
         "downloads.seen" => crate::downloads::seen(),
         "ext.popup" => crate::extensions::open_popup(),
