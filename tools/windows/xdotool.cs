@@ -436,6 +436,10 @@ static class XDoTool {
             IsZoomed(w) ? "true" : "false", IsIconic(w) ? "true" : "false", Style(w), ExStyle(w), hr == 0 ? corner : -1, Class(w)));
           break;
         }
+        case "strangers": // Chromium's own windows over the page: seen, not the main one, and without a name of Rimba's
+          foreach (var w in Tops())
+            if (IsWindowVisible(w) && w != MainOf(Pid(w)) && Class(w).StartsWith("Chrome_WidgetWin") && !Name(w).StartsWith("Rimba")) { var r = Client(w); Console.WriteLine(Class(w) + " '" + Name(w) + "' " + (r.R - r.L) + "x" + (r.B - r.T)); }
+          break;
         case "children": foreach (var c in Children(Id(next()))) { var r = Client(c); Console.WriteLine(c.ToInt64() + " " + (IsWindowVisible(c) ? "shown" : "hidden") + " " + r.L + "," + r.T + " " + (r.R - r.L) + "x" + (r.B - r.T) + " " + Class(c) + " " + Name(c)); } break;
         default: throw new Exception("unknown command " + cmd);
       }

@@ -4,7 +4,7 @@
 import { mkdtempSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { sleep, sh, move, cdp, bridge, mainWin, geometry, until, startRimba, stopRimba, serve, check, results, named, shot as whole, TMP, ROOT, WIN } from './lib.mjs';
+import { sleep, sh, move, cdp, bridge, mainWin, geometry, until, startRimba, stopRimba, serve, check, results, logText, named, shot as whole, TMP, ROOT, WIN } from './lib.mjs';
 
 const OUT = process.env.OUT || join(ROOT, 'target/e2e-tmp/shots'); mkdirSync(OUT, { recursive: true });
 const dl = mkdtempSync(join(TMP, 'rimba-dl106-')), data = mkdtempSync(join(TMP, 'rimba-g106-'));
@@ -42,6 +42,7 @@ try {
   move(g.x + 900, g.y + 200); await sleep(400);
   check('Stop ends the download and leaves no part of it', (await st('slow.bin')) === 'Stopped' && !readdirSync(dl).some((f) => /slow|crdownload/i.test(f)), `${await st('slow.bin')}, ${readdirSync(dl)}`);
   check('the ring is gone', (await sb("!!document.querySelector('.dl-ring')")) === false);
+  const strangers = []; if (WIN) { await sleep(1000); strangers.push(sh('xdotool strangers || true')); }
   await act('slow.bin', 'forget'); shot('forget');
   check('a stopped row says Remove from list', (await st('slow.bin')) === 'Remove from list');
   await click(); check('and goes', (await st('slow.bin')) === null);
@@ -50,6 +51,7 @@ try {
   const fit = await sb(`(() => { const r = ${row(long)}, a = r.querySelector('.dl__acts').getBoundingClientRect(), n = r.querySelector('.dl__name').getBoundingClientRect(); return a.left - n.right; })()`);
   check('the name does not run under the buttons', fit >= 0, String(fit));
   await act(long, 'trash'); shot('trash');
+  if (WIN) strangers.push(sh('xdotool strangers || true'));
   check('and Move to trash', (await st(long)) === (WIN ? 'Move to Recycle Bin' : 'Move to trash'), await st(long));
   await click(); await until(async () => (await st(long)) === null, 'the row to go');
   const bin = join(data, 'Trash/files');
@@ -62,5 +64,7 @@ try {
   await sleep(300); check('an id Rimba does not know does nothing', readdirSync(dl).join() === 'keep.pdf', readdirSync(dl).join());
   await act('keep.pdf', 'trash'); await click(); await until(() => sb("!document.querySelector('.dl-pop') && !document.getElementById('downloadsBtn')"), 'the popup to close');
   check('the last row gone, popup and button go too', true);
+  if (WIN) { strangers.push(sh('xdotool strangers || true')); check("Chromium's own list of downloads never opens over the page", strangers.every((x) => !x), strangers.filter(Boolean).join('; ')); }
+  check('and is turned off without a complaint', !/cannot turn Chromium|no profile to turn/.test(logText(h)));
 } catch (e) { check('g106 ran to the end', false, e.stack || e.message); } finally { await stopRimba(h); srv.close(); }
 const bad = results.filter((r) => !r.ok); console.log(bad.length ? `${bad.length} FAILED` : 'ALL PASS'); process.exit(bad.length ? 1 : 0);

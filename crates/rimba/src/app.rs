@@ -150,6 +150,7 @@ wrap_browser_process_handler! {
             // Only the Rimba that owns the profile gets here (see extensions::prune_slim).
             crate::extensions::prune_slim();
             crate::extensions::allow_reload();
+            crate::downloads::no_chromium_list();
             crate::window::open_main_window();
             crate::tabs::start_sleep_timer();
         }

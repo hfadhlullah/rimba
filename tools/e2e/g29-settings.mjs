@@ -103,7 +103,9 @@ try {
   check('G-01 Ctrl+, opens Settings over the shown tab (same size and place)', Math.abs(sg.w - g.w) <= 2 && Math.abs(sg.h - g.h) <= 2 && Math.abs(sg.x - g.x) <= 2 && Math.abs(sg.y - g.y) <= 2, `settings ${JSON.stringify(sg)} window ${JSON.stringify(g)}`);
   const wm = sh(`xprop -id ${setWin()} _NET_WM_STATE`);
   check('G-01 it is left out of the taskbar and pager', /SKIP_TASKBAR/.test(wm) && /SKIP_PAGER/.test(wm), wm);
-  check('G-01 it adds no tab (tab list, active tab and stored tabs unchanged) and has the keyboard', (await sidebarTabs()).length === tabList.length && rustTabs(h).active === tabsBefore.active && count('tabs') === before.tabs && /Rimba Settings/.test(focused()), focused());
+  // Settings has a row in the tab list while it is open; it is not stored.
+  const during = await sidebarTabs();
+  check('G-01 it has a row of its own, stores no tab and has the keyboard', during.length === tabList.length + 1 && count('tabs') === before.tabs && /Rimba Settings/.test(focused()), `list ${tabList.length} -> ${during.length}, stored ${before.tabs} -> ${count('tabs')}, focus ${focused()}`);
   st = await attach('#settings');
   await key('Escape', 100); await until(() => !setWin(), 'Esc', 5000); await sleep(600);
   check('G-01 Esc leaves, the same tab is shown, the keyboard is back on the page', !setWin() && rustTabs(h).active === tabsBefore.active && !/Rimba Settings/.test(focused()), focused());

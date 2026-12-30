@@ -135,6 +135,21 @@ fn release(id: u32) {
     });
 }
 
+/// Chromium's own list of downloads opens over the page when one ends (seen on Windows); the
+/// sidebar has Rimba's.
+pub fn no_chromium_list() {
+    let (Some(c), Some(mut off)) = (request_context_get_global_context(), value_create()) else {
+        return eprintln!("[download] no profile to turn Chromium's list off in");
+    };
+    off.set_bool(0);
+    let name = CefString::from("download_bubble.partial_view_enabled");
+    // Not `default()`: see `extensions::allow_reload`.
+    let mut why = CefString::from(" ");
+    if c.set_preference(Some(&name), Some(&mut off), Some(&mut why)) != 1 {
+        eprintln!("[download] cannot turn Chromium's list off ({why})");
+    }
+}
+
 thread_local! {
     /// "Save image as…" was picked: the download it starts asks where to save (until then).
     static ASK_NEXT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
