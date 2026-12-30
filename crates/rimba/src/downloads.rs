@@ -44,6 +44,10 @@ struct State {
     by_id: HashMap<u32, PathBuf>,
     /// Download id to the browser that started it, while it runs (such a tab never sleeps).
     running: HashMap<u32, i32>,
+    /// Download id to CEF's handle on it, while it runs (`stop`).
+    handles: HashMap<u32, DownloadItemCallback>,
+    /// Stopped before CEF gave its handle: stopped at its first update.
+    stop_asap: HashSet<u32>,
     /// This session's downloads, newest first, at most `KEEP`.
     list: Vec<Entry>,
     /// Finished since the popup was last opened (the button's dot).
@@ -183,14 +187,31 @@ wrap_download_handler! {
             &self,
             _browser: Option<&mut Browser>,
             item: Option<&mut DownloadItem>,
-            _callback: Option<&mut DownloadItemCallback>,
+            callback: Option<&mut DownloadItemCallback>,
         ) {
             let Some(item) = item else { return };
             let id = item.id();
+            if item.is_in_progress() == 1 {
+                let stop = STATE.with(|s| {
+                    let mut s = s.borrow_mut();
+                    if let Some(c) = &callback {
+                        s.handles.insert(id, (*c).clone());
+                    }
+                    callback.is_some() && s.stop_asap.remove(&id)
+                });
+                if stop {
+                    return stop_now(id);
+                }
+            }
             if item.is_in_progress() != 1 {
                 // Finished, cancelled or failed: its path is free for the next one.
                 release(id);
-                STATE.with(|s| s.borrow_mut().running.remove(&id));
+                STATE.with(|s| {
+                    let mut s = s.borrow_mut();
+                    s.running.remove(&id);
+                    s.handles.remove(&id);
+                    s.stop_asap.remove(&id);
+                });
             }
             let status = if item.is_complete() == 1 {
                 Status::Done
@@ -434,6 +455,79 @@ pub fn open(id: u32) {
     }
     eprintln!("[download] open {}", path.display());
     launch(&path);
+}
+
+/// Stop a running download; CEF deletes the part it had written.
+pub fn stop(id: u32) {
+    let known = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let running = s
+            .list
+            .iter()
+            .any(|e| e.id == id && e.status == Status::Running);
+        if running && !s.handles.contains_key(&id) {
+            s.stop_asap.insert(id);
+        }
+        running
+    });
+    if known {
+        stop_now(id);
+    }
+}
+
+fn stop_now(id: u32) {
+    // Taken out first: `cancel` may call `on_download_updated` before it returns.
+    if let Some(handle) = STATE.with(|s| s.borrow_mut().handles.remove(&id)) {
+        eprintln!("[download] stop {id}");
+        handle.cancel();
+    }
+}
+
+/// Take a download that has ended off the list; its file stays.
+pub fn forget(id: u32) {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.list.retain(|e| e.id != id || e.status == Status::Running);
+        if !s.list.iter().any(|e| e.id == id) {
+            s.done.remove(&id);
+        }
+    });
+    emit();
+}
+
+/// Move a finished download's file to the desktop's trash and take it off the list. Like `open`,
+/// only a path from this session's own list. The file stays where it is when that fails.
+pub fn trash(id: u32) {
+    let Some(path) = path_of(id, true) else {
+        return;
+    };
+    if !path.is_file() {
+        return forget(id);
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    // On a thread: a slow disk must not hold the interface.
+    std::thread::spawn(move || {
+        let ok = std::process::Command::new("gio")
+            .args(["trash", "--"])
+            .arg(&path)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        crate::bridge::post_ui(move || {
+            eprintln!("[download] trash {}: {ok}", path.display());
+            if ok {
+                forget(id);
+                crate::toast::show(&format!("Moved {name} to the trash"), None);
+            } else {
+                crate::toast::show(&format!("Could not move {name} to the trash"), None);
+            }
+        });
+    });
 }
 
 /// The popup's "Open Downloads folder".

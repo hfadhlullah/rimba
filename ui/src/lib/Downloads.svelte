@@ -2,6 +2,8 @@
   import FileDown from '@lucide/svelte/icons/file-down';
   import FileIcon from '@lucide/svelte/icons/file';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
+  import Trash2 from '@lucide/svelte/icons/trash-2';
+  import X from '@lucide/svelte/icons/x';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import { send } from './bridge';
   import type { DownloadInfo } from './messages';
@@ -9,12 +11,22 @@
   // The footer's downloads popup (DESIGN.md "Downloads"): this session's latest downloads in a
   // glass panel above the footer, drawn like the collapsed Shelf's peek. A finished row opens the
   // file (Rust only opens a path from its own list, and shows the folder for a file that would run
-  // code); each row's folder button shows the file in its folder; the last row opens the Downloads
-  // folder. Not in the Canopy concept: built from its Shelf peek and footer button.
+  // code). A running row can be stopped, a finished one shown in its folder or moved to the trash, a
+  // stopped or failed one taken off the list; the status line names the button under the pointer,
+  // where a tooltip would cover the next row. The last row opens the Downloads folder. Not in the Canopy concept: built from its Shelf peek and footer button.
   let { items, onclose }: { items: DownloadInfo[]; onclose: () => void } = $props();
 
   const SHOWN = 8;
   let panel: HTMLElement | undefined = $state();
+  /** The button under the pointer or with the keyboard: its row's status line says what it does. */
+  let hint = $state<{ id: number; text: string } | null>(null);
+
+  function act(cmd: string, id: number) {
+    hint = null;
+    // The button goes with its row or its state: the keyboard stays in the popup (Esc).
+    if (cmd !== 'download.show') panel?.focus({ preventScroll: true });
+    send(cmd, { id: String(id) });
+  }
 
   function size(n: number): string {
     if (n < 1024) return `${n} B`;
@@ -37,16 +49,32 @@
       case 'done':
         return `${size(d.total || d.received)} · Done`;
       case 'cancelled':
-        return 'Cancelled';
+        return 'Stopped';
       default:
         return 'Failed';
     }
   }
 
   $effect(() => {
-    panel?.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+    // The panel, not its first button: Enter must not stop a download by surprise.
+    panel?.focus({ preventScroll: true });
   });
 </script>
+
+{#snippet button(d: DownloadInfo, cmd: string, text: string, label: string, Icon: typeof X)}
+  <button
+    class="dl__act"
+    data-act={cmd}
+    aria-label={label}
+    onpointerenter={() => (hint = { id: d.id, text })}
+    onpointerleave={() => (hint = null)}
+    onfocus={() => (hint = { id: d.id, text })}
+    onblur={() => (hint = null)}
+    onclick={() => act(cmd, d.id)}
+  >
+    <Icon size={16} strokeWidth={1.8} />
+  </button>
+{/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div
@@ -76,12 +104,19 @@
           </span>
           <span class="dl__txt">
             <span class="dl__name">{d.name}</span>
-            <span class="dl__st num">{status(d)}</span>
+            <span class="dl__st num">{hint?.id === d.id ? hint.text : status(d)}</span>
           </span>
         </button>
-        <button class="dl__dir" aria-label="Show {d.name} in its folder" title="Show in folder" onclick={() => send('download.show', { id: String(d.id) })}>
-          <FolderOpen size={16} strokeWidth={1.8} />
-        </button>
+        <span class="dl__acts">
+          {#if d.state === 'running'}
+            {@render button(d, 'download.stop', 'Stop', `Stop ${d.name}`, X)}
+          {:else if d.state === 'done'}
+            {@render button(d, 'download.show', 'Show in folder', `Show ${d.name} in its folder`, FolderOpen)}
+            {@render button(d, 'download.trash', 'Move to trash', `Move ${d.name} to the trash`, Trash2)}
+          {:else}
+            {@render button(d, 'download.forget', 'Remove from list', `Remove ${d.name} from the list`, X)}
+          {/if}
+        </span>
         {#if d.state === 'running'}
           <span class="dl__bar" aria-hidden="true"><span class:is-unknown={!d.total} style:width={d.total ? `${(d.received / d.total) * 100}%` : '30%'}></span></span>
         {/if}
@@ -138,21 +173,22 @@
   .dl__row.is-off .dl__name { color: var(--ink-2); }
   .num { font-variant-numeric: tabular-nums; }
 
-  /* The folder button: on the row's hover or keyboard focus, like the favourites' remove x. */
-  .dl__dir {
-    position: absolute;
-    right: var(--s-1);
+  /* The row's buttons: on its hover or keyboard focus, like the favourites' remove x; Stop always.
+     The name makes room for them only then. */
+  .dl__acts { position: absolute; right: var(--s-1); display: flex; opacity: 0; transition: opacity var(--t-hover) var(--ease-out); }
+  .dl__row:hover .dl__acts, .dl__row:focus-within .dl__acts, .dl__row[data-state='running'] .dl__acts { opacity: 1; }
+  .dl__row[data-state='done']:hover .dl__open, .dl__row[data-state='done']:focus-within .dl__open { padding-right: calc(64px + var(--s-2)); }
+  .dl__row[data-state='running'] .dl__open { padding-bottom: calc(var(--s-1) + 6px); }
+  .dl__act {
     width: 32px;
     height: 32px;
     display: grid;
     place-items: center;
     border-radius: var(--r-thumb);
     color: var(--ink-3);
-    opacity: 0;
-    transition: opacity var(--t-hover) var(--ease-out);
   }
-  .dl__row:hover .dl__dir, .dl__row:focus-within .dl__dir { opacity: 1; }
-  .dl__dir:hover { color: var(--ink); background: var(--well-2); }
+  .dl__act:hover, .dl__act:focus-visible { color: var(--ink); background: var(--well-2); }
+  .dl__act:active { transform: scale(.94); transition: transform var(--t-press) var(--ease-out); }
 
   .dl__bar { position: absolute; left: calc(var(--s-2) + 16px + var(--s-2)); right: calc(32px + var(--s-2)); bottom: 3px; height: 2px; border-radius: var(--r-pill); background: var(--line); overflow: hidden; }
   .dl__bar > span { display: block; height: 100%; border-radius: inherit; background: var(--moss); transition: width 240ms var(--ease-out); }
@@ -177,7 +213,7 @@
   @media (prefers-reduced-motion: reduce) {
     .dl-pop { animation: dlFade 120ms var(--ease-out) 1; }
     .dl__bar > span.is-unknown { animation: none; }
-    .dl__open:not(:disabled):active, .dl__folder:active { transform: none; }
+    .dl__open:not(:disabled):active, .dl__folder:active, .dl__act:active { transform: none; }
   }
   @keyframes dlFade { from { opacity: 0; } to { opacity: 1; } }
 </style>
