@@ -30,6 +30,8 @@ try {
   // it ends at once. Held still (SIGSTOP) for 2 s, it is a Rimba that is still closing.
   await until(() => existsSync(join(data, 'rimba', 'quitting.pid')), 'the quitting marker', 5000);
   still();
+  await sleep(200);
+  const held = alive(a); // on a slow machine it can be gone before it is held: then there is nothing to wait for
   b = startRimba({ data, args: [], log: join(data, 'b.log') });
   const t0 = Date.now();
   await sleep(2000);
@@ -41,7 +43,8 @@ try {
   const log = logText(b);
   console.log('# new start log:', log.split('\n').filter((l) => /rimba:|\[profile\]/.test(l)).join(' | '));
   check('started right after closing, the new Rimba opens its window and the last session', alive(b) && pages.length === 1 && /R1/.test(pages[0]?.url || ''), `${pages.length} pages, ${Date.now() - t0} ms`);
-  check('it waited for the closing one rather than ending', /still closing: waiting/.test(log) && !/engine did not start/.test(log));
+  if (!held) console.log('SKIP it waited for the closing one — that one had already ended');
+  else check('it waited for the closing one rather than ending', /still closing: waiting/.test(log) && !/engine did not start/.test(log));
 } catch (e) { console.log('FAIL script error —', e.message); } finally {
   goOn();
   for (const h of [a, b, c]) if (h) await stopRimba(h);
