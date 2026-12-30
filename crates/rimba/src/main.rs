@@ -10,6 +10,9 @@ mod bridge;
 mod cmdbar;
 mod downloads;
 mod drop;
+#[cfg(windows)]
+#[path = "windows/droptarget.rs"]
+mod droptarget;
 mod essentials;
 mod extensions;
 mod favorites;

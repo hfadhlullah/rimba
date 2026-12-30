@@ -1,13 +1,13 @@
 // Windows: the mouse and the keyboard in the panels, with real events (SendInput): click, double
 // click, right click, wheel, a drag in the sidebar, accents (dead keys, AltGr), shortcuts, the page
 // taking the keyboard back, Alt+F4. And what part 1 of the port leaves out stays quiet: Ctrl+N, a
-// tab dragged out of the window, split view, drags from a page and from another program
+// tab dragged out of the window, split view. Drags from a page and from another program onto the
+// Save zone are in w09-drag-box.mjs
 // (tools/windows/e2e.ps1).
-import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { sleep, sh, move, click, cdp, bridge, mainWin, geometry, named, shot, until, startRimba, stopRimba, sidebarTabs, webPages, dbRows, logText, check, results, TMP } from './lib.mjs';
+import { sleep, sh, move, click, cdp, bridge, mainWin, geometry, named, shot, until, startRimba, stopRimba, sidebarTabs, dbRows, logText, check, results, TMP } from './lib.mjs';
 
 const OUT = process.env.SHOTS || TMP;
 const PORT = 8434;
@@ -16,9 +16,7 @@ const server = createServer((req, res) => {
   res.writeHead(200, { 'content-type': 'text/html' });
   res.end(`<!doctype html><meta charset=utf-8><title>Page ${n}</title><body style="margin:0;height:4000px;font:20px sans-serif">
 <input id=field style="position:absolute;left:40px;top:40px;width:300px;height:40px">
-<a id=link href="https://example.com/x" style="position:absolute;left:40px;top:120px">a link to drag</a>
-<script>window.__keys=[];addEventListener('keydown',e=>window.__keys.push(e.key),true);window.__wheel=0;addEventListener('wheel',e=>window.__wheel+=e.deltaY);
-window.__drags=0;addEventListener('dragstart',()=>window.__drags++);</script>`);
+<script>window.__keys=[];addEventListener('keydown',e=>window.__keys.push(e.key),true);window.__wheel=0;addEventListener('wheel',e=>window.__wheel+=e.deltaY);</script>`);
 }).listen(PORT, '127.0.0.1');
 const url = (n) => `http://localhost:${PORT}/?n=${n}`;
 const data = mkdtempSync(join(TMP, 'rimba-w04-'));
@@ -120,17 +118,6 @@ try {
     const zone = named('Rimba drop zone'); sh('xdotool mouseup 1'); await sleep(2000);
     check('a tab dropped on the Save zone is saved in the Box', !!zone && items() === b0 + 1, `zone ${zone || 'hidden'}, ${b0} -> ${items()} items`); }
   await sleep(1500);
-  { const n = await active(), p = page(); await cdp(`n=${n}`, 'scrollTo(0,0)'); const r = await cdp(`n=${n}`, `(() => { const r = document.getElementById('link').getBoundingClientRect(); return [r.x + 30, r.y + r.height / 2]; })()`);
-    await slow({ x: p.x + r[0], y: p.y + r[1] }, { x: p.x + 500, y: p.y + 300 }); shot(join(OUT, 'link-drag.png'));
-    const zone = named('Rimba drop zone'); sh('xdotool mouseup 1'); await sleep(900);
-    check('a link dragged in a page shows no Save zone', (await cdp(`n=${n}`, 'window.__drags')) === 1 && !zone, `drags ${await cdp(`n=${n}`, 'window.__drags')}, zone ${zone || 'hidden'}`); }
-  { const file = join(data, 'dragged.txt'); writeFileSync(file, 'x'); const g = geometry(win), p = page();
-    const src = spawn('xdotool', ['filesource', file, '20', '300', '12']); let said = ''; src.stdout.on('data', (d) => (said += d)); await sleep(1800);
-    const b0 = items(), before = await names();
-    await slow({ x: 60, y: 330 }, { x: g.x + g.w - 70, y: g.y + g.h / 2 }, 22); shot(join(OUT, 'file-drag.png'));
-    const zone = named('Rimba drop zone'); sh('xdotool mouseup 1'); await sleep(1500);
-    check('a file dragged in from another program shows no Save zone, and Rimba goes on', !zone && items() === b0 && (await names()).length === before.length && (await webPages()).length > 0, `zone ${zone || 'hidden'}, tabs ${await names()}, ${said.trim()}`); void p; src.kill(); }
-
   // ---- Alt+F4 with the keyboard in a panel closes Rimba, not the panel
   sh(`xdotool windowactivate ${win}`); await sleep(500);
   await openBar();

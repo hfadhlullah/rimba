@@ -292,6 +292,9 @@ fn make(spec: &Spec, edge: Option<i32>) -> Option<u64> {
         composing: Cell::new(false),
     });
     WINS.with(|w| w.borrow_mut().insert(id(hwnd), made.clone()));
+    if spec.dnd {
+        crate::droptarget::register(id(hwnd));
+    }
     resize(&made, spec.w.max(1), spec.h.max(1));
     Some(id(hwnd))
 }
@@ -685,10 +688,15 @@ pub fn fill(xid: u64, rgb: u32) {
     }
 }
 
-/// Drags from other applications are not taken yet (part 2 of the port).
+/// A page is a drop target of its own here: nothing passes drags on to it.
 pub fn start_relay(_top: u64) {}
 pub fn set_relay_page(_page: u64) {}
-pub fn dnd_status(_xid: u64, _src: u64, _accept: bool) {}
+
+/// Whether the panel takes the drag where it is now (`droptarget.rs`).
+pub fn dnd_status(xid: u64, _src: u64, accept: bool) {
+    crate::droptarget::status(xid, accept);
+}
+/// Windows was told at the drop.
 pub fn dnd_finished(_xid: u64, _src: u64, _accepted: bool) {}
 
 /// Chromium's animation for a new download is a Linux matter (a popup of its own there).
@@ -775,6 +783,7 @@ pub fn destroy(xid: u64) {
 
 /// Drop what is kept for the window (it is gone, or going).
 pub fn forget(xid: u64) {
+    crate::droptarget::revoke(xid);
     let gone = WINS.with(|w| w.borrow_mut().remove(&xid));
     if let Some(keys) = gone.map(|w| w.keys).filter(|k| !k.is_null()) {
         unsafe { DestroyWindow(keys) };

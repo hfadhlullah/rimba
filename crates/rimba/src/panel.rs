@@ -1167,6 +1167,13 @@ fn build_drag(d: &xsurface::DndData) -> Option<DragData> {
             link = Some(l.to_string());
         }
     }
+    for path in &d.files {
+        let name = std::path::Path::new(path).file_name().unwrap_or_default();
+        dd.add_file(
+            Some(&CefString::from(path.as_str())),
+            Some(&CefString::from(name.to_string_lossy().as_ref())),
+        );
+    }
     if link.is_none() {
         let mut lines = d.moz.lines();
         if let Some(u) = lines.next().map(str::trim).filter(|u| !u.is_empty()) {

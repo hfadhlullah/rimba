@@ -2,7 +2,7 @@
 //! `xsurface` (X11, and `windows/xsurface.rs`) share.
 
 /// What the pointer, the keyboard or a drag did in a window of ours (window coordinates in pixels).
-// Some events are the X server's alone, or are for drags Windows does not take yet.
+// Some events are the X server's alone.
 #[cfg_attr(windows, allow(dead_code))]
 #[derive(Clone, Debug)]
 pub enum Ev {
@@ -129,6 +129,8 @@ pub struct DndData {
     pub moz: String,
     pub html: String,
     pub text: String,
+    /// Files by their full paths (Windows; on X11 they are in `uris`).
+    pub files: Vec<String>,
 }
 
 /// How a panel window is made.
