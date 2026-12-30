@@ -405,6 +405,10 @@ pub fn zone_state(x: i32, y: i32) -> (f32, bool) {
 // A drag of something from a web page (a picture, a link, text, a file): the page's own drag
 // carries it, so the zone's glow (`--near`) follows the pointer through a poll of the X server,
 // which keeps answering while a drag is on.
+thread_local! {
+    static SHOWN_AGAIN: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
 static NEAR_POLL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 wrap_task! {
@@ -419,6 +423,13 @@ wrap_task! {
             if !visible {
                 NEAR_POLL.store(false, Ordering::SeqCst);
                 return;
+            }
+            // The zone goes by itself after 8 s without a word (a drag whose end nobody saw): a slow
+            // drag is still one while the button is down.
+            let due = SHOWN_AGAIN.with(|t| t.get().is_none_or(|t| t.elapsed().as_secs() >= 2));
+            if due && crate::platform::button_held() {
+                SHOWN_AGAIN.with(|t| t.set(Some(Instant::now())));
+                emit_drop("drop.show", &messages::to_json(&Empty {}));
             }
             // A drag Rust follows itself (a tab or a card carried out) sets `--near` itself.
             if !dragging_out {

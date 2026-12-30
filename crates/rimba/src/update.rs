@@ -869,6 +869,28 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    /// `unshare -rm bash -c 'mount -t tmpfs -o size=1m none <dir>; RIMBA_SMALL_DISK=<dir> <this test>'`
+    #[test]
+    #[ignore = "needs a disk of 1 MB in RIMBA_SMALL_DISK"]
+    fn a_full_disk_is_told() {
+        let dir = PathBuf::from(std::env::var("RIMBA_SMALL_DISK").unwrap()).join("updates");
+        let whole = vec![7u8; 4 << 20];
+        let (to, pieces) = mpsc::channel();
+        let (end, ended) = mpsc::channel();
+        whole
+            .chunks(64 << 10)
+            .for_each(|p| to.send(p.to_vec()).unwrap());
+        drop(to);
+        end.send(()).unwrap();
+        let told = keep(&dir.join("Rimba"), &pieces, &ended, &file(&whole));
+        let why = told.unwrap_err().unwrap();
+        assert!(
+            why.starts_with("The update cannot be saved: No space left"),
+            "{why}"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_program_is_replaced_whole_or_not_at_all() {
         use std::os::unix::fs::PermissionsExt;

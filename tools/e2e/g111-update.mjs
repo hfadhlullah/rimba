@@ -162,7 +162,7 @@ try {
   await until(async () => (await sidebarTabs())?.length === 2, 'its tabs', 60000);
   if (!WIN) {
     const toast = await until(() => cdp('#toast', 'document.body.innerText.trim()'), 'a word about it', 8000).catch(() => '');
-    check('the new Rimba opened by itself and says so', toast.includes(`Rimba is now ${version}`), toast); shot(join(OUT, '6-updated.png'));
+    check('the new Rimba opened by itself and says so', toast.includes(`Rimba is now ${version}`), toast); await sleep(500); shot(join(OUT, '6-updated.png'));
   }
   await sleep(1500);
   check('tabs, favorites, Box and settings are the same', kept() === mine, `${mine} -> ${kept()}`);

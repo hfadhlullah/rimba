@@ -39,10 +39,11 @@ const spot = async (tab, expr) => {
   return { x: p.x + r[0], y: p.y + r[1] };
 };
 /** Carry it to the zone and let go; gives whether the zone showed and what is new in the Box. */
-async function carry(from, name) {
+async function carry(from, name, wait = 0) {
   const before = items().length, to = zoneAt();
   move(from.x, from.y); await sleep(250);
   sh('xdotool mousedown 1'); await sleep(200);
+  if (wait) { await go(from, { x: from.x + 120, y: from.y + 30 }, 6); await sleep(wait); }
   await go(from, to);
   await sleep(500);
   const zone = !!named('Rimba drop zone');
@@ -68,6 +69,8 @@ try {
   one('a link is kept as a link', await carry(await spot(tab, el('link')), 'link'), (i) => i[0] === 'link' && i[2].endsWith('/video?v=1'));
   one('a picture is kept as a picture', await carry(await spot(tab, el('pic')), 'picture'), (i) => i[0] === 'image');
   one('a picture inside a link is kept as the link', await carry(await spot(tab, el('thumb')), 'thumbnail'), (i) => i[0] === 'link' && i[2].endsWith('/video?v=2'));
+
+  one('a slow drag still finds the zone', await carry(await spot(tab, el('link')), 'slow', 9000), (i) => i[0] === 'link');
 
   // ---- let go on the page: nothing saved, the zone goes
   { const n = items().length, from = await spot(tab, el('link')), p = page();
