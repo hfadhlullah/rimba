@@ -74,6 +74,7 @@ NOT YET
   - Opening a saved or downloaded file in its program: Rimba shows it in its folder.
   - "Save page as" and "Screenshot to a file": Rimba says that there is no file dialog.
   - Rimba Vault (passwords), Rimba's icon, and H.264, AAC and protected video.
+  - Esc does not close the Ctrl+Tab list: Windows opens the Start menu for Ctrl+Esc.
   - The window layouts Windows 11 offers when the pointer rests on the maximise button.
   - An installer.
 
