@@ -95,6 +95,8 @@ jobs:
         include:
           - name: windows
             run: w01-panels.mjs w02-window.mjs w04-input.mjs
+          - name: flash
+            run: x-flash.mjs
           - name: looks
             run: w03-scale.mjs w05-shots.mjs
           - name: tabs

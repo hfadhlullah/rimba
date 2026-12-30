@@ -6,7 +6,7 @@
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { existsSync, readFileSync as readFile, rmSync, mkdirSync as mkdir } from 'node:fs';
-import { WIN, rustTabs, sidebarTabs, sleep, sh, cdp, startRimba, stopRimba, until, serve, webPages, targets, bridge, check, results, dbRows, logText, makePng, TMP } from './lib.mjs';
+import { WIN, skipWin, rustTabs, sidebarTabs, sleep, sh, cdp, startRimba, stopRimba, until, serve, webPages, targets, bridge, check, results, dbRows, logText, makePng, TMP } from './lib.mjs';
 
 const PORT = 8991;
 const SHOTS = process.env.SHOTS || '';
@@ -369,14 +369,26 @@ try {
   await sleep(800);
   rmSync(ANSWER, { force: true }); rmSync(ANSWER.replace(/\.html$/, '_files'), { recursive: true, force: true });
   await openOn('#big'); await choose('image.saveas');
-  const savedImg = await until(() => existsSync(ANSWER) && sh(`identify -format %wx%h ${ANSWER} 2>/dev/null || true`) === '120x80' && 'ok', 'the saved picture', 15000).catch(() => false);
-  check('G-13 Save image as writes that picture to the chosen file', !!savedImg, existsSync(ANSWER) ? sh(`identify -format '%m %wx%h' ${ANSWER} 2>&1 || true`) : 'no file');
+  // Windows: Chromium shows the system's own dialog for a picture and for a page's file field.
+  const native = async (what, title) => {
+    const d = await until(() => sh(`xdotool search --onlyvisible --name "^${title}$" || true`), 'the dialog', 10000).catch(() => '');
+    check(`${what}: Windows' own dialog opens`, !!d);
+    await sleep(500); sh('xdotool key Escape'); await sleep(1200);
+  };
+  if (skipWin('G-13 Save image as writes that picture to the chosen file', 'no test answer for a system dialog')) await native('Save image as', 'Save As');
+  else {
+    const savedImg = await until(() => existsSync(ANSWER) && sh(`identify -format %wx%h ${ANSWER} 2>/dev/null || true`) === '120x80' && 'ok', 'the saved picture', 15000).catch(() => false);
+    check('G-13 Save image as writes that picture to the chosen file', !!savedImg, existsSync(ANSWER) ? sh(`identify -format '%m %wx%h' ${ANSWER} 2>&1 || true`) : 'no file');
+  }
   await sleep(800);
   // ---- G-14: a page's file input gets the chosen file
   const up = await at('#up', 20);
   sh(`xdotool mousemove ${up.x} ${up.y}`); await sleep(150); sh('xdotool click 1');
-  const upName = await until(async () => (await pageEval(`document.getElementById('up').files[0]?.name || ''`)) || false, 'the uploaded file', 8000).catch(() => '');
-  check('G-14 a page\'s <input type=file> gets the chosen file', upName === 'answer.html', `files[0].name=${upName}`);
+  if (skipWin('G-14 a page\'s <input type=file> gets the chosen file', 'no test answer for a system dialog')) await native('A page\'s file field', 'Open');
+  else {
+    const upName = await until(async () => (await pageEval(`document.getElementById('up').files[0]?.name || ''`)) || false, 'the uploaded file', 8000).catch(() => '');
+    check('G-14 a page\'s <input type=file> gets the chosen file', upName === 'answer.html', `files[0].name=${upName}`);
+  }
   // ---- Screenshot to a file
   rmSync(ANSWER, { force: true });
   await openOn('#blank'); await choose('screenshot.file');

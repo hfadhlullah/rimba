@@ -72,6 +72,7 @@ NOT YET
   - Several windows (Ctrl+N, Move to new window), a tab dragged out of the window, split view:
     these do nothing for now.
   - Opening a saved or downloaded file in its program: Rimba shows it in its folder.
+  - "Save page as" and "Screenshot to a file": Rimba says that there is no file dialog.
   - Rimba Vault (passwords), Rimba's icon, and H.264, AAC and protected video.
   - The window layouts Windows 11 offers when the pointer rests on the maximise button.
   - An installer.

@@ -158,12 +158,6 @@ pub fn update_scale(window: &Window) -> bool {
     changed
 }
 
-/// A page's `screenX`, `screenY` in pixels: Chromium gives them in scaled units on Windows.
-pub fn screen_pixels(x: i32, y: i32) -> (i32, i32) {
-    let p = display_convert_screen_point_to_pixels(Some(&Point { x, y }));
-    (p.x, p.y)
-}
-
 /// Whether process `pid` is a running Rimba.
 pub fn is_rimba(pid: u32) -> bool {
     unsafe {

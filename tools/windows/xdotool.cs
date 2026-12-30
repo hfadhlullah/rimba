@@ -404,6 +404,11 @@ static class XDoTool {
         }
         // ask the window with the keyboard to use another keyboard layout, e.g. 00020409 (US-International)
         case "layout": { var l = LoadKeyboardLayoutW(next(), 0x81); PostMessageW(RawFocus(), 0x50, IntPtr.Zero, l); Console.WriteLine("layout " + l.ToInt64().ToString("x")); break; }
+        case "away": { // wait up to <ms> for another program's window to come to the front
+          var t = Stopwatch.StartNew(); int ms = int.Parse(next()); bool gone = false;
+          while (!gone && t.ElapsedMilliseconds < ms) { Thread.Sleep(50); gone = !Ours.Contains(Pid(GetForegroundWindow())); }
+          Console.WriteLine(gone ? "away" : "still in front"); break;
+        }
         case "clip": Console.WriteLine(System.Windows.Forms.Clipboard.GetText()); break;
         // hold a process still, and let it go on (SIGSTOP and SIGCONT)
         case "suspend": NtSuspendProcess(Process.GetProcessById(int.Parse(next())).Handle); break;

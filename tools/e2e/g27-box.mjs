@@ -319,7 +319,7 @@ try {
   const fileStored = items().find((r) => r[0] === fileId)[6];
   await clickAt(card(fileId)); await sleep(900);
   check('G-10 a click on a file opens its stored copy with xdg-open', xdgCalls().length === 1 && xdgCalls()[0] === join(boxDir, fileStored), JSON.stringify(xdgCalls()));
-  if (WIN) { await sleep(1500); sh(`xdotool windowactivate ${mainWin()}`); await sleep(500); } // the folder's window is in front
+  if (WIN) { console.log('   ', sh('xdotool away 10000')); await sleep(1000); sh(`xdotool windowactivate ${mainWin()}`); await sleep(700); console.log('   keyboard:', sh('xdotool getwindowfocus getwindowname')); } // the folder's window is in front
   // a Shelf click on a picture or a file lands in the Box on that card (G-07)
   await leaveBox();
   await sleep(500);
