@@ -13,7 +13,7 @@ const srv = serve(8130);
 const busy = (n, bg) => `http://localhost:8130/spike3-page.html?name=${n}&bg=${bg}&busy=1`;
 const calm = (n) => `http://localhost:8130/tab-page.html?name=${n}`;
 const h = startRimba({ args: [busy('A', 'ff0000')] });
-const up = async () => { try { await fetch('http://127.0.0.1:9222/json/version', { signal: AbortSignal.timeout(3000) }); return true; } catch { return false; } };
+const up = async () => { try { await fetch(`http://127.0.0.1:${process.env.CDP_PORT || 9222}/json/version`, { signal: AbortSignal.timeout(3000) }); return true; } catch { return false; } };
 const pid = h.proc.pid;
 const xwins = () => sh(`xdotool search --pid ${pid} --name "." 2>/dev/null || true`).split('\n').filter(Boolean).map((id) => {
   const info = sh(`xwininfo -id ${id} 2>&1 || true`);

@@ -308,6 +308,7 @@ pub fn create_overlay_windows() {
     }
     // The page's right-click menu exists only as a panel.
     crate::panel::create(crate::panel::Kind::Menu);
+    crate::panel::create(crate::panel::Kind::Switcher);
 }
 
 /// Benchmark support: `--bench-sites=<file>` (one URL per line) opens every site after the

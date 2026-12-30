@@ -79,11 +79,8 @@ try {
           const surfaceOnly = area.filter((p) => near(p, surf)).length;
           const pageOnly = area.filter((p) => isPage(p) || (p[1] === 255 && p[0] === 0)).length;
           const blended = 100 - surfaceOnly - pageOnly;
-          if (MODE === 'none') {
-            check(`G-14 the ${k} card corner is rounded, stepped: only the window colour or the page (${tag})`, near(px, surf) && blended === 0, `corner ${px}, ${blended} blended`);
-          } else {
-            check(`G-14 the ${k} card corner is rounded and anti-aliased (${tag})`, near(px, surf) && blended >= 3, `corner ${px}, ${blended} blended`);
-          }
+          // Smooth with and without a compositor: Rimba mixes the arc's edge itself.
+          check(`G-14 the ${k} card corner is rounded and anti-aliased (${tag})`, near(px, surf) && blended >= 3, `corner ${px}, ${blended} blended`);
         }
         // A click on the card's corner pixel reaches the page: the corner pieces take no pointer.
         const before = clicks;

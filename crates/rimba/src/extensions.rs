@@ -265,6 +265,30 @@ pub fn prune_slim() {
     }
 }
 
+/// Bitwarden reloads itself when the vault locks (it wipes its memory that way). Chromium turns an
+/// extension given with `--load-extension` off at a reload unless the profile is in developer mode
+/// (disable reason 1 << 24), and the vault was then gone until the next start.
+pub fn allow_reload() {
+    if extension_dirs().is_empty() {
+        return;
+    }
+    let Some(c) = request_context_get_global_context() else {
+        return eprintln!("[ext] no profile to turn developer mode on in");
+    };
+    let Some(mut on) = value_create() else { return };
+    on.set_bool(1);
+    let name = CefString::from("extensions.ui.developer_mode");
+    // Not `default()`: that is a null pointer to CEF, which then refuses the call.
+    let mut why = CefString::from(" ");
+    if c.set_preference(Some(&name), Some(&mut on), Some(&mut why)) != 1 {
+        eprintln!(
+            "[ext] cannot turn on developer mode ({why}; known {}, may be set {}): a locked vault needs a restart",
+            c.has_preference(Some(&name)),
+            c.can_set_preference(Some(&name))
+        );
+    }
+}
+
 /// Copy `src` to `dst` (hard links, else copies), leaving out the `_locales` folders
 /// `keep_locale` does not keep. `top` is true for the extension's own folder.
 fn copy_slim(
@@ -315,6 +339,10 @@ fn extension_id(dir: &std::path::Path) -> String {
 #[derive(Default)]
 struct Popup {
     window: Option<Window>,
+    /// It is there to unlock the vault: it closes once that is done.
+    unlock: bool,
+    /// It took the keyboard back after the start (once).
+    retaken: bool,
 }
 
 thread_local! {
@@ -348,14 +376,16 @@ wrap_window_delegate! {
         }
 
         fn on_window_destroyed(&self, _window: Option<&mut Window>) {
-            POPUP.with(|p| p.borrow_mut().window = None);
+            POPUP.with(|p| *p.borrow_mut() = Popup::default());
             *self.view.borrow_mut() = None;
         }
 
         fn on_window_activation_changed(&self, window: Option<&mut Window>, active: i32) {
             // Behaves like a popup bubble: focus leaves, it closes.
             if active == 0 {
-                if let Some(w) = window {
+                if POPUP.with(|p| p.borrow().unlock) {
+                    crate::bridge::post_ui_delayed(80, unlock_left);
+                } else if let Some(w) = window {
                     w.close();
                 }
             }
@@ -372,6 +402,95 @@ wrap_window_delegate! {
         fn can_resize(&self, _window: Option<&mut Window>) -> i32 { 0 }
         fn window_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::CHROME }
     }
+}
+
+/// The key in the address of the window Bitwarden opens to have the vault unlocked.
+const UNLOCK_ACTION: &str = "singleActionPopout=auth_unlockExtension";
+
+/// The unlock window lost the keyboard. To another application: it stays (a password may be
+/// copied there). To Rimba's own window: it closes, like any popup, but not while Rimba is still
+/// starting (the first page takes the focus when it loads).
+fn unlock_left() {
+    let Some(w) = POPUP.with(|p| p.borrow().window.clone()) else {
+        return;
+    };
+    let now = crate::platform::own_active_xid();
+    if now == 0 || now == w.window_handle() {
+        return;
+    }
+    let starting = STARTING
+        .with(|s| s.get())
+        .is_some_and(|t| t.elapsed() < START);
+    if starting && !POPUP.with(|p| std::mem::replace(&mut p.borrow_mut().retaken, true)) {
+        w.activate();
+    } else {
+        w.close();
+    }
+}
+
+/// How long after the unlock window came up at the start Rimba counts as still starting.
+const START: std::time::Duration = std::time::Duration::from_secs(3);
+/// Bitwarden gets this long to finish an unlock before its window goes.
+const UNLOCKED_MS: i64 = 500;
+
+thread_local! {
+    /// When the unlock window came up at the start.
+    static STARTING: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    static WAS_LOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The vault's state was read once in this run.
+    static STATE_SEEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The vault's state is known, or changed. The first time in a run: a locked vault asks for the
+/// password. Unlocked: the window that asked goes.
+fn follow_lock(signed_in: bool, locked: bool) {
+    let first = !STATE_SEEN.with(|s| s.replace(true));
+    let was = WAS_LOCKED.with(|w| w.replace(locked));
+    if signed_in && locked && !was && !first {
+        check_helper_soon();
+    }
+    if first && signed_in && locked {
+        STARTING.with(|s| s.set(Some(std::time::Instant::now())));
+        crate::bridge::post_ui(open_unlock);
+    }
+    if signed_in && !locked && POPUP.with(|p| p.borrow().unlock) {
+        crate::bridge::post_ui_delayed(UNLOCKED_MS, || {
+            let w = POPUP.with(|p| {
+                let p = p.borrow();
+                p.unlock.then(|| p.window.clone()).flatten()
+            });
+            if let Some(w) = w {
+                w.close();
+            }
+        });
+    }
+}
+
+/// Bitwarden's unlock screen in the popup window: at the start, and when Bitwarden asks for it (a
+/// locked vault's suggestion in a page). It closes when the vault is unlocked.
+fn open_unlock() {
+    if WINDOWS_CLOSED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    if let Some(w) = POPUP.with(|p| p.borrow().window.clone()) {
+        return w.activate();
+    }
+    let url =
+        format!("chrome-extension://{VAULT_ID}/popup/index.html?uilocation=popout&{UNLOCK_ACTION}");
+    eprintln!("[ext] asking to unlock Rimba Vault");
+    // No page to act on: its address stays as Bitwarden knows it.
+    let mut client = PopupPageClient::new(String::new(), String::new());
+    let Some(view) = crate::views::create_view_with(&url, &mut client) else {
+        return;
+    };
+    POPUP.with(|p| p.borrow_mut().unlock = true);
+    let mut delegate = PopupWindowDelegate::new(RefCell::new(Some(view)));
+    window_create_top_level(Some(&mut delegate));
+}
+
+/// The popup window's X window, or 0.
+pub fn popup_xid() -> u64 {
+    POPUP.with(|p| p.borrow().window.as_ref().map_or(0, |w| w.window_handle()))
 }
 
 /// Open the first loaded extension's action popup in its own frameless window.
@@ -508,7 +627,11 @@ wrap_request_handler! {
                 // Bitwarden's first-run page is onboarding for its own extension: Rimba Vault
                 // is introduced in Settings instead, so it is not opened.
                 let onboarding = url.starts_with("https://bitwarden.com/browser-start");
-                if !onboarding && (crate::tabs::linkable(&url) || url.starts_with("chrome-extension://")) {
+                let unlock = url.starts_with(&format!("chrome-extension://{VAULT_ID}/"))
+                    && url.contains(UNLOCK_ACTION);
+                if unlock {
+                    open_unlock();
+                } else if !onboarding && (crate::tabs::linkable(&url) || url.starts_with("chrome-extension://")) {
                     crate::tabs::open(&url, true, None);
                 }
                 if let Some(h) = host {
@@ -654,7 +777,8 @@ pub fn vault_state() {
 }
 
 /// Read the state now, then again whenever Bitwarden locks or unlocks, signs in or out (the
-/// keys `state_code` reads change; a short debounce folds a burst of writes into one read).
+/// keys `state_code` reads change; a short debounce folds a burst of writes into one read, but a
+/// key that goes is a lock, told at once: Bitwarden reloads itself right after it).
 /// The listener is added once per helper page; no timer runs between changes. Each answer
 /// also goes to the sidebar as `vault.lock` (the address bar's key wears a small padlock).
 fn watch_code() -> String {
@@ -664,7 +788,7 @@ fn watch_code() -> String {
 chrome.storage.onChanged.addListener((c,area)=>{{\
 if(!Object.keys(c).some(k=>area==='session'?k.startsWith('user_')&&k.endsWith('_crypto_userKey'):\
 area==='local'&&(k==={KEY_ACTIVE:?}||k==={KEY_ACCOUNTS:?})))return;\
-clearTimeout(t);t=setTimeout(()=>{{{state}}},150);}});}}"
+clearTimeout(t);t=setTimeout(()=>{{{state}}},Object.values(c).some(x=>x.newValue===undefined)?0:150);}});}}"
     )
 }
 
@@ -672,6 +796,32 @@ clearTimeout(t);t=setTimeout(()=>{{{state}}},150);}});}}"
 /// Rimba runs (from the sidebar's first load until quit) and reports every lock and unlock.
 pub fn vault_watch() {
     in_vault(watch_code());
+}
+
+thread_local! {
+    /// Counts the helper's answers to `check_helper`.
+    static ALIVE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The vault locked: Bitwarden reloads itself (it wipes its memory that way) and the helper page
+/// goes with it, with no word from CEF. Ask it a few times over the next while; no answer: it is
+/// made again.
+fn check_helper_soon() {
+    for ms in [2500, 8000, 20000] {
+        crate::bridge::post_ui_delayed(ms, || {
+            let before = ALIVE.with(|a| a.get());
+            in_vault(format!(
+                "console.debug({MSG_VAULT:?}+JSON.stringify({{alive:true}}))"
+            ));
+            crate::bridge::post_ui_delayed(1000, move || {
+                if ALIVE.with(|a| a.get()) == before {
+                    eprintln!("[vault] the helper page is gone: making it again");
+                    close_helper();
+                    vault_watch();
+                }
+            });
+        });
+    }
 }
 
 /// A sidebar that loads again gets the state from `vault_watch` (`views::sidebar_ready`).
@@ -688,6 +838,7 @@ pub fn vault_lock() {
 .finally(()=>setTimeout(()=>{{{}}},800))",
         state_code()
     ));
+    check_helper_soon();
 }
 
 /// Point Rimba Vault at a server: `Some(base)` is the local one (Bitwarden's "self-hosted"),
@@ -745,6 +896,7 @@ wrap_life_span_handler! {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             if let Some(b) = browser {
                 HELPER.with(|h| h.borrow_mut().browser = Some(b.clone()));
+                crate::tabs::keep_focus_from(b.host().map_or(0, |h| h.window_handle()));
             }
         }
     }
@@ -795,6 +947,10 @@ wrap_display_handler! {
                 return 1;
             }
             let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return 1 };
+            if v["alive"].as_bool() == Some(true) {
+                ALIVE.with(|a| a.set(a.get().wrapping_add(1)));
+                return 1;
+            }
             if v["pointed"].as_bool() == Some(true) {
                 eprintln!("[vault] Rimba Vault now uses the chosen server");
                 return 1;
@@ -808,6 +964,7 @@ wrap_display_handler! {
             // A full state read (not an action's partial answer): the sidebar's key follows it.
             if let (Some(signed_in), Some(locked)) = (state.signed_in, state.locked) {
                 emit_lock(signed_in && locked);
+                follow_lock(signed_in, locked);
             }
             crate::views::emit_settings("vault.state", &crate::messages::to_json(&state));
             1

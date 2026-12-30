@@ -41,6 +41,7 @@ struct Libs {
     xlib: Xlib,
     xfixes: Option<x11_dl::xfixes::Xlib>,
     xcursor: Option<x11_dl::xcursor::Xcursor>,
+    xrender: Option<x11_dl::xrender::Xrender>,
 }
 
 fn libs() -> Option<&'static Libs> {
@@ -50,6 +51,7 @@ fn libs() -> Option<&'static Libs> {
             xlib: Xlib::open().ok()?,
             xfixes: x11_dl::xfixes::Xlib::open().ok(),
             xcursor: x11_dl::xcursor::Xcursor::open().ok(),
+            xrender: x11_dl::xrender::Xrender::open().ok(),
         })
     })
     .as_ref()
@@ -2355,6 +2357,91 @@ pub fn sample_pixel(xid: u64, x: i32, y: i32) -> Option<u32> {
         let p = (xlib.XGetPixel)(img, 0, 0) as u32;
         (xlib.XDestroyImage)(img);
         Some(p & 0x00ff_ffff)
+    })
+    .flatten()
+}
+
+/// What the page window `xid` shows now, its child windows included, as 4 bytes a pixel (blue
+/// first) with a width and height: the part a picture of `to_w` x `to_h` needs
+/// (`tabs::thumbs::part`), at most 4 times that size. The X server makes it that small, so a big
+/// window costs no more than a small one. None when the window cannot be read.
+pub fn picture(xid: u64, to_w: usize, to_h: usize) -> Option<(Vec<u8>, usize, usize)> {
+    use x11_dl::xrender::{XRenderPictureAttributes, XTransform};
+    const CP_SUBWINDOW_MODE: c_ulong = 1 << 8;
+    const PICT_OP_SRC: c_int = 1;
+    let xrender = libs()?.xrender.as_ref()?;
+    with(|xlib, _, display| unsafe {
+        let mut at: xlib::XWindowAttributes = std::mem::zeroed();
+        if (xlib.XGetWindowAttributes)(display, xid, &mut at) == 0
+            || at.map_state != xlib::IsViewable
+            || at.width < 16
+            || at.height < 16
+        {
+            return None;
+        }
+        let (left, cw, ch) =
+            crate::tabs::thumbs::part(at.width as usize, at.height as usize, to_w, to_h);
+        let w = cw.min(to_w * 4);
+        let h = (ch * w / cw).max(1);
+        let format = (xrender.XRenderFindVisualFormat)(display, at.visual);
+        if format.is_null() {
+            return None;
+        }
+        let pixmap =
+            (xlib.XCreatePixmap)(display, xid, w as c_uint, h as c_uint, at.depth as c_uint);
+        let mut attrs: XRenderPictureAttributes = std::mem::zeroed();
+        attrs.subwindow_mode = xlib::IncludeInferiors;
+        let from = (xrender.XRenderCreatePicture)(display, xid, format, CP_SUBWINDOW_MODE, &attrs);
+        let to = (xrender.XRenderCreatePicture)(display, pixmap, format, 0, &attrs);
+        let fixed = |v: f64| (v * 65536.0) as c_int;
+        let mut t = XTransform {
+            matrix: [
+                [fixed(cw as f64 / w as f64), 0, fixed(left as f64)],
+                [0, fixed(ch as f64 / h as f64), 0],
+                [0, 0, fixed(1.0)],
+            ],
+        };
+        (xrender.XRenderSetPictureTransform)(display, from, &mut t);
+        (xrender.XRenderComposite)(
+            display,
+            PICT_OP_SRC,
+            from,
+            0,
+            to,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            w as c_uint,
+            h as c_uint,
+        );
+        let img = (xlib.XGetImage)(display, pixmap, 0, 0, w as c_uint, h as c_uint, !0, ZPixmap);
+        (xrender.XRenderFreePicture)(display, from);
+        (xrender.XRenderFreePicture)(display, to);
+        (xlib.XFreePixmap)(display, pixmap);
+        if img.is_null() {
+            return None;
+        }
+        let i = &*img;
+        let line = i.bytes_per_line as usize;
+        // Every server Rimba runs on has this layout; another one gives no picture.
+        let known = i.bits_per_pixel == 32
+            && i.byte_order == xlib::LSBFirst
+            // (An image of a pixmap has no masks of its own.)
+            && (*at.visual).red_mask == 0x00ff_0000
+            && line >= w * 4;
+        let px = known.then(|| {
+            let data = std::slice::from_raw_parts(i.data as *const u8, line * h);
+            let mut out = Vec::with_capacity(w * h * 4);
+            for row in data.chunks_exact(line) {
+                out.extend_from_slice(&row[..w * 4]);
+            }
+            out
+        });
+        (xlib.XDestroyImage)(img);
+        px.map(|p| (p, w, h))
     })
     .flatten()
 }

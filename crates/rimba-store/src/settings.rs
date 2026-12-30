@@ -8,7 +8,7 @@ use rusqlite::params;
 pub const ENGINES: [&str; 4] = ["duckduckgo", "google", "brave", "startpage"];
 
 /// Every setting key.
-pub const KEYS: [&str; 16] = [
+pub const KEYS: [&str; 17] = [
     "theme",
     "search",
     "adblock",
@@ -24,6 +24,7 @@ pub const KEYS: [&str; 16] = [
     "cosmetic",
     "predict",
     "palette",
+    "switcher",
     "vault_storage",
 ];
 
@@ -33,6 +34,7 @@ pub fn valid(key: &str, value: &str) -> bool {
         "theme" => matches!(value, "system" | "light" | "dark"),
         // The colour: Rimba's green, or monochrome (each in light and dark).
         "palette" => matches!(value, "green" | "mono"),
+        "switcher" => matches!(value, "preview" | "simple"),
         // Where Rimba Vault keeps the vault: Bitwarden's cloud, or the server Rimba runs here.
         "vault_storage" => matches!(value, "cloud" | "local"),
         "search" => ENGINES.contains(&value),
@@ -63,6 +65,7 @@ pub fn default_of(key: &str) -> &'static str {
     match key {
         "theme" => "system",
         "palette" => "green",
+        "switcher" => "preview",
         "vault_storage" => "cloud",
         "search" => "duckduckgo",
         "sleep_min" => "15",

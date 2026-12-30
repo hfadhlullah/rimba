@@ -2,7 +2,8 @@
   import X from '@lucide/svelte/icons/x';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import { send } from './bridge';
-  import type { FavInfo } from './messages';
+  import { overSpace, leaveSpaces } from './spaceDrop';
+  import type { FavInfo, SpaceInfo } from './messages';
   import Globe from '@lucide/svelte/icons/globe';
   import { glyphColor, hostOf } from './glyph';
 
@@ -11,7 +12,7 @@
   // its own tab, so a tile opens its page and there is no tab row. Rust owns the list; a drag
   // shows its result at once and sends one `fav.move` on release. A tab dragged from the tab
   // list opens a slot here (see `Tabs.svelte`, through `tabMove`/`tabDrop`).
-  let { favs }: { favs: FavInfo[] } = $props();
+  let { favs, spaces = [] }: { favs: FavInfo[]; spaces?: SpaceInfo[] } = $props();
 
   type Lift = {
     id: number;
@@ -26,6 +27,7 @@
     gy: number;
     ox: number; // pointer offset inside the tile
     oy: number;
+    space: number | null; // over another space's name: it goes there
   };
   type Cell = { k: 'fav'; f: FavInfo } | { k: 'slot'; fresh: boolean } | { k: 'more'; n: number; open: boolean };
 
@@ -142,7 +144,7 @@
     if (!el) return;
     const r = el.getBoundingClientRect();
     const id = +el.dataset.fav!;
-    lift = { id, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, started: false, idx: ordered.findIndex((f) => f.id === id), w: r.width, h: r.height, gx: r.left, gy: r.top, ox: e.clientX - r.left, oy: e.clientY - r.top };
+    lift = { id, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, started: false, idx: ordered.findIndex((f) => f.id === id), w: r.width, h: r.height, gx: r.left, gy: r.top, ox: e.clientX - r.left, oy: e.clientY - r.top, space: null };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up, { once: true });
     window.addEventListener('pointercancel', cancel, { once: true });
@@ -156,6 +158,8 @@
     }
     lift.gx = e.clientX - lift.ox;
     lift.gy = e.clientY - lift.oy;
+    lift.space = overSpace(e.clientX, e.clientY);
+    if (lift.space !== null) return;
     const idx = indexAt(e.clientX, e.clientY);
     if (idx !== lift.idx) slotTo(() => (lift!.idx = idx));
   }
@@ -163,6 +167,7 @@
   function finish() {
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointercancel', cancel);
+    leaveSpaces();
   }
 
   let suppressClick = false;
@@ -173,6 +178,10 @@
     if (!d?.started) return;
     suppressClick = true;
     setTimeout(() => (suppressClick = false), 0);
+    if (d.space !== null) {
+      send('fav.space', { id: String(d.id), to: String(d.space) });
+      return;
+    }
     const from = ordered.findIndex((f) => f.id === d.id);
     if (from === d.idx) return;
     const ids = ordered.map((f) => f.id).filter((id) => id !== d.id);
@@ -241,7 +250,7 @@
     const f = favs.find((x) => String(x.id) === id);
     if (!f) return;
     e.preventDefault();
-    menu = { f, x: Math.min(e.clientX, window.innerWidth - 216), y: Math.min(e.clientY, window.innerHeight - 96) };
+    menu = { f, x: Math.min(e.clientX, window.innerWidth - 216), y: Math.max(8, Math.min(e.clientY, window.innerHeight - 24 - 36 * (1 + spaces.length))) };
   }
   function menuDo(what: 'home' | 'remove') {
     const m = menu;
@@ -249,6 +258,12 @@
     if (!m) return;
     if (what === 'home') send('fav.sethome', { id: String(m.f.id) });
     else remove(m.f);
+  }
+
+  function toSpace(to: number) {
+    const m = menu;
+    menu = null;
+    if (m) send('fav.space', { id: String(m.f.id), to: String(to) });
   }
 
   function buttons(): HTMLElement[] {
@@ -336,6 +351,9 @@
   <div class="menu-scrim" onpointerdown={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }} onkeydown={(e) => e.key === 'Escape' && (menu = null)}></div>
   <div class="menu" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
     <button role="menuitem" disabled={!menu.f.loaded} title={menu.f.loaded ? 'Open this favorite at the page it shows now' : 'Open the favorite first'} onclick={() => menuDo('home')}>Set current page as home</button>
+    {#each spaces.filter((s) => s.id !== menu!.f.space) as s (s.id)}
+      <button role="menuitem" onclick={() => toSpace(s.id)}>Move to {s.name}</button>
+    {/each}
     <button role="menuitem" onclick={() => menuDo('remove')}>Remove from Favorites</button>
   </div>
 {/if}

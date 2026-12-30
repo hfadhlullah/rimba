@@ -679,10 +679,11 @@ pub fn window_rect() -> Rect {
 pub const CARD_INSET: i32 = 8;
 pub const CARD_RADIUS: i32 = 10;
 
-/// Whether the page is a card now: the sidebar is pinned and a page is shown, not fullscreen. The
-/// new-tab window (no page) keeps its floating look; unpinned the page runs edge to edge.
+/// Whether the page is a card now: the sidebar is pinned and a page, the Box or Settings is shown
+/// (these two also with no tab open), not fullscreen. The new-tab window (nothing shown) keeps its
+/// floating look; unpinned the page runs edge to edge.
 pub fn card_active(ui: &Ui) -> bool {
-    ui.pinned && !ui.fullscreen && ui.page.is_some()
+    ui.pinned && !ui.fullscreen && (ui.page.is_some() || ui.box_open || ui.settings_open)
 }
 
 /// The page card in screen coordinates: the tab window less 8 px on every side and, pinned, the
@@ -816,6 +817,18 @@ pub fn release_tab(tab: u32) {
             w.page_tab = None;
         }
     });
+}
+
+/// The shown pages (tab and window), and the part of the screen they are in.
+pub fn shown_pages(ui: &Ui) -> (Vec<(u32, u64)>, (i32, i32, i32, i32)) {
+    let c = card_rect(ui);
+    let pages = ui
+        .page_tab
+        .map(|t| (t, ui.page_xid))
+        .into_iter()
+        .chain(ui.panes.iter().copied())
+        .collect();
+    (pages, (c.x, c.y, c.width, c.height))
 }
 
 /// The tabs on screen now (the shown one first).
@@ -1013,6 +1026,10 @@ fn place_sidebar_panel(ui: &Ui) {
         return;
     }
     let newly = panel::rect(Kind::Sidebar).is_none();
+    if newly && !ui.pinned {
+        let (pages, area) = shown_pages(ui);
+        crate::tabs::thumbs::take(&pages, area);
+    }
     let rect = (
         b.x + SIDE_INSET - hidden_px,
         b.y + SIDE_INSET,
@@ -1089,6 +1106,28 @@ fn place_cmd(ui: &Ui) {
     );
 }
 
+/// The Ctrl+Tab list, `height` tall if there is room: in the middle of the page card. Nothing is
+/// shown while the window is fullscreen or minimised (Ctrl+Tab itself still works).
+pub fn show_switcher(width: i32, height: i32) {
+    let at =
+        with_ui(|ui| overlays_allowed(ui).then(|| (card_rect(ui), host_xid(ui), win_bounds(ui))));
+    let Some((c, parent, b)) = at else { return };
+    let w = width.min(c.width - 2 * CMD_MARGIN).max(240);
+    let h = height.min(c.height - 2 * CMD_MARGIN).max(56);
+    crate::panel::show(
+        crate::panel::Kind::Switcher,
+        (c.x + (c.width - w) / 2, c.y + (c.height - h) / 2, w, h),
+        parent,
+        (b.x, b.y, b.width, b.height),
+    );
+    crate::panel::raise(crate::panel::Kind::Switcher);
+}
+
+/// The width the Ctrl+Tab list may take.
+pub fn switcher_room() -> i32 {
+    with_ui(|ui| card_rect(ui).width - 2 * CMD_MARGIN)
+}
+
 /// Place the command bar now (its content changed height).
 pub fn place_cmd_now() {
     with_ui(|ui| place_cmd(ui));
@@ -1097,6 +1136,7 @@ pub fn place_cmd_now() {
 /// Map the command bar, above the tab window, and give it the keyboard. False when it cannot
 /// be shown (no window yet, or the tab window is fullscreen or minimised).
 pub fn show_cmd() -> bool {
+    crate::tabs::thumbs::take_shown();
     if osr(crate::panel::Kind::Cmd) {
         let shown = with_ui(|ui| {
             overlays_allowed(ui).then(|| (cmd_rect(ui), host_xid(ui), win_bounds(ui)))
@@ -1575,11 +1615,10 @@ pub fn hide_settings_window() {
     crate::tabs::refresh_window_title();
     if osr(crate::panel::Kind::Settings) {
         crate::panel::hide(crate::panel::Kind::Settings);
-        return;
-    }
-    if let Some(w) = sw {
+    } else if let Some(w) = sw {
         w.hide();
     }
+    layout_if_empty();
 }
 
 /// Keep an open Box on the tab window; one whose tab window went fullscreen or minimised closes.
@@ -1701,10 +1740,16 @@ pub fn hide_box_window() {
     crate::tabs::refresh_window_title();
     if osr(crate::panel::Kind::Box) {
         crate::panel::hide(crate::panel::Kind::Box);
-        return;
-    }
-    if let Some(w) = bw {
+    } else if let Some(w) = bw {
         w.hide();
+    }
+    layout_if_empty();
+}
+
+/// The Box or Settings went with no tab under it: the sidebar floats again.
+fn layout_if_empty() {
+    if with_ui(|ui| ui.page.is_none()) {
+        layout();
     }
 }
 
@@ -2553,7 +2598,10 @@ wrap_load_handler! {
             let url = failed_url.map(|t| t.to_string()).unwrap_or_default();
             eprintln!("[load] error {:?} {:?} {url}", error_code, error_text.map(|t| t.to_string()));
             if frame.is_some_and(|f| f.is_main() == 1) {
-                crate::tabs::on_load_error(self.tab);
+                // Stopped before it began (a link pressed and stopped, one that turned out to be a
+                // download): the page that was there stays, and it did not fail.
+                let stopped = error_code == Errorcode::ABORTED;
+                crate::tabs::on_load_error(self.tab, stopped);
             }
         }
 
@@ -2949,6 +2997,11 @@ wrap_keyboard_handler! {
                 crate::bridge::post_ui(|| emit_sidebar("drag.cancel", "{}"));
                 return 1;
             }
+            // Esc with the Ctrl+Tab list up: stay on this tab.
+            if event.windows_key_code == 0x1B && crate::tabs::switcher::is_open() {
+                crate::bridge::post_ui(crate::tabs::switcher::cancel);
+                return 1;
+            }
             if let Some(action) = crate::tabs::action_for_key(event) {
                 // Not inside the key event: it may remove the view that is handling it.
                 crate::bridge::post_ui(move || crate::tabs::dispatch(action));
@@ -3301,7 +3354,7 @@ wrap_keyboard_handler! {
                 return 0;
             }
             match crate::tabs::action_for_key(event) {
-                Some(a @ (crate::tabs::Action::NewTab | crate::tabs::Action::NewWindow | crate::tabs::Action::EditAddress | crate::tabs::Action::Quit | crate::tabs::Action::Settings)) => {
+                Some(a @ (crate::tabs::Action::NewTab | crate::tabs::Action::NewWindow | crate::tabs::Action::EditAddress | crate::tabs::Action::Quit | crate::tabs::Action::Settings | crate::tabs::Action::Box | crate::tabs::Action::Pin)) => {
                     crate::bridge::post_ui(move || crate::tabs::dispatch(a));
                     1
                 }
@@ -3313,7 +3366,8 @@ wrap_keyboard_handler! {
 
 // The Box takes the shortcuts that make sense over a page it covers: Ctrl+B and Ctrl+W leave it,
 // Ctrl+T, Ctrl+L, Ctrl+Tab and Ctrl+1..9 do what they do anywhere (the tab that is shown then
-// replaces the Box), Ctrl+Q quits. Ctrl+D, Ctrl+F, Ctrl+S and the zoom keys are for the page.
+// replaces the Box), Ctrl+S pins the sidebar, Ctrl+Q quits. Ctrl+D, Ctrl+F and the zoom keys are
+// for the page.
 wrap_keyboard_handler! {
     pub(crate) struct BoxKeyboardHandler;
 
@@ -3335,7 +3389,7 @@ wrap_keyboard_handler! {
                     crate::bridge::post_ui(|| crate::boxview::close(true));
                     1
                 }
-                Some(a @ (Action::NewTab | Action::NewWindow | Action::EditAddress | Action::Quit | Action::Next | Action::Prev | Action::Nth(_) | Action::Settings)) => {
+                Some(a @ (Action::NewTab | Action::NewWindow | Action::EditAddress | Action::Quit | Action::Next | Action::Prev | Action::Nth(_) | Action::Settings | Action::Pin)) => {
                     crate::bridge::post_ui(move || crate::tabs::dispatch(a));
                     1
                 }
@@ -3355,7 +3409,7 @@ wrap_client! {
 }
 
 // Settings takes the same few shortcuts as the Box: Ctrl+, Ctrl+W leave it, Ctrl+T, Ctrl+L,
-// Ctrl+Tab and Ctrl+1..9 do what they do anywhere, Ctrl+Q quits.
+// Ctrl+Tab, Ctrl+1..9 and Ctrl+S do what they do anywhere, Ctrl+Q quits.
 wrap_keyboard_handler! {
     pub(crate) struct SettingsKeyboardHandler;
 
@@ -3377,7 +3431,7 @@ wrap_keyboard_handler! {
                     crate::bridge::post_ui(|| crate::settingsview::close(true));
                     1
                 }
-                Some(a @ (Action::NewTab | Action::NewWindow | Action::EditAddress | Action::Quit | Action::Next | Action::Prev | Action::Nth(_) | Action::Box)) => {
+                Some(a @ (Action::NewTab | Action::NewWindow | Action::EditAddress | Action::Quit | Action::Next | Action::Prev | Action::Nth(_) | Action::Box | Action::Pin)) => {
                     crate::bridge::post_ui(move || crate::tabs::dispatch(a));
                     1
                 }

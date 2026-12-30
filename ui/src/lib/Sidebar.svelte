@@ -19,9 +19,10 @@
   import Tabs from './Tabs.svelte';
   import Tooltip from './Tooltip.svelte';
   import Favorites from './Favorites.svelte';
+  import Spaces from './Spaces.svelte';
   import Shelf from './Shelf.svelte';
   import { on, send } from './bridge';
-  import type { FavInfo, TabInfo, TabGroup } from './messages';
+  import type { FavInfo, SpaceInfo, TabInfo, TabGroup } from './messages';
 
   // The sidebar is hidden until the pointer reaches the left edge (a 6 px hotspot view)
   // or Ctrl+S pins it. Rust owns the view's size; this component owns the animation.
@@ -43,6 +44,11 @@
   let groups = $state<TabGroup[]>([]);
   let activeTab = $state<number | null>(null);
   let favs = $state<FavInfo[]>([]);
+  let spaces = $state<SpaceInfo[]>([]);
+  let space = $state(0);
+  // The lists hold every space's; the sidebar shows one.
+  const tabsHere = $derived(tabs.filter((t) => t.space === space));
+  const favsHere = $derived(favs.filter((f) => f.space === space));
   let grid: ReturnType<typeof Favorites> | undefined = $state();
   let finding = $state(false);
   let findText = $state('');
@@ -180,6 +186,8 @@
         tabs = d.tabs;
         groups = d.groups;
         activeTab = d.active;
+        spaces = d.spaces;
+        space = d.space;
       }),
       on('favs.list', (d) => (favs = d.favs)),
       on('find.open', openFind),
@@ -291,9 +299,14 @@
   {/if}
   </div>
 
-  <Favorites bind:this={grid} {favs} />
+  <!-- The shown space is a folder with its favorites in it, its tab joined to its body; the other
+       spaces stand behind it. Edges at rest, names on a hover here. -->
+  <div class="cabinet">
+    <Spaces {spaces} {space} />
+    <div class="folder" class:is-empty={!favsHere.length}><Favorites bind:this={grid} favs={favsHere} {spaces} /></div>
+  </div>
 
-  <Tabs {tabs} {groups} active={activeTab} {grid} />
+  <Tabs tabs={tabsHere} {groups} {spaces} active={activeTab} {grid} />
 
   <div class="side__fill" aria-hidden="true"></div>
 
@@ -376,6 +389,11 @@
   }
   .ib--sm { width: 32px; height: 32px; border-radius: var(--r-thumb); }
 
+  .cabinet {
+    display: flex; flex-direction: column; flex-shrink: 0; min-width: 0;
+  }
+  .folder { padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--folder); --s-2: 6px; }
+  .folder.is-empty:not(:has(:global(.favs))) { padding: 0; height: 10px; border-radius: 5px; }
   .addr {
     display: flex;
     align-items: center;

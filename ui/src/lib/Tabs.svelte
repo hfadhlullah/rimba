@@ -5,7 +5,8 @@
   import { Lift } from './lift';
   import { on, send } from './bridge';
   import X from '@lucide/svelte/icons/x';
-  import type { TabInfo, TabGroup } from './messages';
+  import { overSpace, leaveSpaces } from './spaceDrop';
+  import type { SpaceInfo, TabInfo, TabGroup } from './messages';
 
   // The tab list under the address row (DESIGN.md "Tab row", motion: "reorder slot opens and
   // neighbours slide"). Rust owns the order; a drag shows its result at once and sends one
@@ -13,7 +14,7 @@
   // A row dragged onto the Favorites grid becomes a favorite (`fav.promote`); `grid` is the
   // grid's side of that (a slot opens under the pointer).
   type Grid = { tabStart(): void; tabEnd(): void; tabMove(x: number, y: number, listTop: number): boolean; tabDrop(): number | null };
-  let { tabs, groups = [], active, grid }: { tabs: TabInfo[]; groups?: TabGroup[]; active: number | null; grid?: Grid } = $props();
+  let { tabs, groups = [], spaces = [], active, grid }: { tabs: TabInfo[]; groups?: TabGroup[]; spaces?: SpaceInfo[]; active: number | null; grid?: Grid } = $props();
 
   // Split view: a split is ONE tab in the list (DESIGN.md "Split view"), its pages side by side
   // in one row. `combo` gives, for the first row of a split, its tabs as drawn (in list order),
@@ -28,6 +29,22 @@
     return out.length > 1 ? { tabs: out } : null;
   }
 
+  // A tab's name is typed in its row: double-click, or Rename tab in its menu. An empty name
+  // gives it its page's title again.
+  let editing = $state<number | null>(null);
+  function rename(id: number) {
+    if (tabs.find((t) => t.id === id)?.url !== 'rimba://settings') editing = id;
+  }
+  function named(id: number, name: string | null) {
+    editing = null;
+    if (name !== null) send('tab.rename', { id: String(id), name });
+  }
+  function dbl(e: MouseEvent) {
+    const t = e.target as HTMLElement;
+    const id = t.closest<HTMLElement>('[data-tab]')?.dataset.tab;
+    if (id && !t.closest('.tab__x, .tab__snd, input')) rename(+id);
+  }
+
   function closeAll(ids: number[]) {
     for (const id of ids) send('tab.close', { id: String(id) });
   }
@@ -38,6 +55,7 @@
     x0: number;
     y0: number;
     started: boolean;
+    space: number | null; // over another space's name: it goes there
     onGrid: boolean; // over the Favorites grid: the list keeps its slot where it was
     index: number; // where the slot is, among the other rows
     height: number;
@@ -93,12 +111,12 @@
   }
 
   function down(e: PointerEvent) {
-    if (e.button !== 0 || (e.target as HTMLElement).closest('.tab__x, .tab__snd')) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest('.tab__x, .tab__snd, input')) return;
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
     if (!el) return;
     const r = el.getBoundingClientRect();
     const from = tabs.findIndex((t) => t.id === +el.dataset.tab!);
-    drag = { id: +el.dataset.tab!, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, started: false, onGrid: false, index: from, height: r.height, width: r.width, top: r.top, grab: e.clientY - r.top, out: false, from, cx: e.screenX - e.clientX + r.left + r.width / 2, cy: e.screenY - e.clientY + r.top + r.height / 2 };
+    drag = { id: +el.dataset.tab!, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, started: false, space: null, onGrid: false, index: from, height: r.height, width: r.width, top: r.top, grab: e.clientY - r.top, out: false, from, cx: e.screenX - e.clientX + r.left + r.width / 2, cy: e.screenY - e.clientY + r.top + r.height / 2 };
     menu = null;
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up, { once: true });
@@ -131,7 +149,9 @@
     // Carried out over the page: the flyer window carries it, the Save zone appears, and the
     // order goes back and stays put. The pointer is still ours while the button is down.
     const out = outside(e);
+    drag.space = out ? null : overSpace(e.clientX, e.clientY);
     if (out) {
+      leaveSpaces();
       send('drag.out', { kind: 'tab', id: String(drag.id), x: String(e.screenX), y: String(e.screenY), sx: String(drag.cx), sy: String(drag.cy) });
       if (!drag.out) {
         const before = rects();
@@ -149,6 +169,11 @@
       send('drag.in');
     }
     drag.top = e.clientY - drag.grab;
+    if (drag.space !== null) {
+      drag.onGrid = false;
+      grid?.tabMove(-1, -1, 0);
+      return;
+    }
     drag.onGrid = grid?.tabMove(e.clientX, e.clientY, list?.getBoundingClientRect().top ?? 0) ?? false;
     if (drag.onGrid) return;
     // Which gap is the pointer in? Compare with the midpoints of the rows still in the list.
@@ -178,6 +203,7 @@
       if (!drag.out) send('drag.chip', { id: String(drag.id), x: '0', y: '0', end: '1' });
     }
     grid?.tabEnd();
+    leaveSpaces();
   }
 
   // The lifted row lands in its slot, then the row settles (the concept's "land, then pulse").
@@ -216,6 +242,13 @@
       drag = null;
       return;
     }
+    if (d.space !== null) {
+      lift?.remove();
+      lift = undefined;
+      drag = null;
+      send('tab.space', { id: String(d.id), to: String(d.space) });
+      return;
+    }
     if (d.onGrid && at !== null) {
       lift?.remove();
       lift = undefined;
@@ -238,6 +271,7 @@
     // Back where it came from.
     d.index = d.from;
     d.out = false;
+    d.space = null;
     settle(d.id, () => (drag = null));
   }
 
@@ -301,19 +335,27 @@
     if (!el) return;
     e.preventDefault();
     const x = Math.min(e.clientX, window.innerWidth - 176);
-    const y = Math.min(e.clientY, window.innerHeight - 176);
+    // Rename, Favorites, Mute, New window, Close, perhaps Unsplit, and the other spaces.
+    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 16 - 36 * (5 + spaces.length)));
     menu = { id: +el.dataset.tab!, x, y };
   }
 
-  function menuDo(what: 'fav' | 'close' | 'unsplit' | 'window' | 'mute') {
+  function menuDo(what: 'rename' | 'fav' | 'close' | 'unsplit' | 'window' | 'mute') {
     const m = menu;
     menu = null;
     if (!m) return;
-    if (what === 'fav') send('fav.promote', { tab: String(m.id), at: '9999' });
+    if (what === 'rename') rename(m.id);
+    else if (what === 'fav') send('fav.promote', { tab: String(m.id), at: '9999' });
     else if (what === 'unsplit') send('tab.unsplit', { id: String(m.id) });
     else if (what === 'window') send('tab.window', { id: String(m.id) });
     else if (what === 'mute') send('tab.mute', { id: String(m.id), on: tabs.find((t) => t.id === m.id)?.muted ? '0' : '1' });
     else send('tab.close', { id: String(m.id) });
+  }
+
+  function toSpace(to: number) {
+    const m = menu;
+    menu = null;
+    if (m) send('tab.space', { id: String(m.id), to: String(to) });
   }
 
   function activate(id: number) {
@@ -354,6 +396,7 @@
     aria-label="Tabs"
     onpointerdown={down}
     oncontextmenu={context}
+    ondblclick={dbl}
     onscroll={updateFades}
   >
     {#each rows as row, i (row.kind === 'slot' ? 'slot' : row.tab.id)}
@@ -368,14 +411,14 @@
           <div class="combo" class:is-shown={shown} role="group" aria-label="Split view: {c.tabs.length} tabs">
             {#each c.tabs as t, k (t.id)}
               {#if k > 0}<span class="combo__sep" aria-hidden="true"></span>{/if}
-              <TabRow tab={t} active={t.id === active} part onactivate={() => activate(t.id)} onclose={() => send('tab.close', { id: String(t.id) })} />
+              <TabRow tab={t} active={t.id === active} part editing={editing === t.id} onname={(n) => named(t.id, n)} onactivate={() => activate(t.id)} onclose={() => send('tab.close', { id: String(t.id) })} />
             {/each}
             <button class="combo__x" data-anim="close" aria-label="Close split" title="Close these {c.tabs.length} tabs" onclick={() => closeAll(c.tabs.map((t) => t.id))}>
               <X size={12} strokeWidth={1.8} />
             </button>
           </div>
         {:else}
-          <TabRow tab={row.tab} active={row.tab.id === active} onactivate={() => activate(row.tab.id)} onclose={() => send('tab.close', { id: String(row.tab.id) })} />
+          <TabRow tab={row.tab} active={row.tab.id === active} editing={editing === row.tab.id} onname={(n) => named(row.tab.id, n)} onactivate={() => activate(row.tab.id)} onclose={() => send('tab.close', { id: String(row.tab.id) })} />
         {/if}
       {/if}
     {/each}
@@ -396,9 +439,13 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="menu-scrim" onpointerdown={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }} onkeydown={(e) => e.key === 'Escape' && (menu = null)}></div>
   <div class="menu" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
+    <button role="menuitem" onclick={() => menuDo('rename')}>Rename tab</button>
     <button role="menuitem" onclick={() => menuDo('fav')}>Add to Favorites</button>
     <button role="menuitem" onclick={() => menuDo('mute')}>{tabs.find((t) => t.id === menu!.id)?.muted ? 'Unmute tab' : 'Mute tab'}</button>
     <button role="menuitem" onclick={() => menuDo('window')}>Move to new window</button>
+    {#each spaces.filter((s) => s.id !== tabs[0]?.space) as s (s.id)}
+      <button role="menuitem" onclick={() => toSpace(s.id)}>Move to {s.name}</button>
+    {/each}
     {#if groups.some((g) => g.tabs.includes(menu!.id))}
       <button role="menuitem" onclick={() => menuDo('unsplit')}>Unsplit</button>
     {/if}
@@ -499,6 +546,6 @@
     display: flex;
     flex-direction: column;
   }
-  .menu button { min-height: 36px; padding-inline: var(--s-3); border-radius: var(--r-thumb); text-align: start; color: var(--ink); }
+  .menu button { min-height: 36px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: var(--s-3); border-radius: var(--r-thumb); text-align: start; color: var(--ink); }
   .menu button:hover { background: var(--well); }
 </style>

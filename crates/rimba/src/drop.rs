@@ -47,7 +47,63 @@ pub const DRAG_SCRIPT: &str = r#"(()=>{
     }
     return '';
   };
-  d.addEventListener('dragstart', e => { own = true; let u = '', p = ''; try { u = linkOf(e); if (u) p = picOf(e); } catch (x) {} console.debug('__rimba:dragstart__' + (u ? ' ' + u + (p ? '\t' + p : '') : '')); }, true);
+  // A picture under a cover of its own size (Pinterest puts a hover layer over a pin, and a canvas
+  // over a collage): the press lands on the cover, which cannot be dragged, though the page lets the picture be. For
+  // this one press the cover can be, and it carries the picture. Not where the page has a use for
+  // the press: another cursor (a cropper, a map), a control, text, or a press it takes itself.
+  let lift = null;
+  const drop1 = () => { if (lift) { lift.el.removeAttribute('draggable'); lift = null; } };
+  // Text under the pointer that could be selected (over a link's or button's cursor it cannot).
+  const onText = (t, x, y) => {
+    if (/^(pointer|zoom-in)$/.test(getComputedStyle(t).cursor)) return false;
+    const w = d.createTreeWalker(t, NodeFilter.SHOW_TEXT), g = d.createRange();
+    for (let i = 0; i < 200 && w.nextNode(); i++) {
+      if (!w.currentNode.data.trim()) continue;
+      g.selectNodeContents(w.currentNode);
+      for (const b of g.getClientRects()) if (x >= b.left && x <= b.right && y >= b.top && y <= b.bottom) return true;
+    }
+    return false;
+  };
+  const covered = e => {
+    const t = e.composedPath ? e.composedPath()[0] : e.target;
+    if (!t || !/^(CANVAS|DIV|SPAN)$/.test(t.tagName) || t.hasAttribute('draggable') || t.isContentEditable || onText(t, e.clientX, e.clientY)) return null;
+    if (t.closest('a[href],button,[draggable="true"],[role="slider"]')) return null;
+    if (!/^(auto|default|pointer|zoom-in)$/.test(getComputedStyle(t).cursor)) return null;
+    const c = t.getBoundingClientRect();
+    for (const m of t.getRootNode().elementsFromPoint(e.clientX, e.clientY)) {
+      if (m === t) continue;
+      if (m.tagName === 'IMG') {
+        const b = m.getBoundingClientRect(), src = m.currentSrc || m.src;
+        const fits = c.width <= b.width * 1.15 && c.height <= b.height * 1.15;
+        return fits && b.width >= 100 && b.height >= 60 && m.draggable && getComputedStyle(m).webkitUserDrag !== 'none' && /^(https?|data|blob):/.test(src) ? { el: t, img: m, src } : null;
+      }
+      if (!/^(CANVAS|DIV|SPAN)$/.test(m.tagName) || onText(m, e.clientX, e.clientY)) return null;
+    }
+    return null;
+  };
+  window.addEventListener('mousedown', e => {
+    drop1();
+    if (e.button || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return;
+    try { lift = covered(e); } catch (x) {}
+    if (lift) lift.el.setAttribute('draggable', 'true');
+  }, true);
+  for (const t of ['mouseup', 'dragend']) window.addEventListener(t, drop1, true);
+  const carry = e => {
+    const dt = e.dataTransfer, i = d.createElement('img');
+    i.src = lift.src; i.alt = lift.img.alt || '';
+    dt.effectAllowed = 'copy';
+    dt.setData('text/uri-list', lift.src);
+    dt.setData('text/html', i.outerHTML);
+    // A small copy at the pointer, as Chromium makes of a picture: the whole one hid the zone.
+    const b = lift.img.getBoundingClientRect(), k = Math.min(1, 160 / Math.max(b.width, b.height));
+    const c = lift.img.cloneNode(), w = b.width * k, v = b.height * k;
+    c.removeAttribute('class'); c.removeAttribute('id'); c.removeAttribute('srcset'); c.removeAttribute('loading'); c.src = lift.src;
+    c.style.cssText = 'all:initial;position:fixed;left:-400px;top:0;width:' + w + 'px;height:' + v + 'px;object-fit:cover;opacity:1';
+    d.body.append(c);
+    dt.setDragImage(c, (e.clientX - b.left) * k, (e.clientY - b.top) * k);
+    setTimeout(() => c.remove(), 0);
+  };
+  d.addEventListener('dragstart', e => { own = true; try { if (lift && e.composedPath()[0] === lift.el) carry(e); } catch (x) {} let u = '', p = ''; try { u = linkOf(e); if (u) p = picOf(e); } catch (x) {} console.debug('__rimba:dragstart__' + (u ? ' ' + u + (p ? '\t' + p : '') : '')); }, true);
   d.addEventListener('dragenter', e => { const t = e.dataTransfer && e.dataTransfer.types; if (t && Array.prototype.indexOf.call(t, 'Files') >= 0) console.debug('__rimba:dragexternal__'); }, true);
   d.addEventListener('dragend', () => { own = false; console.debug('__rimba:dragend__'); }, true);
   d.addEventListener('drop', () => console.debug('__rimba:dragend__'), true);

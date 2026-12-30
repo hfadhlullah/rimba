@@ -20,7 +20,11 @@ export type TabInfo = { id: number, title: string, url: string,
 /**
  * A `data:` URL (the interface never loads anything from the web), or empty.
  */
-favicon: string, loading: boolean, 
+favicon: string, 
+/**
+ * The space it is in.
+ */
+space: number, loading: boolean, 
 /**
  * False for a restored tab that has not been opened yet.
  */
@@ -38,7 +42,11 @@ export type TabsList = { active: number | null, tabs: Array<TabInfo>,
 /**
  * Split view: the tabs shown together, adjacent in `tabs` (split.rs).
  */
-groups: Array<TabGroup>, };
+groups: Array<TabGroup>, 
+/**
+ * The spaces in order, and the one the window shows. `tabs` holds every space's.
+ */
+spaces: Array<SpaceInfo>, space: number, };
 
 export type TabGroup = { tabs: Array<number>, 
 /**
@@ -51,6 +59,10 @@ export type FavInfo = { id: number, title: string, url: string,
  * A `data:` URL, or empty (the tile then shows a letter).
  */
 favicon: string, 
+/**
+ * The space it is in.
+ */
+space: number, 
 /**
  * Its page is loaded (its tab exists).
  */
@@ -165,6 +177,10 @@ export type SettingsState = { theme: string,
  */
 palette: string, 
 /**
+ * `preview` or `simple`: the Ctrl+Tab list as cards with pictures, or as plain rows.
+ */
+switcher: string, 
+/**
  * Rimba Vault's storage: `cloud` (Bitwarden's servers) or `local` (Vaultwarden on this PC).
  */
 vaultStorage: string, 
@@ -246,6 +262,28 @@ copy: string, };
 
 export type MenuOpen = { seq: number, row: Array<MenuItem>, groups: Array<Array<MenuItem>>, };
 
+export type SpaceInfo = { id: number, name: string, };
+
+export type SwitchItem = { id: number, title: string, url: string, favicon: string, 
+/**
+ * It is a favorite's page.
+ */
+fav: boolean, 
+/**
+ * It is the tab shown now.
+ */
+current: boolean, space: string, space_id: number, 
+/**
+ * The address of its page's small picture, or empty.
+ */
+thumb: string, };
+
+export type SwitchShow = { items: Array<SwitchItem>, sel: number, cols: number, };
+
+export type SwitchSel = { sel: number, };
+
+export type SwitchThumb = { id: number, thumb: string, };
+
 /** Event name to payload type. */
 export interface Events {
   'layout': Layout;
@@ -291,4 +329,7 @@ export interface Events {
   'vault.lock': VaultLock;
   'menu.open': MenuOpen;
   'menu.closed': Empty;
+  'switcher.show': SwitchShow;
+  'switcher.sel': SwitchSel;
+  'switcher.thumb': SwitchThumb;
 }

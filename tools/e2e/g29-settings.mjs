@@ -55,7 +55,7 @@ const look = async () => {
   return out;
 };
 const addr = () => cdp('#sidebar', 'document.querySelector(".addr").getAttribute("aria-label")');
-const webTitle = async (match) => (await (await fetch(`http://127.0.0.1:9222/json`)).json()).find((t) => t.type === 'page' && t.url.includes(match))?.title;
+const webTitle = async (match) => (await (await fetch(`http://127.0.0.1:${process.env.CDP_PORT || 9222}/json`)).json()).find((t) => t.type === 'page' && t.url.includes(match))?.title;
 let st;
 // Phase 8: the page shows one section at a time; go to the one a control is in, then click it.
 const SECTION_OF = (sel) => (/theme|reveal/.test(sel) ? 'appearance' : /adblock|remove|add-site|site/.test(sel) && !/chk|clear|confirm|cancel/.test(sel) ? 'adblock' : /clear|confirm|cancel|chk/.test(sel) ? 'privacy' : /import|fav_in_bar|engine/.test(sel) ? 'search' : null);

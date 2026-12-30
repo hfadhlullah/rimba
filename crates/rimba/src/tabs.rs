@@ -10,6 +10,8 @@
 //! A favorite's page is a tab too (same park and present path), but it lives in
 //! `favtabs`, not in `list`: it is never in the tab list, the saved session or
 //! Ctrl+1..9. It exists only while the favorite is loaded; Ctrl+W removes it (see `favorites.rs`).
+//!
+//! Every tab is in a space (`spaces.rs`); the sidebar lists one space of the window at a time.
 
 use cef::*;
 use rimba_store::{Store, TabRow};
@@ -19,6 +21,10 @@ use std::time::Instant;
 
 use crate::messages::{self, TabInfo, TabsList};
 use crate::views;
+
+pub mod spaces;
+pub mod switcher;
+pub mod thumbs;
 
 const CLOSED_LIMIT: usize = 20;
 /// After a quit starts, windows that have not closed by now no longer hold the process.
@@ -119,6 +125,21 @@ pub struct Tab {
     /// window moved to another: closing the window it was made in would close the page too
     /// (`retire_window`).
     pub origin: u32,
+    /// The space it is in (`spaces.rs`).
+    pub space: u32,
+    /// The name the person gave it, shown instead of the page's title; empty for none.
+    pub name: String,
+}
+
+impl Tab {
+    /// What its row says: the person's name for it, else the page's title.
+    fn shown_title(&self) -> &str {
+        if self.name.is_empty() {
+            &self.title
+        } else {
+            &self.name
+        }
+    }
 }
 
 struct Closed {
@@ -126,6 +147,8 @@ struct Closed {
     title: String,
     favicon: String,
     index: usize,
+    space: u32,
+    name: String,
 }
 
 #[derive(Default)]
@@ -186,6 +209,11 @@ struct Tabs {
     /// Where the first window was at the last quit, maximised or not: only when the session had
     /// several windows (one window opens on the pointer's screen, as it always has).
     restore_main: Option<(Rect, bool)>,
+    /// The spaces in order, the one the active window shows, and the tab each window had last in
+    /// each space (window, space).
+    spaces: Vec<spaces::Space>,
+    space: u32,
+    last_in: HashMap<(u32, u32), u32>,
 }
 
 thread_local! {
@@ -235,9 +263,10 @@ impl Tabs {
         self.list.push(tab);
         id
     }
-    fn new_fav_tab(&mut self, fav: u32, url: &str) -> u32 {
+    fn new_fav_tab(&mut self, fav: u32, space: u32, url: &str) -> u32 {
         let mut tab = self.make_tab(url);
         tab.fav = Some(fav);
+        tab.space = space;
         let id = tab.id;
         self.favtabs.push(tab);
         id
@@ -270,13 +299,15 @@ impl Tabs {
             probing: false,
             window: self.win,
             origin: self.win,
+            space: self.space,
+            name: String::new(),
         }
     }
-    /// The normal tabs of the active window, in order (what its sidebar lists).
+    /// The normal tabs of the active window's space, in order (what its sidebar lists).
     fn here(&self) -> Vec<u32> {
         self.list
             .iter()
-            .filter(|x| x.window == self.win)
+            .filter(|x| x.window == self.win && x.space == self.space)
             .map(|x| x.id)
             .collect()
     }
@@ -288,6 +319,7 @@ struct WinTabs {
     id: u32,
     active: Option<u32>,
     last_normal: Option<u32>,
+    space: u32,
 }
 
 // ------------------------------------------------------------------ links from pages
@@ -369,6 +401,7 @@ pub fn init(
     let mut saved_splits = String::new();
     let mut saved_tab_windows = String::new();
     let mut saved_windows = String::new();
+    let mut saved: HashMap<&str, String> = HashMap::new();
     // Rows that cannot be read are moved aside with the file before the first save, so a save
     // can never overwrite them (G-06).
     let store = match Store::open_and_load(db_path) {
@@ -386,6 +419,16 @@ pub fn init(
             saved_splits = store.get_state("splits").unwrap_or_default();
             saved_tab_windows = store.get_state("tab_windows").unwrap_or_default();
             saved_windows = store.get_state("windows").unwrap_or_default();
+            for k in [
+                "spaces",
+                "space_now",
+                "tab_spaces",
+                "tab_names",
+                "space_last",
+                "fav_spaces",
+            ] {
+                saved.insert(k, store.get_state(k).unwrap_or_default());
+            }
             crate::cmdbar::start_history(db_path);
             Some(store)
         }
@@ -396,9 +439,18 @@ pub fn init(
             None
         }
     };
-    crate::favorites::load(favorites);
+    let saved = |k: &str| saved.get(k).map_or("", |v| v.as_str());
+    let all_spaces = spaces::decode(saved("spaces"));
+    let known: Vec<u32> = all_spaces.iter().map(|s| s.id).collect();
+    crate::favorites::load(favorites, saved("fav_spaces"), &known);
     with_tabs(|t| {
         t.store = store;
+        t.space = saved("space_now")
+            .parse()
+            .ok()
+            .filter(|s| known.contains(s))
+            .unwrap_or(known[0]);
+        t.spaces = all_spaces;
         let mut active_id = None;
         for row in &restored {
             let id = t.new_tab(&row.url);
@@ -411,13 +463,15 @@ pub fn init(
                 active_id = Some(id);
             }
         }
+        let ids: Vec<u32> = t.list.iter().map(|x| x.id).collect();
+        spaces::restore(t, saved("tab_spaces"), saved("tab_names"), &ids);
         // The favorite that was shown at quit is shown again; its page is opened now.
         let shown_fav = fav_shown.and_then(crate::favorites::url_of);
         if let Some(url) = start_arg {
             // A start URL opens as a new active tab after the restored ones.
             active_id = Some(t.new_tab(&url));
         } else if let (Some(fav), Some(url)) = (fav_shown, shown_fav) {
-            let id = t.new_fav_tab(fav, &url);
+            let id = t.new_fav_tab(fav, crate::favorites::space_of(fav), &url);
             if let Some(tab) = t.tab(id) {
                 tab.restored = true;
             }
@@ -425,14 +479,18 @@ pub fn init(
         } else if let (true, Some(url)) = (t.list.is_empty(), &default_url) {
             active_id = Some(t.new_tab(url));
         } else if active_id.is_none() {
-            active_id = t.list.first().map(|x| x.id);
+            active_id = t.here().first().copied();
+            active_id = active_id.or_else(|| t.list.first().map(|x| x.id));
         }
         t.active = active_id;
         t.last_normal = active_id.filter(|id| !t.is_fav_tab(*id));
         // Saved with the tabs' positions in the saved list; now with their ids.
-        let ids: Vec<u32> = t.list.iter().take(restored.len()).map(|x| x.id).collect();
         t.splits = decode_splits(&saved_splits, &ids);
         restore_windows(t, &saved_tab_windows, &saved_windows, &ids);
+        spaces::restore_last(t, saved("space_last"), &ids);
+        if let Some(a) = t.active {
+            t.enter_space(a);
+        }
     });
     // The first page is made once the window exists (`on_main_window_created`).
     with_tabs(|t| {
@@ -630,7 +688,14 @@ fn restore_windows(t: &mut Tabs, tab_windows: &str, windows: &str, ids: &[u32]) 
             id,
             active,
             last_normal: active,
+            space: 0,
         });
+        let there = active.or_else(|| t.list.iter().find(|x| x.window == id).map(|x| x.id));
+        let now = t.space;
+        let space = there.and_then(|a| t.tab(a)).map_or(now, |x| x.space);
+        if let Some(w) = t.wins.last_mut() {
+            w.space = space;
+        }
         t.restore_wins.push((id, r, max));
         t.next_win = t.next_win.max(id + 1);
     }
@@ -678,6 +743,11 @@ fn save_now() {
                     "fav_shown",
                     &shown_fav.map(|f| f.to_string()).unwrap_or_default(),
                 )
+            })
+            .and_then(|_| {
+                spaces::state(t)
+                    .iter()
+                    .try_for_each(|(k, v)| store.set_state(k, v))
             });
         if let Err(e) = result {
             if !t.save_failed {
@@ -759,17 +829,21 @@ pub fn fav_tab_url(fav: u32) -> Option<String> {
 }
 
 /// Open favorite `fav` at `url` as its own tab (outside the list) and show it.
-pub fn open_fav(fav: u32, url: &str) {
-    let id = with_tabs(|t| t.new_fav_tab(fav, url));
+pub fn open_fav(fav: u32, space: u32, url: &str) {
+    let id = with_tabs(|t| t.new_fav_tab(fav, space, url));
     activate(id);
 }
 
-/// A normal tab's address, title and icon (None for a favorite's tab or an unknown id).
+/// A normal tab's address, title (or its own name) and icon (None for a favorite's tab or an unknown id).
 pub fn normal_tab(id: u32) -> Option<(String, String, String)> {
     with_tabs(|t| {
         let i = t.index_of(id)?;
         let x = &t.list[i];
-        Some((x.url.clone(), x.title.clone(), x.favicon.clone()))
+        Some((
+            x.url.clone(),
+            x.shown_title().to_string(),
+            x.favicon.clone(),
+        ))
     })
 }
 
@@ -856,15 +930,18 @@ pub fn emit_list() {
             })
             .collect(),
         active: t.active,
+        spaces: spaces::infos(t),
+        space: t.space,
         tabs: t
             .list
             .iter()
             .filter(|x| x.window == t.win)
             .map(|x| TabInfo {
                 id: x.id,
-                title: x.title.clone(),
+                title: x.shown_title().to_string(),
                 url: x.url.clone(),
                 favicon: x.favicon.clone(),
+                space: x.space,
                 loading: x.loading,
                 loaded: x.browser.is_some(),
                 audible: !x.audible.is_empty(),
@@ -879,6 +956,7 @@ pub fn emit_list() {
             title: "Settings".into(),
             url: "rimba://settings".into(),
             favicon: String::new(),
+            space: payload.space,
             loading: false,
             loaded: true,
             audible: false,
@@ -1123,12 +1201,16 @@ pub fn set_muted(tab: u32, muted: bool) {
 }
 
 /// The main page could not be loaded (the error page, and its title, are not history).
-pub fn on_load_error(tab: u32) {
+/// `stopped`: the load ended before it began and the page before it is still there.
+pub fn on_load_error(tab: u32, stopped: bool) {
     with_tabs(|t| {
         if let Some(x) = t.tab(tab) {
+            x.typed = false;
+            if stopped {
+                return;
+            }
             x.load_failed = true;
             x.visited = None;
-            x.typed = false;
         }
     });
 }
@@ -1145,6 +1227,9 @@ pub fn on_load_end(tab: u32, url: &str, status: i32) {
         pre
     }) {
         return;
+    }
+    if views::shown_tabs().contains(&tab) {
+        thumbs::soon();
     }
     let seen = with_tabs(|t| t.tab(tab).and_then(|x| x.load_finished(url, status)));
     if let Some((title, typed)) = seen {
@@ -1435,10 +1520,12 @@ fn popup_active() -> bool {
     if xid == 0 {
         return false;
     }
+    if xid == crate::extensions::popup_xid() {
+        return true;
+    }
     with_tabs(|t| {
         t.popups.iter().any(|w| w.window_handle() == xid)
-            || t
-                .popup_browsers
+            || t.popup_browsers
                 .iter()
                 .any(|b| b.host().is_some_and(|h| h.window_handle() == xid))
     })
@@ -1617,6 +1704,10 @@ fn start_quit() {
 /// before is unmapped. No top-level window is mapped, moved or hidden.
 fn present(id: Option<u32>) {
     let old_shown = views::shown_tabs();
+    // The pages as they are left, while they still show.
+    if id.is_none_or(|i| !old_shown.contains(&i)) {
+        thumbs::take_shown();
+    }
     let (xid, browser) = id
         .and_then(|i| with_tabs(|t| t.tab(i).map(|x| (x.xid, x.browser.clone()))))
         .unwrap_or((0, None));
@@ -1685,11 +1776,26 @@ fn present(id: Option<u32>) {
     emit_active();
     refocus();
     log_switch();
+    thumbs::soon();
 }
 
 /// Keyboard focus for the active page, or for the sidebar while it is being edited.
 pub fn refocus() {
     refocus_try(3);
+}
+
+/// A hidden page (`xid`) was just made: Chromium gives a new page the keyboard, and with it on a
+/// page nobody sees no key did anything until the shown page was clicked. Whenever `xid` has it in
+/// the next seconds, it goes back to where it belongs.
+pub fn keep_focus_from(xid: u64) {
+    for ms in [0, 50, 150, 400, 1000, 2500, 5000] {
+        crate::bridge::post_ui_delayed(ms, move || {
+            if xid != 0 && crate::xsurface::focus_chain().contains(&xid) {
+                eprintln!("[focus] a hidden page had the keyboard: taken back");
+                refocus();
+            }
+        });
+    }
 }
 
 /// `refocus`, retried a few times 100 ms apart while another application looks active: after an
@@ -1818,6 +1924,8 @@ pub fn activate(id: u32) {
             }
         }
     }
+    // A tab of another space: the sidebar goes to that space with it.
+    with_tabs(|t| t.enter_space(id));
     let target = with_tabs(|t| {
         let tab = t.tab(id)?;
         Some((tab.browser.is_some(), tab.creating, tab.url.clone()))
@@ -1971,6 +2079,11 @@ pub fn on_sleep_probe(tab: u32, busy: bool) {
 pub fn open(url: &str, foreground: bool, after: Option<u32>) -> u32 {
     let id = with_tabs(|t| {
         let id = t.new_tab(url);
+        // A link opens in the space of the tab it is in.
+        let space = after.and_then(|a| t.tab(a)).map(|x| x.space);
+        if let (Some(s), Some(x)) = (space, t.tab(id)) {
+            x.space = s;
+        }
         // `new_tab` pushed at the end; move after `after` when asked.
         if let Some(pos) = after.and_then(|a| t.index_of(a)) {
             let tab = t.list.pop().unwrap();
@@ -2098,7 +2211,8 @@ pub fn adopt_prerender(url: &str) -> Option<u32> {
         if t.pre.is_empty() || t.pre_url != url {
             return None;
         }
-        let tab = t.pre.pop()?;
+        let mut tab = t.pre.pop()?;
+        tab.space = t.space;
         let id = tab.id;
         t.list.push(tab);
         Some((id, t.pre_done.take()))
@@ -2141,6 +2255,7 @@ fn close_tab(id: u32, close_browser: bool) {
             return;
         }
     }
+    thumbs::forget(id);
     let taken = with_tabs(|t| {
         let (tab, index) = if let Some(i) = t.favtabs.iter().position(|x| x.id == id) {
             (t.favtabs.remove(i), None)
@@ -2154,6 +2269,8 @@ fn close_tab(id: u32, close_browser: bool) {
                 title: tab.title.clone(),
                 favicon: tab.favicon.clone(),
                 index,
+                space: tab.space,
+                name: tab.name.clone(),
             });
             if t.closed.len() > CLOSED_LIMIT {
                 t.closed.remove(0);
@@ -2176,18 +2293,24 @@ fn close_tab(id: u32, close_browser: bool) {
         } else if let Some(s) = sibling {
             Some(s)
         } else if let Some(index) = index {
-            // The next tab of the same window, else its last.
-            let win = tab.window;
+            // The next tab of the same window and space, else their last.
+            let (win, space) = (tab.window, tab.space);
             t.list[index.min(t.list.len())..]
                 .iter()
-                .find(|x| x.window == win)
-                .or_else(|| t.list.iter().rev().find(|x| x.window == win))
+                .find(|x| x.window == win && x.space == space)
+                .or_else(|| {
+                    t.list
+                        .iter()
+                        .rev()
+                        .find(|x| x.window == win && x.space == space)
+                })
                 .map(|x| x.id)
         } else {
-            // A favorite goes back to the last normal tab, else the first one.
+            // A favorite goes back to its space's last normal tab, else the first one.
+            let here = t.here();
             t.last_normal
-                .filter(|l| t.index_of(*l).is_some())
-                .or_else(|| t.list.first().map(|x| x.id))
+                .filter(|l| here.contains(l))
+                .or(here.first().copied())
         };
         if was_active {
             t.active = None;
@@ -2208,7 +2331,12 @@ fn close_tab(id: u32, close_browser: bool) {
     // A window that is not the active one: its own active tab moves on.
     with_tabs(|t| {
         let win = tab.window;
-        let next_there = t.list.iter().find(|x| x.window == win).map(|x| x.id);
+        let next_there = t
+            .list
+            .iter()
+            .find(|x| x.window == win && x.space == tab.space)
+            .or_else(|| t.list.iter().find(|x| x.window == win))
+            .map(|x| x.id);
         for w in t.wins.iter_mut().filter(|w| w.id == win) {
             if w.active == Some(id) {
                 w.active = next_there;
@@ -2264,6 +2392,7 @@ pub fn window_activated(id: u32) {
                 id: t.win,
                 active: t.active.take(),
                 last_normal: t.last_normal.take(),
+                space: t.space,
             };
             t.wins.push(old);
             t.win = id;
@@ -2274,12 +2403,17 @@ pub fn window_activated(id: u32) {
             id: t.win,
             active: t.active,
             last_normal: t.last_normal,
+            space: t.space,
         };
         t.wins.push(old);
         t.win = w.id;
         t.active = w.active;
         t.last_normal = w.last_normal;
+        if t.has_space(w.space) {
+            t.space = w.space;
+        }
     });
+    switcher::cancel();
     crate::hint::hide();
     crate::page_menu::close();
     crate::boxview::dismiss();
@@ -2707,6 +2841,12 @@ pub fn reopen_closed() {
         if let Some(x) = t.tab(id) {
             x.title = c.title.clone();
             x.favicon = c.favicon.clone();
+            x.name = c.name.clone();
+        }
+        if t.has_space(c.space) {
+            if let Some(x) = t.tab(id) {
+                x.space = c.space;
+            }
         }
         id
     });
@@ -2892,39 +3032,6 @@ pub fn set_split_frac(path: &[u8], frac: f32) {
     }
 }
 
-fn neighbour(step: isize) {
-    // Ctrl+Tab goes through what the sidebar shows, top to bottom: the favorites that are open
-    // (their page loaded), in grid order, then the tabs.
-    let favs = crate::favorites::order();
-    let shown = views::shown_tab();
-    let target = with_tabs(|t| {
-        let mut ring: Vec<u32> = favs
-            .iter()
-            .filter_map(|f| {
-                t.favtabs
-                    .iter()
-                    .find(|x| x.fav == Some(*f) && (x.browser.is_some() || shown == Some(x.id)))
-                    .map(|x| x.id)
-            })
-            .collect();
-        ring.extend(t.here());
-        let n = ring.len() as isize;
-        if n == 0 {
-            return None;
-        }
-        let here = t.active.filter(|a| ring.contains(a)).or(shown);
-        let idx = match here.and_then(|a| ring.iter().position(|x| *x == a)) {
-            Some(i) => (i as isize + step).rem_euclid(n),
-            None if step > 0 => 0,
-            None => n - 1,
-        };
-        Some(ring[idx as usize])
-    });
-    if let Some(id) = target {
-        activate(id);
-    }
-}
-
 fn nth(n: usize) {
     let id = with_tabs(|t| {
         let here = t.here();
@@ -2998,6 +3105,9 @@ pub fn dispatch(action: Action) {
         if dup { " (duplicate, ignored)" } else { "" }
     );
     if !dup {
+        if !matches!(action, Action::Next | Action::Prev) {
+            switcher::cancel();
+        }
         run(action);
     }
 }
@@ -3014,8 +3124,8 @@ pub fn run(action: Action) {
             }
         }
         Action::Reopen => reopen_closed(),
-        Action::Next => neighbour(1),
-        Action::Prev => neighbour(-1),
+        Action::Next => switcher::step(1),
+        Action::Prev => switcher::step(-1),
         Action::Nth(n) => nth(n),
         Action::MoveUp => move_active(-1),
         Action::MoveDown => move_active(1),

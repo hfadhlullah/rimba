@@ -8,6 +8,8 @@ const page = `<!doctype html><title>Drag</title><body style="margin:0;height:100
 <div id=card style="position:fixed;left:5%;top:70%;width:300px"><img src="/pic.png" width=200 height=120><br><a id=c href="http://localhost:8973/bare.html" style="font:30px sans-serif">post</a></div>
 <a id=v href="http://localhost:8973/bare.html?v=next" style="position:fixed;left:60%;top:5%"><img id=vi src="/pic.png?t" width=200 height=110></a>
 <img id=solo src="/pic.png?solo" width=120 height=80 style="position:fixed;left:5%;top:5%">
+<div role=button tabindex=0 style="position:fixed;left:25%;top:5%;width:150px;height:100px;cursor:pointer"><img src="/pic.png?under" alt="A collage" width=150 height=100 style="position:absolute;inset:0"><canvas width=150 height=100 style="position:absolute;inset:0"></canvas><div id=cover style="position:absolute;inset:0"><div style="position:absolute;left:4px;bottom:4px;font-size:9px">Click to make bigger</div></div></div>
+<div style="position:fixed;left:42%;top:5%;width:150px;height:100px"><img src="/pic.png?crop" width=150 height=100 style="position:absolute;inset:0"><div id=crop style="position:absolute;inset:0;cursor:move"></div></div>
 <div id=own style="position:fixed;left:60%;top:60%;width:200px;height:120px;background:#ccc">own zone</div>
 <script>
 window.log = { over: 0, accepted: 0, drops: 0, ownDrops: 0 };
@@ -74,6 +76,19 @@ try {
   await sleep(2500);
   const last = dbRows(h.data, 'SELECT kind, url FROM box_items ORDER BY id DESC LIMIT 1')[0];
   check('G-73 a picture in no link is still saved as a picture', last?.[0] === 'image', JSON.stringify(last));
+  // Pinterest's collages: a hover layer and a canvas lie over the picture.
+  await cdp('d.html', `addEventListener('dragstart', () => { log.starts = (log.starts || 0) + 1; }, true)`);
+  await sleep(1500);
+  await drag(await at('#cover'), { x: g.x + g.w - 70, y: g.y + Math.round(g.h / 2) });
+  await sleep(2500);
+  const under = dbRows(h.data, 'SELECT kind, url, title FROM box_items ORDER BY id DESC LIMIT 1')[0];
+  check('G-73 a picture under a cover of its size is saved as that picture', under?.[0] === 'image' && await cdp('d.html', 'log.starts') === 1, JSON.stringify(under));
+  check('G-73 ...and the page is left as it was', await cdp('d.html', `document.querySelector('#cover').hasAttribute('draggable')`) === false);
+  const count = () => dbRows(h.data, 'SELECT COUNT(*) FROM box_items')[0][0];
+  const n = count();
+  await drag(await at('#crop'), { x: g.x + g.w - 70, y: g.y + Math.round(g.h / 2) });
+  await sleep(1500);
+  check('G-73 a cover the page moves itself (a cropper) starts no drag', count() === n && await cdp('d.html', 'log.starts') === 1);
 } catch (e) {
   check('ran to the end', false, String(e));
 } finally {

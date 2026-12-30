@@ -12,6 +12,8 @@
 //! cmd.tab?id= | cmd.fav?id= | cmd.action?name=reopen|pin|find|zoom-in|zoom-out|zoom-reset|favorite|save|box
 //! cmd.close?back=0|1 | cmd.size?h= | cmd.ready
 //! fav.open?id= | fav.remove?id= | fav.move?id=&to= | fav.promote?tab=&at= | fav.add | fav.sethome?id=
+//! space.new?name= | space.go?id= | space.rename?id=&name= | space.delete?id= | tab.space?id=&to= | fav.space?id=&to=
+//! tab.rename?id=&name= | sidebar.edit?on=0|1 | switcher.pick?id=
 //! toast.undo | toast.hide
 //! find.start?text= | find.next | find.prev | find.stop
 //! download.show?id= | download.open?id= | download.folder | downloads.seen
@@ -84,6 +86,8 @@ pub struct TabInfo {
     pub url: String,
     /// A `data:` URL (the interface never loads anything from the web), or empty.
     pub favicon: String,
+    /// The space it is in.
+    pub space: u32,
     pub loading: bool,
     /// False for a restored tab that has not been opened yet.
     pub loaded: bool,
@@ -100,6 +104,54 @@ pub struct TabsList {
     pub tabs: Vec<TabInfo>,
     /// Split view: the tabs shown together, adjacent in `tabs` (split.rs).
     pub groups: Vec<TabGroup>,
+    /// The spaces in order, and the one the window shows. `tabs` holds every space's.
+    pub spaces: Vec<SpaceInfo>,
+    pub space: u32,
+}
+
+/// One space (Personal, Work): its favorites and tabs are the ones with its id.
+#[derive(Serialize, TS, Clone)]
+pub struct SpaceInfo {
+    pub id: u32,
+    pub name: String,
+}
+
+/// One row of the Ctrl+Tab list.
+#[derive(Serialize, TS)]
+pub struct SwitchItem {
+    pub id: u32,
+    pub title: String,
+    pub url: String,
+    pub favicon: String,
+    /// It is a favorite's page.
+    pub fav: bool,
+    /// It is the tab shown now.
+    pub current: bool,
+    pub space: String,
+    pub space_id: u32,
+    /// The address of its page's small picture, or empty.
+    pub thumb: String,
+}
+
+/// `switcher.thumb`: tab `id`'s picture is there, or is a newer one.
+#[derive(Serialize, TS)]
+pub struct SwitchThumb {
+    pub id: u32,
+    pub thumb: String,
+}
+
+/// `switcher.show`: the Ctrl+Tab list comes up, `cols` cards wide (0: plain rows), with `sel` chosen.
+#[derive(Serialize, TS)]
+pub struct SwitchShow {
+    pub items: Vec<SwitchItem>,
+    pub sel: u32,
+    pub cols: u32,
+}
+
+/// `switcher.sel`: another row is chosen.
+#[derive(Serialize, TS)]
+pub struct SwitchSel {
+    pub sel: u32,
 }
 
 /// One split in `tabs.list`: its tabs in list order, and how it is laid out.
@@ -118,6 +170,8 @@ pub struct FavInfo {
     pub url: String,
     /// A `data:` URL, or empty (the tile then shows a letter).
     pub favicon: String,
+    /// The space it is in.
+    pub space: u32,
     /// Its page is loaded (its tab exists).
     pub loaded: bool,
     /// Its page is the one shown now.
@@ -155,6 +209,8 @@ pub struct SettingsState {
     pub theme: String,
     /// `green` or `mono`: the colour, in the light or dark the theme gives.
     pub palette: String,
+    /// `preview` or `simple`: the Ctrl+Tab list as cards with pictures, or as plain rows.
+    pub switcher: String,
     /// Rimba Vault's storage: `cloud` (Bitwarden's servers) or `local` (Vaultwarden on this PC).
     pub vault_storage: String,
     /// The bundle has the local server.
@@ -529,6 +585,9 @@ const EVENTS: &[(&str, &str)] = &[
     ("vault.lock", "VaultLock"),
     ("menu.open", "MenuOpen"),
     ("menu.closed", "Empty"),
+    ("switcher.show", "SwitchShow"),
+    ("switcher.sel", "SwitchSel"),
+    ("switcher.thumb", "SwitchThumb"),
 ];
 
 #[cfg(test)]
@@ -582,6 +641,11 @@ pub fn typescript() -> String {
         SettingsNote::decl(),
         MenuItem::decl(),
         MenuOpen::decl(),
+        SpaceInfo::decl(),
+        SwitchItem::decl(),
+        SwitchShow::decl(),
+        SwitchSel::decl(),
+        SwitchThumb::decl(),
     ] {
         out.push_str("export ");
         out.push_str(&decl);

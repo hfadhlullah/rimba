@@ -13,7 +13,7 @@ const page = (n) => `http://localhost:8130/tab-page.html?name=${n}`;
 const data = mkdtempSync(join(TMP, 'rimba-g11-'));
 const titles = async () => (await sidebarTabs()).map((t) => t.title.replace('Tab ', ''));
 const active = async () => (await sidebarTabs()).find((t) => t.active)?.title.replace('Tab ', '');
-const up = async () => { try { await fetch('http://127.0.0.1:9222/json/version', { signal: AbortSignal.timeout(3000) }); return true; } catch { return false; } };
+const up = async () => { try { await fetch(`http://127.0.0.1:${process.env.CDP_PORT || 9222}/json/version`, { signal: AbortSignal.timeout(3000) }); return true; } catch { return false; } };
 const hitsFor = (n) => srv.log.filter((u) => u.includes(`name=${n}`)).length;
 let h;
 try {

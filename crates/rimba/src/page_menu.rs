@@ -55,6 +55,8 @@ struct Open {
     /// coordinates (Inspect).
     at: (i32, i32),
     page_at: (i32, i32),
+    /// The page itself: address, title, failed.
+    page: Option<(String, String, bool)>,
     link: String,
     link_title: String,
     src: String,
@@ -281,6 +283,7 @@ pub fn run(
             tab,
             at,
             page_at,
+            page: tabs::page_state(tab),
             link,
             link_title: text(params.title_text()),
             src,
@@ -522,7 +525,7 @@ pub fn pick(seq: u32, id: &str, copied: bool) {
         }
         "page.box" => {
             flyer::set_origin(m.at.0, m.at.1);
-            box_store::save_page();
+            box_store::save_menu_page(m.tab, m.page);
         }
         "screenshot" => capture(m.tab, m.at, Capture::ShotToBox),
         "screenshot.file" => capture(m.tab, m.at, Capture::ShotToFile),

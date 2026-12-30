@@ -96,7 +96,7 @@
   --control-line: oklch(60% 0.02 140);        /* borders that identify a control, 3:1 */
   --well: oklch(89.5% 0.03 138);
   --well-2: oklch(86% 0.035 138);
-  --chip: oklch(98.5% 0.006 130);
+  --chip: oklch(98.5% 0.006 130); --folder: oklch(98.5% 0.006 130);
   --skeleton: oklch(92% 0.012 135);
 
   --moss: oklch(50% 0.12 138);                  /* the one accent: thrown / saved */
@@ -170,7 +170,7 @@
     --glass-line: oklch(42% 0.035 145 / 0.85);
     --ink: oklch(94% 0.012 135); --ink-2: oklch(79% 0.016 140); --ink-3: oklch(69% 0.016 140);
     --line: oklch(38% 0.02 148); --control-line: oklch(54% 0.02 145); --well: oklch(34% 0.026 148); --well-2: oklch(38% 0.03 148);
-    --chip: oklch(38% 0.022 146); --skeleton: oklch(29% 0.02 148);
+    --chip: oklch(38% 0.022 146); --folder: oklch(26.5% 0.03 150); --skeleton: oklch(29% 0.02 148);
     --lift-shadow: 0 2px 6px oklch(8% 0.03 150 / 0.4), 0 24px 48px -14px oklch(30% 0.09 145 / 0.65);
     --moss-glow: oklch(72% 0.13 136 / 0.4);
     --moss: oklch(72% 0.13 136); --on-moss: oklch(20% 0.03 145); --moss-tint: oklch(36% 0.07 140); --moss-ink: oklch(84% 0.11 136);
@@ -210,7 +210,7 @@
   --glass-line: oklch(42% 0.035 145 / 0.85);
   --ink: oklch(94% 0.012 135); --ink-2: oklch(79% 0.016 140); --ink-3: oklch(69% 0.016 140);
   --line: oklch(38% 0.02 148); --control-line: oklch(54% 0.02 145); --well: oklch(34% 0.026 148); --well-2: oklch(38% 0.03 148);
-  --chip: oklch(38% 0.022 146); --skeleton: oklch(29% 0.02 148);
+  --chip: oklch(38% 0.022 146); --folder: oklch(26.5% 0.03 150); --skeleton: oklch(29% 0.02 148);
   --lift-shadow: 0 2px 6px oklch(8% 0.03 150 / 0.4), 0 24px 48px -14px oklch(30% 0.09 145 / 0.65);
   --moss-glow: oklch(72% 0.13 136 / 0.4);
   --moss: oklch(72% 0.13 136); --on-moss: oklch(20% 0.03 145); --moss-tint: oklch(36% 0.07 140); --moss-ink: oklch(84% 0.11 136);
@@ -261,7 +261,7 @@
   --control-line: oklch(60% 0 0);
   --well: oklch(89.5% 0 0);
   --well-2: oklch(86% 0 0);
-  --chip: oklch(98.5% 0 0);
+  --chip: oklch(98.5% 0 0); --folder: oklch(98.5% 0 0);
   --skeleton: oklch(92% 0 0);
   --moss: oklch(26% 0 0);
   --on-moss: oklch(98% 0 0);
@@ -309,7 +309,7 @@
     --control-line: oklch(54% 0 0);
     --well: oklch(34% 0 0);
     --well-2: oklch(38% 0 0);
-    --chip: oklch(38% 0 0);
+    --chip: oklch(38% 0 0); --folder: oklch(26.5% 0 0);
     --skeleton: oklch(29% 0 0);
     --lift-shadow: 0 2px 6px oklch(8% 0 0 / 0.4), 0 24px 48px -14px oklch(30% 0 0 / 0.65);
     --moss-glow: oklch(85% 0 0 / 0.3);
@@ -357,7 +357,7 @@
   --control-line: oklch(54% 0 0);
   --well: oklch(34% 0 0);
   --well-2: oklch(38% 0 0);
-  --chip: oklch(38% 0 0);
+  --chip: oklch(38% 0 0); --folder: oklch(26.5% 0 0);
   --skeleton: oklch(29% 0 0);
   --lift-shadow: 0 2px 6px oklch(8% 0 0 / 0.4), 0 24px 48px -14px oklch(30% 0 0 / 0.65);
   --moss-glow: oklch(85% 0 0 / 0.3);

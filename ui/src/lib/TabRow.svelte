@@ -5,6 +5,7 @@
   import Volume2 from '@lucide/svelte/icons/volume-2';
   import VolumeX from '@lucide/svelte/icons/volume-x';
   import { send } from './bridge';
+  import NameField from './NameField.svelte';
   import type { TabInfo } from './messages';
 
   // One row of the tab list: DESIGN.md "Tab row". 40 px tall; 12 px inset, 16 px icon slot,
@@ -14,9 +15,11 @@
     active,
     lifted = false,
     part = false,
+    editing = false,
+    onname,
     onactivate,
     onclose,
-  }: { tab: TabInfo; active: boolean; lifted?: boolean; part?: boolean; onactivate: () => void; onclose: () => void } = $props();
+  }: { tab: TabInfo; active: boolean; lifted?: boolean; part?: boolean; editing?: boolean; onname?: (name: string | null) => void; onactivate: () => void; onclose: () => void } = $props();
 
   const host = $derived.by(() => {
     try {
@@ -42,10 +45,16 @@
   }
 </script>
 
-<div class="tab" class:is-active={active} class:is-part={part} class:is-lifted={lifted} class:is-sleeping={!tab.loaded} data-tab={tab.id} onauxclick={aux} role="presentation">
+<div class="tab" class:is-active={active} class:is-part={part} class:is-lifted={lifted} class:is-editing={editing} class:is-sleeping={!tab.loaded} data-tab={tab.id} onauxclick={aux} role="presentation">
   <span class="tab__grip" aria-hidden="true">
     <svg viewBox="0 0 8 14"><circle cx="2" cy="2" r="1.2" /><circle cx="6" cy="2" r="1.2" /><circle cx="2" cy="7" r="1.2" /><circle cx="6" cy="7" r="1.2" /><circle cx="2" cy="12" r="1.2" /><circle cx="6" cy="12" r="1.2" /></svg>
   </span>
+  {#if editing}
+    <span class="tab__main">
+      {#if tab.favicon}<img class="tab__fav" src={tab.favicon} alt="" width="16" height="16" draggable="false" />{:else}<span class="gl" aria-hidden="true"><Globe size={16} strokeWidth={1.8} /></span>{/if}
+      <NameField value={title} label="Name of the tab" placeholder="The page's title" ondone={(n) => onname?.(n)} />
+    </span>
+  {:else}
   <button class="tab__main" aria-current={active ? 'page' : undefined} aria-busy={tab.loading || undefined} aria-label={title} onclick={onactivate}>
     {#if tab.loading}
       <span class="tab__spin" role="img" aria-label="Loading"></span>
@@ -58,12 +67,13 @@
     {/if}
     <span class="tab__t">{title}</span>
   </button>
+  {/if}
   {#if tab.muted || tab.audible}
     <button class="tab__snd" class:is-muted={tab.muted} aria-label={tab.muted ? 'Unmute tab' : 'Mute tab'} title={tab.muted ? 'Unmute tab' : 'Mute tab'} onclick={mute}>
       {#if tab.muted}<VolumeX size={14} strokeWidth={1.8} />{:else}<Volume2 size={14} strokeWidth={1.8} />{/if}
     </button>
   {/if}
-  {#if !part}
+  {#if !part && !editing}
     <button class="tab__x" data-anim="close" aria-label="Close tab" title="Close tab (Ctrl+W)" onclick={onclose}>
       <X size={12} strokeWidth={1.8} />
     </button>
@@ -86,6 +96,9 @@
   }
   .tab.is-active { background: var(--chip); color: var(--ink); box-shadow: var(--sh-small); }
   .tab.is-lifted { display: none; }
+  .tab.is-editing { background: var(--chip); box-shadow: inset 0 0 0 1.5px var(--focus); }
+  .tab.is-editing:active { transform: none; }
+  .tab.is-editing .tab__grip { display: none; }
   /* One page of a split's row (Tabs.svelte .combo): no close of its own, a tighter inset, and
      the row (not the part) carries the chip. */
   .tab.is-part { padding-inline: 0; }
@@ -163,7 +176,7 @@
     .tab:hover .tab__x { opacity: 1; }
     .tab__x:hover, .tab__snd:hover { background: var(--well-2); color: var(--ink); }
     .tab:hover .tab__grip { opacity: 1; }
-    .tab:hover .tab__main > :global(.gl), .tab:hover .tab__main > .tab__fav, .tab:hover .tab__main > .tab__spin { opacity: 0; }
+    .tab:not(.is-editing):hover .tab__main > :global(.gl), .tab:not(.is-editing):hover .tab__main > .tab__fav, .tab:not(.is-editing):hover .tab__main > .tab__spin { opacity: 0; }
   }
   @media (prefers-reduced-motion: reduce) {
     .tab__spin { animation: none; }

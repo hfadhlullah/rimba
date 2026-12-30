@@ -148,6 +148,14 @@ wrap_scheme_handler_factory! {
                 };
             }
 
+            // The small picture of an open tab's page, for the Ctrl+Tab list (Rimba's views only).
+            if let Some(tab) = path.strip_prefix("_thumb/") {
+                return match crate::tabs::thumbs::picture(tab) {
+                    Some(bytes) => respond(200, "image/jpeg", bytes),
+                    None => respond(404, "text/plain", b"not found".to_vec()),
+                };
+            }
+
             let rel = if path.is_empty() { "index.html" } else { path.as_str() };
             if rel.contains("..") {
                 return respond(404, "text/plain", b"not found".to_vec());

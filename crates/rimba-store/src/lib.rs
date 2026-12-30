@@ -1375,6 +1375,8 @@ mod tests {
         assert!(s.setting_set("sleep_min", "").is_err());
         assert!(s.setting_set("nope", "1").is_err());
         assert!(s.setting_set("palette", "blue").is_err());
+        assert!(s.setting_set("switcher", "simple").is_ok());
+        assert!(s.setting_set("switcher", "big").is_err());
         assert_eq!(s.settings_all().unwrap()[0].1, "system");
         for (k, v) in [
             ("theme", "light"),

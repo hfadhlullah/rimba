@@ -33,6 +33,7 @@ const png = (f) => (_q, res) => { res.writeHead(200, { 'content-type': 'image/pn
 const html = (body) => (_q, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(body); };
 const srv = serve(PORT, {
   '/m.html': html(page),
+  '/hang': () => {}, // never answers
   '/other.html': html('<!doctype html><title>Other</title><p>other'),
   '/fr.html': html('<!doctype html><html lang=fr><meta charset=utf-8><title>Une page</title><body style="font:18px sans-serif"><p>Bonjour tout le monde. Ceci est une page en français, écrite pour savoir si le moteur propose de la traduire. Le chat dort sur le canapé pendant que la pluie tombe doucement sur la ville.</p><p>Nous avons mangé du pain et du fromage avant de partir à la gare.</p></body></html>'),
   '/big.png': png('big.png'),
@@ -211,6 +212,15 @@ try {
   const shotDims = shotRow ? sh(`identify -format %wx%h ${join(h.data, 'rimba/box', shotRow[2])}`) : '';
   check('Take screenshot saves the visible page to the Box as a picture', !!shotRow && /^\d+x\d+$/.test(shotDims), `${shotRow} ${shotDims}`);
   await clear();
+
+  // The page button: the address the page is at now, whole, also after a link that was stopped.
+  await pageEval(`history.pushState({}, '', '/m.html?video=vi203&list=ls05#t')`); await sleep(400);
+  await pageEval(`setTimeout(() => { location.href = '/hang'; setTimeout(() => window.stop(), 700); }, 50); 1`); await sleep(1500);
+  await openOn('#blank'); await choose('page.box');
+  const pg = await until(() => { const r = dbRows(h.data, 'SELECT kind, url FROM box_items ORDER BY id DESC LIMIT 1')[0]; return r[0] === 'page' && r; }, 'the saved page', 6000).catch(() => null);
+  check('Save page to Box keeps the whole address, also after a stopped link', pg?.[1] === `http://localhost:${PORT}/m.html?video=vi203&list=ls05#t`, `${pg}`);
+  await clear();
+  await pageEval('history.back()'); await sleep(500);
 
   // ---- G-04: Back and Reload
   await pageEval(`history.pushState({}, '', '/m.html?n=2')`);

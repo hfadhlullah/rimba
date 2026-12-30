@@ -6,6 +6,9 @@
 //! and which one is shown come from the tabs. `favs.list` is sent to the sidebar, and to the
 //! command bar while it is open, whenever any of that changes.
 //!
+//! Each favorite is in a space (`tabs/spaces.rs`): the grid shows one space's, and an index in the
+//! grid is an index among those. The spaces are saved in `ui_state` (`fav_spaces`).
+//!
 //! Everything runs on the CEF UI thread. The `FAVS` borrow is never held across a call into
 //! `tabs` (which calls back into `emit`).
 
@@ -21,6 +24,7 @@ struct Fav {
     url: String,
     title: String,
     favicon: String,
+    space: u32,
 }
 
 #[derive(Default)]
@@ -50,6 +54,7 @@ impl From<FavoriteRow> for Fav {
             url: r.url,
             title: r.title,
             favicon: r.favicon,
+            space: 0,
         }
     }
 }
@@ -74,8 +79,98 @@ impl Fav {
 }
 
 /// The favorites read from the database at start.
-pub fn load(rows: Vec<FavoriteRow>) {
-    with_favs(|s| s.list = rows.into_iter().map(Fav::from).collect());
+/// `saved` is `fav_spaces` and `known` the spaces there are: one in no space is in the first.
+pub fn load(rows: Vec<FavoriteRow>, saved: &str, known: &[u32]) {
+    let saved: Vec<(u32, u32)> = serde_json::from_str(saved).unwrap_or_default();
+    with_favs(|s| {
+        s.list = rows
+            .into_iter()
+            .map(|r| {
+                let mut f = Fav::from(r);
+                f.space = saved
+                    .iter()
+                    .find(|x| x.0 == f.id && known.contains(&x.1))
+                    .map_or(known[0], |x| x.1);
+                f
+            })
+            .collect()
+    });
+}
+
+fn save_spaces() {
+    let v: Vec<(u32, u32)> = with_favs(|s| s.list.iter().map(|f| (f.id, f.space)).collect());
+    db("save the favorites' spaces", |s| {
+        s.set_state("fav_spaces", &messages::to_json(&v))
+    });
+}
+
+/// The space favorite `id` is in.
+pub fn space_of(id: u32) -> u32 {
+    with_favs(|s| s.list.iter().find(|f| f.id == id).map(|f| f.space))
+        .unwrap_or_else(tabs::spaces::current)
+}
+
+/// Where the `at`th place of space `space`'s grid is in the whole list.
+fn place(list: &[Fav], space: u32, at: usize) -> usize {
+    let mine: Vec<usize> = (0..list.len())
+        .filter(|i| list[*i].space == space)
+        .collect();
+    match mine.get(at) {
+        Some(i) => *i,
+        None => mine.last().map_or(list.len(), |i| i + 1),
+    }
+}
+
+/// Whether space `space` has a favorite of `host` (other than `but`): one site is one tile there.
+fn taken(host: &str, space: u32, but: Option<u32>) -> bool {
+    with_favs(|s| {
+        s.list
+            .iter()
+            .any(|f| f.space == space && Some(f.id) != but && host_of(&f.url) == host)
+    })
+}
+
+/// Every favorite of space `from` goes to space `to` (`from` is deleted). Returns which.
+pub fn move_space(from: u32, to: u32) -> Vec<u32> {
+    let ids: Vec<u32> = with_favs(|s| {
+        s.list
+            .iter_mut()
+            .filter(|f| f.space == from)
+            .map(|f| {
+                f.space = to;
+                f.id
+            })
+            .collect()
+    });
+    if !ids.is_empty() {
+        save_spaces();
+        emit(false);
+    }
+    ids
+}
+
+/// Put favorite `id` in space `to`, whatever is there (Undo of a deleted space).
+pub fn set_space(id: u32, to: u32) {
+    with_favs(|s| {
+        if let Some(f) = s.list.iter_mut().find(|f| f.id == id) {
+            f.space = to;
+        }
+    });
+    save_spaces();
+    tabs::spaces::fav_moved(id, to);
+    emit(false);
+}
+
+/// "Move to Work": favorite `id` goes to space `to`, unless that has the site already.
+pub fn change_space(id: u32, to: u32) {
+    let Some(url) = url_of(id) else { return };
+    if !tabs::spaces::exists(to) || space_of(id) == to {
+        return;
+    }
+    if taken(&host_of(&url), to, Some(id)) {
+        return toast::show("That space already has this favorite", None);
+    }
+    set_space(id, to);
 }
 
 /// The address favorite `id` opens at.
@@ -96,6 +191,7 @@ fn payload() -> String {
                     title: f.name(),
                     url: f.url.clone(),
                     favicon: f.favicon.clone(),
+                    space: f.space,
                     loaded: st.is_some_and(|s| s.1),
                     active: st.is_some_and(|s| s.2),
                 }
@@ -141,12 +237,12 @@ pub fn open(id: u32) {
     let Some(url) = url_of(id) else { return };
     match tabs::fav_tab(id) {
         Some(tab) => tabs::activate(tab),
-        None => tabs::open_fav(id, &url),
+        None => tabs::open_fav(id, space_of(id), &url),
     }
 }
 
 /// A normal tab becomes a favorite at index `at` and keeps its page. Refused (with a toast)
-/// when it is not a web page or its host is a favorite already.
+/// when it is not a web page or its space has its host as a favorite already.
 pub fn promote(tab: u32, at: usize) {
     let Some((url, title, favicon)) = tabs::normal_tab(tab) else {
         return;
@@ -155,10 +251,11 @@ pub fn promote(tab: u32, at: usize) {
         return toast::show("Only web pages can be favorites", None);
     }
     let host = host_of(&url);
-    if with_favs(|s| s.list.iter().any(|f| host_of(&f.url) == host)) {
+    let space = tabs::spaces::of_tab(tab);
+    if taken(&host, space, None) {
         return toast::show("Already in Favorites", None);
     }
-    let at = at.min(with_favs(|s| s.list.len()));
+    let at = with_favs(|s| place(&s.list, space, at));
     let Some(id) = db("add the favorite", |s| {
         s.favorite_insert(at, &url, &title, &favicon)
     }) else {
@@ -172,9 +269,11 @@ pub fn promote(tab: u32, at: usize) {
                 url: url.clone(),
                 title: title.clone(),
                 favicon: favicon.clone(),
+                space,
             },
         )
     });
+    save_spaces();
     tabs::make_fav(tab, id as u32);
     emit(false);
 }
@@ -191,11 +290,13 @@ pub fn remove(id: u32) {
     if let Some(tab) = tabs::fav_tab(id) {
         tabs::close(tab);
     }
+    let space = space_of(id);
     let Some((row, pos)) = db("remove the favorite", |s| s.favorite_remove(id as i64)).flatten()
     else {
         return;
     };
-    let fav = Fav::from(row);
+    let mut fav = Fav::from(row);
+    fav.space = space;
     let name = fav.name();
     with_favs(|s| s.list.retain(|f| f.id != id));
     emit(false);
@@ -205,10 +306,13 @@ pub fn remove(id: u32) {
     );
 }
 
-fn restore(fav: Fav, pos: usize) {
+fn restore(mut fav: Fav, pos: usize) {
+    // Its space may be gone since.
+    if !tabs::spaces::exists(fav.space) {
+        fav.space = tabs::spaces::current();
+    }
     // Its host may be a favorite again since (a tab was added meanwhile): never two of a host.
-    let host = host_of(&fav.url);
-    if with_favs(|s| s.list.iter().any(|f| host_of(&f.url) == host)) {
+    if taken(&host_of(&fav.url), fav.space, None) {
         return toast::show("Already in Favorites", None);
     }
     if db("put the favorite back", |s| {
@@ -222,21 +326,20 @@ fn restore(fav: Fav, pos: usize) {
         let at = pos.min(s.list.len());
         s.list.insert(at, fav);
     });
+    save_spaces();
     emit(false);
 }
 
-/// Move favorite `id` to index `to`.
+/// Move favorite `id` to index `to` of its space's grid.
 pub fn move_to(id: u32, to: usize) {
     let moved = with_favs(|s| {
         let from = s.list.iter().position(|f| f.id == id)?;
         let fav = s.list.remove(from);
-        let to = to.min(s.list.len());
+        let to = place(&s.list, fav.space, to);
         s.list.insert(to, fav);
-        Some(())
+        Some(to)
     });
-    if moved.is_none() {
-        return;
-    }
+    let Some(to) = moved else { return };
     db("save the order", |s| s.favorite_move(id as i64, to));
     emit(false);
 }
@@ -272,7 +375,7 @@ pub fn set_home(id: u32) {
         return toast::show("This is already its home page", None);
     }
     let host = host_of(&url);
-    if with_favs(|s| s.list.iter().any(|f| f.id != id && host_of(&f.url) == host)) {
+    if taken(&host, space_of(id), Some(id)) {
         return toast::show("Another favorite has this site", None);
     }
     if !write_url(id, &url) {

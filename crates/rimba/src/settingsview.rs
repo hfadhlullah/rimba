@@ -40,6 +40,7 @@ pub const ENGINES: [(&str, &str, &str); 4] = [
 struct State {
     theme: String,
     palette: String,
+    switcher: String,
     vault_storage: String,
     search: String,
     adblock: bool,
@@ -60,6 +61,7 @@ struct State {
 static STATE: Mutex<State> = Mutex::new(State {
     theme: String::new(),
     palette: String::new(),
+    switcher: String::new(),
     vault_storage: String::new(),
     search: String::new(),
     adblock: true,
@@ -89,6 +91,9 @@ fn state() -> State {
     if s.palette.is_empty() {
         s.palette = "green".into();
     }
+    if s.switcher.is_empty() {
+        s.switcher = "preview".into();
+    }
     if s.search.is_empty() {
         s.search = "duckduckgo".into();
     }
@@ -113,6 +118,7 @@ pub fn load() {
         match k.as_str() {
             "theme" => st.theme = v,
             "palette" => st.palette = v,
+            "switcher" => st.switcher = v,
             "vault_storage" => st.vault_storage = v,
             "search" => st.search = v,
             "adblock" => st.adblock = v == "1",
@@ -169,6 +175,11 @@ fn apply_vault_storage(local: bool) {
         crate::extensions::vault_point(None);
         crate::vault_server::stop();
     }
+}
+
+/// The Ctrl+Tab list shows pictures of the pages (not only their names).
+pub fn switcher_previews() -> bool {
+    STATE.lock().unwrap().switcher != "simple"
 }
 
 /// Minutes a tab may stay in the background before it sleeps (0: never).
@@ -336,6 +347,7 @@ pub fn state_json() -> String {
     messages::to_json(&SettingsState {
         theme: st.theme,
         palette: st.palette,
+        switcher: st.switcher,
         vault_storage: st.vault_storage,
         vault_local_available: crate::vault_server::available(),
         vault_local_running: crate::vault_server::running(),
@@ -430,6 +442,7 @@ pub fn set(key: &str, value: &str) {
         match key {
             "theme" => st.theme = value.into(),
             "palette" => st.palette = value.into(),
+            "switcher" => st.switcher = value.into(),
             "vault_storage" => st.vault_storage = value.into(),
             "search" => st.search = value.into(),
             "adblock" => st.adblock = value == "1",

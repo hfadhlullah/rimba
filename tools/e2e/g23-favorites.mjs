@@ -108,7 +108,7 @@ const waitShut = () => until(() => !barWin(), 'the bar closed', 4000);
 const type = (t) => sh(`xdotool type --delay 12 -- "${t}"`);
 const barRows = () => bar(`Array.from(document.querySelectorAll('.cmd__row')).map(r => ({ kind: r.dataset.kind, tile: r.dataset.tile === '1', t: r.querySelector('.cmd__t')?.textContent ?? r.getAttribute('aria-label'), sel: r.getAttribute('aria-selected') === 'true' }))`);
 const toastText = () => cdp('#toast', `document.querySelector('.toast__t')?.textContent ?? ''`);
-const up = async () => { try { await fetch('http://127.0.0.1:9222/json/version', { signal: AbortSignal.timeout(3000) }); return true; } catch { return false; } };
+const up = async () => { try { await fetch(`http://127.0.0.1:${process.env.CDP_PORT || 9222}/json/version`, { signal: AbortSignal.timeout(3000) }); return true; } catch { return false; } };
 
 async function quit(h) {
   const t0 = Date.now(); wmQuit();
@@ -148,8 +148,8 @@ try {
   check('G-01 letting go above the list promotes nothing (the tab stays a tab)', favRows().length === 0 && (await rowsNow()).some((t) => t.title === 'Tab FA') && (await rowsNow()).length === 6, `${JSON.stringify(favRows())} rows ${(await rowsNow()).map((t) => t.title)}`);
   const faRow2 = await at(rowSel(await rowId('FA')));
   move(faRow2.x, faRow2.y); await sleep(200); sh('xdotool click 3'); await sleep(500);
-  check('G-01 the tab\'s right-click menu offers Add to Favorites and Close tab', JSON.stringify(await sb(`Array.from(document.querySelectorAll('.menu button')).map(b => b.textContent.trim())`)) === '["Add to Favorites","Mute tab","Move to new window","Close tab"]'); // Move to new window: run 2026-12-11-tab-tearout-split
-  const mi = await at('.menu button');
+  check('G-01 the tab\'s right-click menu offers Add to Favorites and Close tab', JSON.stringify(await sb(`Array.from(document.querySelectorAll('.menu button')).map(b => b.textContent.trim())`)) === '["Rename tab","Add to Favorites","Mute tab","Move to new window","Close tab"]'); // Move to new window: run 2026-12-11-tab-tearout-split
+  const mi = await at(".menu button:nth-child(2)");
   await click(mi.x, mi.y); await sleep(1200);
   const t1 = await tiles();
   check('G-01 the tab left the tab list', !(await rowsNow()).some((t) => t.title === 'Tab FA') && (await rowsNow()).length === 5, (await rowsNow()).map((t) => t.title).join(', '));

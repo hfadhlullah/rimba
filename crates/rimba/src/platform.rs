@@ -31,6 +31,32 @@ pub fn pointer_position() -> Option<(i32, i32)> {
     None
 }
 
+/// Whether a Ctrl key is down now.
+#[cfg(target_os = "linux")]
+pub fn ctrl_down() -> bool {
+    use x11_dl::xlib::*;
+    let display = get_xdisplay();
+    if display.is_null() {
+        return false;
+    }
+    let Ok(xlib) = Xlib::open() else { return false };
+    let display = display as *mut Display;
+    unsafe {
+        let root = (xlib.XDefaultRootWindow)(display);
+        let (mut r, mut c) = (0, 0);
+        let (mut rx, mut ry, mut wx, mut wy, mut mask) = (0, 0, 0, 0, 0);
+        (xlib.XQueryPointer)(
+            display, root, &mut r, &mut c, &mut rx, &mut ry, &mut wx, &mut wy, &mut mask,
+        );
+        mask & ControlMask != 0
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn ctrl_down() -> bool {
+    false
+}
+
 // ---------------------------------------------------------------- the window's X state
 //
 // One X connection of its own, read in a thread: the window's moves, resizes, maps and state

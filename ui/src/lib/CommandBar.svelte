@@ -21,7 +21,7 @@
   import SettingsIcon from '@lucide/svelte/icons/settings';
   import { on, send } from './bridge';
   import Tooltip from './Tooltip.svelte';
-  import type { BoxItemInfo, CmdHit, FavInfo, TabInfo } from './messages';
+  import type { BoxItemInfo, CmdHit, FavInfo, TabInfo, SpaceInfo } from './messages';
   import { glyphColor, hostOf } from './glyph';
   import { itemTitle, kindLabel } from './box';
 
@@ -77,6 +77,9 @@
   let tabs = $state<TabInfo[]>([]);
   let activeTab = $state<number | null>(null);
   let favs = $state<FavInfo[]>([]);
+  // Typing finds every space's tabs and favorites; the empty bar lists the shown space's.
+  let spaces = $state<SpaceInfo[]>([]);
+  let space = $state(0);
   let canFav = $state(false);
   let favInBar = $state(true); // Settings: Favorites in the command bar
   let engine = $state('DuckDuckGo'); // Settings: the search engine's name
@@ -125,7 +128,7 @@
     }
     // Favorites: a row of tiles when the field is empty, matching rows while typing.
     const favRows = (favInBar ? favs : [])
-      .filter((f) => !typing || matches(words, f.title, f.url, hostOf(f.url)))
+      .filter((f) => (typing ? matches(words, f.title, f.url, hostOf(f.url)) : f.space === space))
       .slice(0, typing ? FAV_ROWS : TILE_ROWS);
     const tiles = !typing && favRows.length > 0;
     for (const f of favRows) {
@@ -146,7 +149,7 @@
     // the rest (a match in the address); the list order is kept within each.
     const rank = (t: TabInfo) => (t.title.toLowerCase().includes(query.trim().toLowerCase()) ? 0 : matches(words, t.title) ? 1 : 2);
     const found = tabs
-      .filter((t) => !typing || matches(words, t.title, t.url, hostOf(t.url)))
+      .filter((t) => (typing ? matches(words, t.title, t.url, hostOf(t.url)) : t.space === space))
       .map((t, i) => ({ t, i, r: typing ? rank(t) : 0 }))
       .sort((a, b) => a.r - b.r || a.i - b.i)
       .map(({ t }) => t);
@@ -164,7 +167,8 @@
           kind: 'tab',
           group: 'Tabs',
           title: t.title || hostOf(t.url) || t.url || 'New tab',
-          meta: t.id === activeTab ? 'This tab' : hostOf(t.url),
+          // A tab of another space says which: choosing it goes there.
+          meta: t.id === activeTab ? 'This tab' : t.space !== space ? (spaces.find((s) => s.id === t.space)?.name ?? '') : hostOf(t.url),
           favicon: t.favicon,
           icon: Globe,
           run: () => send('cmd.tab', { id: String(t.id) })
@@ -437,6 +441,8 @@
       on('tabs.list', (d) => {
         tabs = d.tabs;
         activeTab = d.active;
+        spaces = d.spaces;
+        space = d.space;
       }),
       on('cmd.results', (d) => {
         const shown = d.seq === seq && typing;

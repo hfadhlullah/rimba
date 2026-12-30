@@ -412,6 +412,38 @@ fn dispatch(cmd: &str, query: &str) {
                 crate::favorites::promote(tab, at);
             }
         }
+        "space.new" => {
+            crate::tabs::spaces::create(&param(query, "name").unwrap_or_default());
+        }
+        "space.go" | "space.delete" | "space.rename" | "tab.rename" | "tab.space" | "fav.space"
+        | "switcher.pick" => {
+            let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) else {
+                return;
+            };
+            let name = param(query, "name").unwrap_or_default();
+            let to = param(query, "to").and_then(|v| v.parse().ok()).unwrap_or(0);
+            match cmd {
+                "space.go" => crate::tabs::spaces::go(id),
+                "space.delete" => crate::tabs::spaces::delete(id),
+                "space.rename" => crate::tabs::spaces::rename(id, &name),
+                "tab.rename" => crate::tabs::spaces::rename_tab(id, &name),
+                "tab.space" => crate::tabs::spaces::move_tab(id, to),
+                "fav.space" => crate::favorites::change_space(id, to),
+                _ => crate::tabs::switcher::commit(Some(id)),
+            }
+        }
+        // A name is being typed in the sidebar: it stays out and has the keyboard until it ends.
+        "sidebar.edit" => {
+            let on = param(query, "on").as_deref() == Some("1");
+            views::set_hold(on);
+            if on {
+                crate::panel::when_mapped(crate::panel::Kind::Sidebar, || {
+                    crate::panel::focus(crate::panel::Kind::Sidebar)
+                });
+            } else {
+                crate::tabs::refocus();
+            }
+        }
         "fav.add" => crate::favorites::add_current(),
         "fav.sethome" => {
             if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {

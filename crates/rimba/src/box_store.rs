@@ -1065,12 +1065,55 @@ thread_local! {
     static OG_TOKEN: Cell<u32> = const { Cell::new(0) };
 }
 
+/// Finds the picture for a saved page: its og:image, when that is about this page. It is not when
+/// the page was reached without a load (the tag is the first page's), when og:url names another
+/// address, or when it is the site's own share picture or logo (Pinterest gives one to people who
+/// are signed in). Then the main picture in view: the largest one, if it takes a fair part of the
+/// window. With neither, an og:image that is only the site's is still better than none; one of
+/// another page is not.
+const PICTURE_JS: &str = r#"(()=>{
+  let pick = '';
+  try {
+    const meta = (...n) => { for (const k of n) { const m = document.querySelector('meta[property="' + k + '"],meta[name="' + k + '"]'); if (m && m.content) return m.content; } return ''; };
+    const abs = u => { try { return u ? new URL(u, location.href) : null; } catch (e) { return null; } };
+    const path = u => u.pathname.replace(/\/+$/, '');
+    const og = abs(meta('og:image', 'og:image:url')), at = abs(meta('og:url'));
+    const nav = abs((performance.getEntriesByType('navigation')[0] || {}).name);
+    const names = !!at && path(at) === path(location);
+    const moved = !!nav && /^http/.test(nav.protocol) && !names && (path(nav) !== path(location) || (!!location.search && nav.search !== location.search));
+    const other = moved || (!!at && !names);
+    const site = !!og && /share[-_]?image|facebook[-_]share|og[-_]?default|default[-_](og|share|image)|placeholder|(^|[-_/.])logo([-_.]|$)/i.test(og.pathname);
+    if (og && !other && !site) pick = og.href;
+    else {
+      let best = 0;
+      for (const e of document.querySelectorAll('img,video[poster]')) {
+        const u = abs(e.tagName === 'IMG' ? e.currentSrc || e.src : e.poster);
+        if (!u || !/^https?:$/.test(u.protocol)) continue;
+        const r = e.getBoundingClientRect();
+        const w = Math.min(r.right, innerWidth) - Math.max(r.left, 0), h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
+        if (r.width < 200 || r.height < 120 || w <= 0 || h <= 0 || w * h <= best) continue;
+        if (!e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+        best = w * h; pick = u.href;
+      }
+      if (best < innerWidth * innerHeight * 0.06) pick = '';
+      if (!pick && og && !moved) pick = og.href;
+    }
+  } catch (e) {}
+  console.debug('__REPLY__' + pick);
+})()"#;
+
 /// Prefix of the console message the page's og:image reply comes in.
 pub const MSG_OG: &str = "__rimba:og:";
 
 /// Ctrl+D and "Save this page": the shown page, with its title, address and og:image.
 pub fn save_page() {
     save_page_of(tabs::shown_page());
+}
+
+/// The page menu's Box button: the page the menu was opened on, as it was then (`page` is
+/// `tabs::page_state` of `tab` at the right-click), even if it has moved on since.
+pub fn save_menu_page(tab: u32, page: Option<(String, String, bool)>) {
+    save_page_of(page.map(|(url, title, failed)| (tab, url, title, failed)));
 }
 
 /// A tab dragged out of the sidebar and dropped on the zone: that tab's page (not the shown one).
@@ -1115,9 +1158,7 @@ fn save_page_of(page: Option<(u32, String, String, bool)>) {
         })
     });
     // Ask the page: its reply is a console message, answered by `og_reported`.
-    let js = format!(
-        "(()=>{{let u='';try{{const m=document.querySelector('meta[property=\"og:image\"],meta[name=\"og:image\"],meta[property=\"og:image:url\"]');if(m&&m.content)u=new URL(m.content,location.href).href}}catch(e){{}}console.debug('{MSG_OG}{token}:'+u)}})()"
-    );
+    let js = PICTURE_JS.replace("__REPLY__", &format!("{MSG_OG}{token}:"));
     tabs::with_tab_browser(tab, |b| {
         if let Some(f) = b.main_frame() {
             f.execute_java_script(Some(&CefString::from(js.as_str())), None, 0);
