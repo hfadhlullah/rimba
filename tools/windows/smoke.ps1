@@ -23,6 +23,7 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
+  [DllImport("user32.dll")] public static extern int GetWindowLongW(IntPtr w, int i);
   [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
   [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr p, uint access, out IntPtr t);
@@ -71,6 +72,9 @@ try {
   $p.Refresh()
   $window = if ($p.HasExited) { [IntPtr]::Zero } else { $p.MainWindowHandle }
   Check 'a window is shown' ($window -ne [IntPtr]::Zero) "handle $window, title '$($p.MainWindowTitle)'"
+  # WS_THICKFRAME, WS_MINIMIZEBOX and WS_MAXIMIZEBOX.
+  $style = [Win]::GetWindowLongW($window, -16) -band 0x70000
+  Check 'it can be resized, minimised and maximised' ($style -eq 0x70000) ('style 0x{0:x}' -f $style)
   [Win]::SetForegroundWindow($window) | Out-Null
   Start-Sleep 2
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing
