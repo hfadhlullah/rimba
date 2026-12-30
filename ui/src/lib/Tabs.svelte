@@ -74,6 +74,7 @@
   let fadeBottom = $state(false);
   let cardOver = $state(false); // a card dragged from the Box is over the list
   let target = $state({ on: false, over: false }); // a Box card is being carried to this list
+  let tileAt = $state<number | null>(null); // a favorite's tile is over the list: where its slot is
   let menu = $state<{ id: number; x: number; y: number } | null>(null);
   let ghostEl: HTMLElement | undefined = $state();
   let group: HTMLElement | undefined = $state();
@@ -83,7 +84,11 @@
 
   // The rows as drawn: during a drag the lifted one leaves and a slot opens at `index`.
   const rows: Row[] = $derived.by(() => {
-    if (!drag?.started) return tabs.map((tab): Row => ({ kind: 'tab', tab }));
+    if (!drag?.started) {
+      const all = tabs.map((tab): Row => ({ kind: 'tab', tab }));
+      if (tileAt !== null) all.splice(tileAt, 0, { kind: 'slot' });
+      return all;
+    }
     const others = tabs.filter((t) => t.id !== drag!.id).map((tab): Row => ({ kind: 'tab', tab }));
     others.splice(drag.index, 0, { kind: 'slot' });
     return others;
@@ -125,6 +130,39 @@
   }
 
   const outside = (e: PointerEvent) => e.clientX < 0 || e.clientY < 0 || e.clientX > window.innerWidth || e.clientY > window.innerHeight;
+
+  /** The gap among `others` the pointer is in: before the first row whose middle is below it. */
+  function gapAt(y: number, others: HTMLElement[]): number {
+    const i = others.findIndex((el) => {
+      const b = el.getBoundingClientRect();
+      return y < b.top + b.height / 2;
+    });
+    return i < 0 ? others.length : i;
+  }
+
+  // ---- a favorite's tile dragged over the list (called by Favorites.svelte)
+  /** The pointer is at x, y while dragging a tile: open a slot when it is over the list or the
+   *  New tab row under it. */
+  export function tileMove(x: number, y: number): boolean {
+    const r = group?.getBoundingClientRect();
+    const over = !!r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    const at = over ? gapAt(y, Array.from(list?.querySelectorAll<HTMLElement>('[data-tab]') ?? [])) : null;
+    if (at !== tileAt) {
+      const before = rects();
+      tileAt = at;
+      tick().then(() => flip(before));
+    }
+    return over;
+  }
+
+  /** Where the dragged tile lands in the list, or null when it is not over it. */
+  export function tileDrop(): number | null {
+    return tileAt;
+  }
+
+  export function tileEnd() {
+    tileAt = null;
+  }
 
   async function move(e: PointerEvent) {
     if (!drag || e.pointerId !== drag.pointer) return;
@@ -179,11 +217,7 @@
     // Which gap is the pointer in? Compare with the midpoints of the rows still in the list.
     const others = Array.from(list?.querySelectorAll<HTMLElement>('[data-tab]') ?? []).filter((el) => +el.dataset.tab! !== drag!.id);
     const slot = list?.querySelector<HTMLElement>('.tab-slot');
-    let idx = others.findIndex((el) => {
-      const b = el.getBoundingClientRect();
-      return e.clientY < b.top + b.height / 2;
-    });
-    if (idx < 0) idx = others.length;
+    let idx = gapAt(e.clientY, others);
     if (slot && !others.length) idx = 0;
     if (idx !== drag.index) {
       const before = rects();
@@ -371,6 +405,7 @@
   $effect(() => {
     void tabs.length;
     void drag?.index;
+    void tileAt;
     queueMicrotask(updateFades);
   });
 </script>

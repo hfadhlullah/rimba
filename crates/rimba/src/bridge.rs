@@ -416,6 +416,19 @@ fn dispatch(cmd: &str, query: &str) {
                 crate::favorites::promote(tab, at);
             }
         }
+        "fav.demote" => {
+            if let (Some(id), Some(at)) = (
+                param(query, "id").and_then(|v| v.parse().ok()),
+                param(query, "at").and_then(|v| v.parse().ok()),
+            ) {
+                crate::favorites::demote(id, at);
+            }
+        }
+        "fav.mute" => {
+            if let Some(id) = param(query, "id").and_then(|v| v.parse().ok()) {
+                crate::favorites::set_muted(id, param(query, "on").as_deref() != Some("0"));
+            }
+        }
         "space.new" => {
             crate::tabs::spaces::create(&param(query, "name").unwrap_or_default());
         }

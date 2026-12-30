@@ -70,7 +70,15 @@ loaded: boolean,
 /**
  * Its page is the one shown now.
  */
-active: boolean, };
+active: boolean, 
+/**
+ * Its page is making sound now.
+ */
+audible: boolean, 
+/**
+ * Its page's sound is muted.
+ */
+muted: boolean, };
 
 export type FavsList = { favs: Array<FavInfo>, };
 

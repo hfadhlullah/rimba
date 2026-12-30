@@ -1,6 +1,8 @@
 <script lang="ts">
   import X from '@lucide/svelte/icons/x';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
+  import Volume2 from '@lucide/svelte/icons/volume-2';
+  import VolumeX from '@lucide/svelte/icons/volume-x';
   import { send } from './bridge';
   import { overSpace, leaveSpaces } from './spaceDrop';
   import type { FavInfo, SpaceInfo } from './messages';
@@ -11,8 +13,11 @@
   // `repeat(auto-fill, minmax(48px, 1fr))`, at most two rows and then a `+N` tile. A favorite is
   // its own tab, so a tile opens its page and there is no tab row. Rust owns the list; a drag
   // shows its result at once and sends one `fav.move` on release. A tab dragged from the tab
-  // list opens a slot here (see `Tabs.svelte`, through `tabMove`/`tabDrop`).
-  let { favs, spaces = [] }: { favs: FavInfo[]; spaces?: SpaceInfo[] } = $props();
+  // list opens a slot here (see `Tabs.svelte`, through `tabMove`/`tabDrop`), and a tile dragged
+  // onto that list goes back to the tabs (`fav.demote`); `list` is the list's side of that.
+  // With no favorites the grid is one row of faint slots that says a tab can be dropped there.
+  type List = { tileMove(x: number, y: number): boolean; tileDrop(): number | null; tileEnd(): void };
+  let { favs, spaces = [], list }: { favs: FavInfo[]; spaces?: SpaceInfo[]; list?: List } = $props();
 
   type Lift = {
     id: number;
@@ -37,7 +42,6 @@
   let focus = $state(0);
   let lift = $state<Lift | null>(null);
   let tabDrag = $state(false); // a tab row is being dragged
-  let placeholder = $state(false); // ... with no favorites yet: a single slot to drop on
   let tabOver = $state<number | null>(null); // where its slot is, while it is over the grid
   let optimistic = $state<number[] | null>(null); // the order just dropped, until Rust confirms
 
@@ -57,25 +61,25 @@
 
   // The tiles as drawn: during a drag the lifted tile leaves and a slot opens where it will land.
   const cells: Cell[] = $derived.by(() => {
-    let list: Cell[] = ordered.filter((f) => !(lift?.started && f.id === lift.id)).map((f): Cell => ({ k: 'fav', f }));
-    if (lift?.started) list.splice(lift.idx, 0, { k: 'slot', fresh: false });
-    else if (tabOver !== null || (placeholder && ordered.length === 0)) list.splice(Math.min(tabOver ?? 0, list.length), 0, { k: 'slot', fresh: true });
+    let out: Cell[] = ordered.filter((f) => !(lift?.started && f.id === lift.id)).map((f): Cell => ({ k: 'fav', f }));
+    if (lift?.started) out.splice(lift.idx, 0, { k: 'slot', fresh: false });
+    else if (tabOver !== null) out.splice(Math.min(tabOver, out.length), 0, { k: 'slot', fresh: true });
     const cap = cols * 2;
     // Every tile shows while a tile is moved, and while a tab row is held over the grid; a tab
     // dragged elsewhere in the sidebar leaves the grid as it was (it opens when the tab reaches it).
     const all = !!lift?.started || (tabDrag && tabOver !== null);
-    if (!all && list.length > cap) {
+    if (!all && out.length > cap) {
       if (!expanded) {
         const shown = cap - 1;
-        list = [...list.slice(0, shown), { k: 'more', n: list.length - shown, open: false }];
+        out = [...out.slice(0, shown), { k: 'more', n: out.length - shown, open: false }];
       } else {
-        list.push({ k: 'more', n: 0, open: true });
+        out.push({ k: 'more', n: 0, open: true });
       }
     }
-    return list;
+    return out;
   });
 
-  const stateOf = (f: FavInfo) => (f.active ? ', showing' : f.loaded ? ', loaded' : '');
+  const stateOf = (f: FavInfo) => (f.active ? ', showing' : f.loaded ? ', loaded' : '') + (f.muted ? ', muted' : f.audible ? ', playing sound' : '');
 
   // Columns the grid has now, to know where two rows end.
   $effect(() => {
@@ -142,7 +146,7 @@
   function down(e: PointerEvent) {
     if (e.button !== 0) return;
     const t = e.target as HTMLElement;
-    if (t.closest('.fav__x') || t.closest('.fav--more')) return;
+    if (t.closest('.fav__x, .fav__snd, .fav--more')) return;
     const el = t.closest<HTMLElement>('[data-fav]');
     if (!el) return;
     const r = el.getBoundingClientRect();
@@ -162,6 +166,8 @@
     lift.gx = e.clientX - lift.ox;
     lift.gy = e.clientY - lift.oy;
     lift.space = overSpace(e.clientX, e.clientY);
+    // Over the tab list a slot opens there, and the one in the grid stays where it was.
+    if (list?.tileMove(lift.space === null ? e.clientX : -1, e.clientY)) return;
     if (lift.space !== null) return;
     const idx = indexAt(e.clientX, e.clientY);
     if (idx !== lift.idx) slotTo(() => (lift!.idx = idx));
@@ -170,11 +176,13 @@
   function finish() {
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointercancel', cancel);
+    list?.tileEnd();
     leaveSpaces();
   }
 
   let suppressClick = false;
   function up() {
+    const at = list?.tileDrop() ?? null;
     finish();
     const d = lift;
     lift = null;
@@ -183,6 +191,10 @@
     setTimeout(() => (suppressClick = false), 0);
     if (d.space !== null) {
       send('fav.space', { id: String(d.id), to: String(d.space) });
+      return;
+    }
+    if (at !== null) {
+      send('fav.demote', { id: String(d.id), at: String(at) });
       return;
     }
     const from = ordered.findIndex((f) => f.id === d.id);
@@ -207,19 +219,15 @@
 
   export function tabEnd() {
     tabDrag = false;
-    placeholder = false;
     tabOver = null;
   }
 
   /**
-   * The pointer is at x, y while dragging a tab row: open a slot when it is over the grid. With
-   * no favorites there is no grid and nothing to drop on, as in the concept (the grid is hidden
-   * until it has a tile); a favorite is then added from the tab's right-click menu. Only the
-   * pointer inside the grid drops: overshooting the top of the list while reordering never
-   * promotes a tab.
+   * The pointer is at x, y while dragging a tab row: open a slot when it is over the grid (with
+   * no favorites, its first empty slot). Only the pointer inside the grid drops: overshooting the
+   * top of the list while reordering never promotes a tab.
    */
   export function tabMove(x: number, y: number, _listTop: number): boolean {
-    if (ordered.length === 0) return false;
     if (!grid) return false;
     const r = grid.getBoundingClientRect();
     const over = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
@@ -242,6 +250,10 @@
     if (!suppressClick) send('fav.open', { id: String(f.id) });
   }
 
+  function mute(f: FavInfo) {
+    send('fav.mute', { id: String(f.id), on: f.muted ? '0' : '1' });
+  }
+
   function remove(f: FavInfo) {
     send('fav.remove', { id: String(f.id) });
   }
@@ -253,13 +265,15 @@
     const f = favs.find((x) => String(x.id) === id);
     if (!f) return;
     e.preventDefault();
-    menu = { f, x: Math.min(e.clientX, window.innerWidth - 216), y: Math.max(8, Math.min(e.clientY, window.innerHeight - 24 - 36 * (1 + spaces.length))) };
+    menu = { f, x: Math.min(e.clientX, window.innerWidth - 216), y: Math.max(8, Math.min(e.clientY, window.innerHeight - 24 - 36 * (3 + spaces.length))) };
   }
-  function menuDo(what: 'home' | 'remove') {
+  function menuDo(what: 'home' | 'mute' | 'tabs' | 'remove') {
     const m = menu;
     menu = null;
     if (!m) return;
     if (what === 'home') send('fav.sethome', { id: String(m.f.id) });
+    else if (what === 'mute') mute(favs.find((f) => f.id === m.f.id) ?? m.f);
+    else if (what === 'tabs') send('fav.demote', { id: String(m.f.id), at: '9999' });
     else remove(m.f);
   }
 
@@ -343,9 +357,22 @@
           <button class="fav__x" tabindex="-1" aria-label={`Remove ${f.title || hostOf(f.url)} from Favorites`} onclick={() => remove(f)}>
             <X size={10} strokeWidth={2} />
           </button>
+          {#if f.muted || f.audible}
+            {@const say = f.muted ? 'Unmute' : 'Mute'}
+            <button class="fav__snd" class:is-muted={f.muted} tabindex="-1" title={say} aria-label={`${say} ${f.title || hostOf(f.url)}`} onclick={() => mute(f)}>
+              {#if f.muted}<VolumeX size={11} strokeWidth={2} />{:else}<Volume2 size={11} strokeWidth={2} />{/if}
+            </button>
+          {/if}
         </div>
       {/if}
     {/each}
+  </div>
+{:else}
+  <div bind:this={grid} class="favs is-empty" class:is-ready={tabDrag} role="group" aria-label="Favorites, none yet">
+    {#each { length: cols } as _, i (i)}
+      <div class="fav fav--slot" class:is-over={i === 0 && tabOver !== null} aria-hidden="true"></div>
+    {/each}
+    <span class="favs__hint">Drop a tab here</span>
   </div>
 {/if}
 
@@ -354,6 +381,8 @@
   <div class="menu-scrim" onpointerdown={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }} onkeydown={(e) => e.key === 'Escape' && (menu = null)}></div>
   <div class="menu" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
     <button role="menuitem" disabled={!menu.f.loaded} title={menu.f.loaded ? 'Open this favorite at the page it shows now' : 'Open the favorite first'} onclick={() => menuDo('home')}>Set current page as home</button>
+    {#if menu.f.loaded}<button role="menuitem" onclick={() => menuDo('mute')}>{favs.find((f) => f.id === menu!.f.id)?.muted ? 'Unmute' : 'Mute'}</button>{/if}
+    <button role="menuitem" onclick={() => menuDo('tabs')}>Move to tabs</button>
     {#each spaces.filter((s) => s.id !== menu!.f.space) as s (s.id)}
       <button role="menuitem" onclick={() => toSpace(s.id)}>Move to {s.name}</button>
     {/each}
@@ -449,6 +478,23 @@
   .fav__x::before { content: ''; position: absolute; inset: -3px; }
   .fav:hover .fav__x, .fav:focus-within .fav__x { opacity: 1; pointer-events: auto; }
   .is-dragging .fav__x { display: none; }
+  /* The speaker: there while the page makes sound or is muted; a click mutes or unmutes it. */
+  .fav__snd {
+    position: absolute;
+    bottom: -4px;
+    right: -4px;
+    width: 18px;
+    height: 18px;
+    border-radius: var(--r-pill);
+    display: grid;
+    place-items: center;
+    background: var(--glass-strong);
+    color: var(--ink);
+    box-shadow: inset 0 0 0 1px var(--glass-line), var(--sh-small);
+  }
+  .fav__snd::before { content: ''; position: absolute; inset: -3px; }
+  .fav__snd.is-muted { color: var(--ink-3); }
+  .fav__snd:hover { background: var(--well-2); color: var(--ink); }
   .fav__more {
     font-size: var(--text-label);
     color: var(--ink-2);
@@ -457,7 +503,15 @@
     box-shadow: inset 0 0 0 1px var(--line);
   }
   .fav--slot { border-radius: var(--r-control); background: var(--well); box-shadow: inset 0 0 0 1px var(--control-line); }
-  .fav--slot.is-over { background: var(--drop-over); box-shadow: inset 0 0 0 1.5px var(--moss); }
+  /* No favorites: one row of faint slots under a short hint. A carried tab lights them all, and the
+     one it would land in the most. */
+  /* One row whatever the width (slid away, the sidebar is a few pixels wide). */
+  .favs.is-empty { position: relative; grid-auto-rows: 0; grid-template-rows: auto; row-gap: 0; overflow: hidden; }
+  .is-empty .fav--slot { opacity: 0.55; box-shadow: none; transition: opacity var(--t-hover) var(--ease-out), background-color var(--t-hover) var(--ease-out); }
+  .is-empty.is-ready .fav--slot { opacity: 1; background: var(--moss-tint); }
+  .favs__hint { position: absolute; inset: 0; display: grid; place-items: center; font-size: var(--text-label); color: var(--ink-2); pointer-events: none; }
+  .is-ready .favs__hint { color: var(--moss-ink); }
+  .fav--slot.is-over, .is-empty.is-ready .fav--slot.is-over { background: var(--drop-over); box-shadow: inset 0 0 0 1.5px var(--moss); }
   /* The lifted tile follows the pointer: scale, green shadow (DESIGN.md Motion). */
   .ghost {
     position: fixed;

@@ -185,15 +185,17 @@ fn payload() -> String {
         favs: list
             .iter()
             .map(|f| {
-                let st = states.iter().find(|(id, ..)| *id == f.id);
+                let st = states.iter().find(|s| s.fav == f.id);
                 FavInfo {
                     id: f.id,
                     title: f.name(),
                     url: f.url.clone(),
                     favicon: f.favicon.clone(),
                     space: f.space,
-                    loaded: st.is_some_and(|s| s.1),
-                    active: st.is_some_and(|s| s.2),
+                    loaded: st.is_some_and(|s| s.loaded),
+                    active: st.is_some_and(|s| s.active),
+                    audible: st.is_some_and(|s| s.audible),
+                    muted: st.is_some_and(|s| s.muted),
                 }
             })
             .collect(),
@@ -302,25 +304,70 @@ pub fn remove(id: u32) {
     emit(false);
     toast::show(
         &format!("{name} removed from Favorites"),
-        Some(Box::new(move || restore(fav, pos))),
+        Some(Box::new(move || {
+            restore(fav, pos);
+        })),
     );
 }
 
-fn restore(mut fav: Fav, pos: usize) {
+/// Favorite `id` goes back to the tabs, at place `at` of its space's list. An open page stays open
+/// and keeps what is in it; one that is not open becomes a tab that loads when it is shown. The
+/// tab is saved before the favorite goes, so a crash between leaves both and never neither. The
+/// toast's Undo makes that tab the favorite again, where it was.
+pub fn demote(id: u32, at: usize) {
+    let Some(fav) = with_favs(|s| s.list.iter().find(|f| f.id == id).cloned()) else {
+        return;
+    };
+    let tab = tabs::unmake_fav(id, at)
+        .unwrap_or_else(|| tabs::add_unopened(&fav.url, &fav.name(), &fav.favicon, fav.space, at));
+    tabs::save();
+    let gone = db("move the favorite to the tabs", |s| {
+        s.favorite_remove(id as i64)
+    })
+    .flatten();
+    if gone.is_some() {
+        with_favs(|s| s.list.retain(|f| f.id != id));
+        save_spaces();
+    }
+    tabs::emit_list();
+    emit(false);
+    let Some((_, pos)) = gone else { return };
+    toast::show(
+        &format!("{} moved to tabs", fav.name()),
+        Some(Box::new(move || {
+            if restore(fav, pos) && tabs::make_fav(tab, id) {
+                // The tab may have gone to another space meanwhile.
+                tabs::spaces::fav_moved(id, space_of(id));
+            }
+            emit(false);
+        })),
+    );
+}
+
+/// Mute favorite `id`'s page, or give it its sound back. Lasts while the page is open.
+pub fn set_muted(id: u32, muted: bool) {
+    if let Some(tab) = tabs::fav_tab(id) {
+        tabs::set_muted(tab, muted);
+    }
+}
+
+/// Put a removed favorite back at `pos`. False (with a toast) when it cannot be.
+fn restore(mut fav: Fav, pos: usize) -> bool {
     // Its space may be gone since.
     if !tabs::spaces::exists(fav.space) {
         fav.space = tabs::spaces::current();
     }
     // Its host may be a favorite again since (a tab was added meanwhile): never two of a host.
     if taken(&host_of(&fav.url), fav.space, None) {
-        return toast::show("Already in Favorites", None);
+        toast::show("Already in Favorites", None);
+        return false;
     }
     if db("put the favorite back", |s| {
         s.favorite_restore(&fav.row(), pos)
     })
     .is_none()
     {
-        return;
+        return false;
     }
     with_favs(|s| {
         let at = pos.min(s.list.len());
@@ -328,6 +375,7 @@ fn restore(mut fav: Fav, pos: usize) {
     });
     save_spaces();
     emit(false);
+    true
 }
 
 /// Move favorite `id` to index `to` of its space's grid.

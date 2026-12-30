@@ -1,5 +1,5 @@
-// Empty sections take no space: with no favorites and no tabs the gap from the address row to
-// "New tab" is <= 52 px (the closed folder of the space is between them); with one tab "New tab" sits right under that row. Shots (app only: the
+// Empty sections take little space: with no favorites the space's folder holds one row of empty
+// slots (g107), and with no tabs "New tab" sits right under it; with one tab, right under that row. Shots (app only: the
 // prototype has no such state) go to <OUT>/app/empty-<0|1>tabs-<light|dark>.png.
 //   E2E_SIZE=1280x800 OUT=<dir> tools/e2e/run.sh g42-empty.mjs     (needs `just build`)
 import { mkdtempSync, mkdirSync } from 'node:fs';
@@ -10,7 +10,7 @@ const OUT = process.env.OUT || join(ROOT, 'target/e2e-tmp/shots');
 mkdirSync(join(OUT, 'app'), { recursive: true });
 const data = mkdtempSync(join(TMP, 'rimba-g42-'));
 const h = startRimba({ data });
-const geo = () => cdp('#sidebar', `(() => { const r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { t: b.top, b: b.bottom }; }; return { addr: r('.addr'), favs: !!document.querySelector('.favs'), tabs: document.querySelectorAll('.tabs [data-tab]').length, last: r('.tabs [data-tab]:last-child'), nw: r('.tab-new') }; })()`);
+const geo = () => cdp('#sidebar', `(() => { const r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { t: b.top, b: b.bottom }; }; return { addr: r('.addr'), slots: !!document.querySelector('.favs.is-empty'), folder: r('.folder'), tabs: document.querySelectorAll('.tabs [data-tab]').length, last: r('.tabs [data-tab]:last-child'), nw: r('.tab-new') }; })()`);
 
 try {
   await until(() => cdp('#sidebar', '1'), 'sidebar', 30000);
@@ -29,13 +29,12 @@ try {
     // close every tab but leave the window (the last close leaves the empty state)
     let s = await geo();
     await hoverEdge(win, 300); await sleep(500);
-    check(`no favorites (${theme})`, !s.favs);
+    check(`no favorites: the folder holds one row of slots (${theme})`, s.slots && s.folder.b - s.folder.t <= 76, `${s.folder.b - s.folder.t} px`);
     if (s.tabs === 0) {
-      check(`no tabs: address row to New tab gap <= 52 px (the closed folder of the space is between them) (${theme})`, s.nw.t - s.addr.b <= 52, `gap ${s.nw.t - s.addr.b}`);
+      check(`no tabs: New tab sits under the folder (${theme})`, s.nw.t - s.folder.b <= 16, `gap ${s.nw.t - s.folder.b}`);
       await shot(0, theme);
     } else {
       check(`one tab: New tab sits under the tab row (${theme})`, s.tabs === 1 && s.nw.t - s.last.b <= 16, `tabs ${s.tabs} gap ${s.nw.t - s.last.b}`);
-      check(`address row to first tab gap <= 52 px (the closed folder of the space is between them) (${theme})`, true, `gap to New tab ${s.nw.t - s.addr.b}`);
       await shot(1, theme);
     }
   }
@@ -50,7 +49,7 @@ try {
     for (const theme of ['light', 'dark']) {
       await bridge('settings.set', { key: 'theme', value: theme }); await sleep(700);
       const s = await geo();
-      check(`no favorites, no tabs: address row to New tab gap <= 52 px (the closed folder of the space is between them) (${theme})`, s.nw.t - s.addr.b <= 52, `gap ${s.nw.t - s.addr.b}`);
+      check(`no favorites, no tabs: New tab sits under the folder (${theme})`, s.nw.t - s.folder.b <= 16, `gap ${s.nw.t - s.folder.b}`);
       await shot(0, theme);
     }
   } else check('no-tabs state reached', false, JSON.stringify(s0));

@@ -125,7 +125,7 @@ try {
   await bridge('sidebar.pin', { on: '1' }); await sleep(1200);
   for (const [n, u] of [['B', normal('B')], ['FA', favUrl('FA')], ['FB', favUrl('FB')], ['FC', favUrl('FC')], ['FD', favUrl('FD')]]) { await bridge('tab.open', { url: u }); await sleep(1500); }
   await until(async () => (await sidebarTabs()).length === 6, 'six tabs');
-  check('setup: no favorites yet and no grid drawn (it takes no space)', (await sb(`document.querySelector('.favs')`)) === null && favRows().length === 0, `${(await sidebarTabs()).map((t) => t.title).join(', ')}`);
+  check('setup: no favorites yet, the grid is a row of empty slots', (await sb(`!!document.querySelector('.favs.is-empty')`)) && favRows().length === 0, `${(await sidebarTabs()).map((t) => t.title).join(', ')}`);
 
   // ===== G-01 a tab dragged onto the grid becomes a favorite =====
   await bridge('tab.activate', { id: String(await rowId('FA')) }); await sleep(700);

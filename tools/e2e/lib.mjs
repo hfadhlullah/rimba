@@ -449,3 +449,30 @@ a = [d.intern_atom('_NET_WM_STATE_MAXIMIZED_VERT'), d.intern_atom('_NET_WM_STATE
 ev = protocol.event.ClientMessage(window=w, client_type=d.intern_atom('_NET_WM_STATE'), data=(32, [${on}, a[0], a[1], 1, 0]))
 d.screen().root.send_event(ev, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask); d.flush(); d.sync()"`);
 }
+
+// ---- helpers for the favorites checks (g107, g108, g109); the sidebar is pinned ----
+
+/** Screen position inside an element of the pinned sidebar, at the fractions `dx`, `dy` of it. */
+export async function inSidebar(selector, dx = 0.5, dy = 0.5) {
+  const r = await cdp('#sidebar', `(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()`);
+  if (!r) throw new Error(`no ${selector} in the sidebar`);
+  const g = geometry(mainWin());
+  return { x: Math.round(g.x + 8 + r[0] + r[2] * dx), y: Math.round(g.y + 8 + r[1] + r[3] * dy) };
+}
+
+/** Press at `from` and move through `via`, a rest at each; the button stays down (`drop`). */
+export async function carry(from, ...via) {
+  move(from.x, from.y); await sleep(150);
+  sh('xdotool mousedown 1'); await sleep(120);
+  let { x, y } = from;
+  for (const p of via) {
+    const n = Math.max(1, Math.round(Math.hypot(p.x - x, p.y - y) / 10));
+    for (let i = 1; i <= n; i++) { move(x + ((p.x - x) * i) / n, y + ((p.y - y) * i) / n); await sleep(25); }
+    ({ x, y } = p);
+    await sleep(300);
+  }
+}
+export const drop = async () => { sh('xdotool mouseup 1'); await sleep(900); };
+
+/** The favorites' tiles, in order. */
+export const favTiles = () => cdp('#sidebar', `Array.from(document.querySelectorAll('.favs [data-fav]')).map(e => ({ id: +e.dataset.fav, title: e.querySelector('.fav__b').title.split('\\n')[0], active: e.classList.contains('is-active'), closed: e.classList.contains('is-closed'), sound: e.querySelector('.fav__snd') ? (e.querySelector('.fav__snd').classList.contains('is-muted') ? 'muted' : 'on') : 'none' }))`);

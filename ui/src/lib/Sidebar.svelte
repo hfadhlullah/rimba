@@ -50,6 +50,7 @@
   const tabsHere = $derived(tabs.filter((t) => t.space === space));
   const favsHere = $derived(favs.filter((f) => f.space === space));
   let grid: ReturnType<typeof Favorites> | undefined = $state();
+  let tabList: ReturnType<typeof Tabs> | undefined = $state();
   let finding = $state(false);
   let findText = $state('');
   let findCount = $state({ count: 0, active: 0 });
@@ -303,10 +304,10 @@
        spaces stand behind it. Edges at rest, names on a hover here. -->
   <div class="cabinet">
     <Spaces {spaces} {space} />
-    <div class="folder" class:is-empty={!favsHere.length}><Favorites bind:this={grid} favs={favsHere} {spaces} /></div>
+    <div class="folder"><Favorites bind:this={grid} favs={favsHere} {spaces} list={tabList} /></div>
   </div>
 
-  <Tabs tabs={tabsHere} {groups} {spaces} active={activeTab} {grid} />
+  <Tabs bind:this={tabList} tabs={tabsHere} {groups} {spaces} active={activeTab} {grid} />
 
   <div class="side__fill" aria-hidden="true"></div>
 
@@ -393,7 +394,6 @@
     display: flex; flex-direction: column; flex-shrink: 0; min-width: 0;
   }
   .folder { padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--folder); --s-2: 6px; }
-  .folder.is-empty:not(:has(:global(.favs))) { padding: 0; height: 10px; border-radius: 5px; }
   .addr {
     display: flex;
     align-items: center;

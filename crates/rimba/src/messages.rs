@@ -176,6 +176,10 @@ pub struct FavInfo {
     pub loaded: bool,
     /// Its page is the one shown now.
     pub active: bool,
+    /// Its page is making sound now.
+    pub audible: bool,
+    /// Its page's sound is muted.
+    pub muted: bool,
 }
 
 /// `favs.list`: every favorite in order. Sent to the sidebar and, while it is open, the command bar.

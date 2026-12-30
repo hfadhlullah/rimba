@@ -310,6 +310,18 @@ impl Tabs {
             name: String::new(),
         }
     }
+    /// Put `tab` in the list at place `at` among the tabs of its own window and space: before the
+    /// one there now, or after their last.
+    fn insert_at(&mut self, tab: Tab, at: usize) {
+        let mine: Vec<usize> = (0..self.list.len())
+            .filter(|i| self.list[*i].window == tab.window && self.list[*i].space == tab.space)
+            .collect();
+        let i = match mine.get(at) {
+            Some(i) => *i,
+            None => mine.last().map_or(self.list.len(), |i| i + 1),
+        };
+        self.list.insert(i, tab);
+    }
     /// The normal tabs of the active window's space, in order (what its sidebar lists).
     fn here(&self) -> Vec<u32> {
         self.list
@@ -881,15 +893,77 @@ pub fn make_fav(id: u32, fav: u32) -> bool {
     moved
 }
 
-/// Every loaded favorite as (favorite, its page is the one shown). A favorite's tab exists
-/// before its window does, so `loaded` means it has a window.
-pub fn fav_states() -> Vec<(u32, bool, bool)> {
+/// The page of favorite `fav` becomes a normal tab at place `at` of its space's list: it keeps its
+/// window, page, mute and place on screen. Returns the tab, or None when the favorite has no tab.
+pub fn unmake_fav(fav: u32, at: usize) -> Option<u32> {
+    with_tabs(|t| {
+        let i = t.favtabs.iter().position(|x| x.fav == Some(fav))?;
+        let mut tab = t.favtabs.remove(i);
+        tab.fav = None;
+        let id = tab.id;
+        t.insert_at(tab, at);
+        if t.active == Some(id) {
+            t.last_normal = Some(id);
+        }
+        Some(id)
+    })
+}
+
+/// A normal tab at `url` that is not opened yet (its page loads when it is shown), at place `at`
+/// of space `space`'s list.
+pub fn add_unopened(url: &str, title: &str, favicon: &str, space: u32, at: usize) -> u32 {
+    with_tabs(|t| {
+        let mut tab = t.make_tab(url);
+        tab.title = title.to_string();
+        tab.favicon = favicon.to_string();
+        tab.space = space;
+        let id = tab.id;
+        t.insert_at(tab, at);
+        id
+    })
+}
+
+/// Write the tab list to the database now, not after the usual moment.
+pub fn save() {
+    save_now();
+}
+
+/// What a favorite's tile shows of its page.
+pub struct FavState {
+    pub fav: u32,
+    /// It has a window (a favorite's tab exists before its window does).
+    pub loaded: bool,
+    /// It is the page shown.
+    pub active: bool,
+    pub audible: bool,
+    pub muted: bool,
+}
+
+/// Every favorite that has a tab.
+pub fn fav_states() -> Vec<FavState> {
     with_tabs(|t| {
         t.favtabs
             .iter()
-            .filter_map(|x| Some((x.fav?, x.browser.is_some(), t.active == Some(x.id))))
+            .filter_map(|x| {
+                Some(FavState {
+                    fav: x.fav?,
+                    loaded: x.browser.is_some(),
+                    active: t.active == Some(x.id),
+                    audible: !x.audible.is_empty(),
+                    muted: x.muted,
+                })
+            })
             .collect()
     })
+}
+
+/// Send the list tab `id` is in: its row, or its favorite's tile.
+fn emit_of(id: u32) {
+    if with_tabs(|t| t.is_fav_tab(id)) {
+        crate::favorites::emit(false);
+    } else {
+        emit_list();
+    }
 }
 
 /// Every tab's browser (favorites' too), for a change that reaches all pages.
@@ -1170,7 +1244,7 @@ pub fn on_load_start(tab: u32, transition: u32) {
         })
     });
     if was_audible {
-        emit_list();
+        emit_of(tab);
     }
 }
 
@@ -1188,7 +1262,7 @@ pub fn on_audio(tab: u32, on: bool, key: &str) {
         })
     });
     if changed {
-        emit_list();
+        emit_of(tab);
     }
 }
 
@@ -1204,7 +1278,7 @@ pub fn set_muted(tab: u32, muted: bool) {
     if let Some(h) = browser.and_then(|b| b.host()) {
         h.set_audio_muted(muted as i32);
     }
-    emit_list();
+    emit_of(tab);
 }
 
 /// The main page could not be loaded (the error page, and its title, are not history).
