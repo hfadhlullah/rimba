@@ -81,3 +81,39 @@ jobs:
           name: Rimba-windows-smoke
           path: target/smoke
           retention-days: 14
+
+  # The interface, by its own checks on the desktop of a Windows machine (tools/windows/e2e.ps1).
+  checks:
+    name: checks (${{ matrix.name }})
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            run: w01-panels.mjs
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: Rimba-windows-x64
+          path: target/Rimba-windows-x64
+      - name: Run them
+        env:
+          RIMBA_FULL: "1"
+          CHECKS: ${{ matrix.run }}
+        run: tools\windows\e2e.ps1 @($env:CHECKS -split ' ')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Rimba-windows-checks-${{ matrix.name }}
+          path: target/e2e
+          retention-days: 14

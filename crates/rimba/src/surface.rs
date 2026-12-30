@@ -45,6 +45,29 @@ pub enum Ev {
         text: String,
         commit: bool,
     },
+    /// The same, on Windows, where the system says what a key types: the event for CEF as it is.
+    #[cfg(windows)]
+    NativeKey {
+        xid: u64,
+        event: cef::KeyEvent,
+    },
+    /// The wheel turned by `dx`, `dy` (120 is one notch; a touchpad sends less).
+    #[cfg(windows)]
+    Wheel {
+        xid: u64,
+        x: i32,
+        y: i32,
+        dx: i32,
+        dy: i32,
+        state: u32,
+    },
+    /// What the input method is composing, and where its caret is in it (UTF-16 units). None:
+    /// the composition ended without text.
+    #[cfg(windows)]
+    Compose {
+        xid: u64,
+        text: Option<(String, u32)>,
+    },
     /// The window got or lost the keyboard focus.
     Focus {
         xid: u64,

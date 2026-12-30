@@ -134,7 +134,9 @@ fn dispatch(cmd: &str, query: &str) {
                     .unwrap_or(0)
             };
             let (dx, dy) = crate::panel::page_shift(crate::panel::Kind::Sidebar);
-            views::with_ui(|ui| ui.shelf_slot = Some((n("x") - dx, n("y") - dy, n("w"), n("h"))));
+            let px = views::px;
+            let slot = (px(n("x") - dx), px(n("y") - dy), px(n("w")), px(n("h")));
+            views::with_ui(|ui| ui.shelf_slot = Some(slot));
         }
         // A drag started in the sidebar is on: Esc (which goes to the page's window) cancels it.
         "drag.hold" => {
@@ -148,7 +150,9 @@ fn dispatch(cmd: &str, query: &str) {
                     .unwrap_or(0)
             };
             let (dx, dy) = crate::panel::page_shift(crate::panel::Kind::Sidebar);
-            views::with_ui(|ui| ui.tabs_rect = Some((n("x") - dx, n("y") - dy, n("w"), n("h"))));
+            let px = views::px;
+            let rect = (px(n("x") - dx), px(n("y") - dy), px(n("w")), px(n("h")));
+            views::with_ui(|ui| ui.tabs_rect = Some(rect));
         }
         "ui.dark" => {
             let reduce = param(query, "reduce").as_deref() == Some("1");
@@ -169,10 +173,11 @@ fn dispatch(cmd: &str, query: &str) {
             if param(query, "end").as_deref() == Some("1") {
                 crate::flyer::chip_end();
             } else {
+                let (x, y) = crate::platform::screen_pixels(n("x"), n("y"));
                 crate::flyer::chip(
                     param(query, "id").and_then(|v| v.parse().ok()).unwrap_or(0),
-                    n("x"),
-                    n("y"),
+                    x,
+                    y,
                 );
             }
         }
@@ -182,21 +187,21 @@ fn dispatch(cmd: &str, query: &str) {
                     .and_then(|v| v.parse::<f64>().ok())
                     .unwrap_or(0.0) as i32
             };
+            let (x, y) = crate::platform::screen_pixels(n("x"), n("y"));
             match cmd {
-                "drag.out" => crate::flyer::out(
-                    &param(query, "kind").unwrap_or_default(),
-                    param(query, "id").and_then(|v| v.parse().ok()).unwrap_or(0),
-                    n("x"),
-                    n("y"),
-                    n("sx"),
-                    n("sy"),
-                ),
+                "drag.out" => {
+                    let (sx, sy) = crate::platform::screen_pixels(n("sx"), n("sy"));
+                    crate::flyer::out(
+                        &param(query, "kind").unwrap_or_default(),
+                        param(query, "id").and_then(|v| v.parse().ok()).unwrap_or(0),
+                        x,
+                        y,
+                        sx,
+                        sy,
+                    )
+                }
                 "drag.in" => crate::flyer::back_in(),
-                _ => crate::flyer::end(
-                    n("x"),
-                    n("y"),
-                    param(query, "cancel").as_deref() == Some("1"),
-                ),
+                _ => crate::flyer::end(x, y, param(query, "cancel").as_deref() == Some("1")),
             }
         }
         "drop.ready" => views::drop_ready(),

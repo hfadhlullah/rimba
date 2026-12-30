@@ -102,6 +102,9 @@ impl Drop for Kick {
     }
 }
 
+/// Panels keep their own alpha (Windows blends them): here they are cut to stepped shapes.
+pub const SMOOTH: bool = false;
+
 /// Open the connection and start the event thread. False when there is no X display.
 pub fn open() -> bool {
     let Ok(mut guard) = CONN.lock() else {

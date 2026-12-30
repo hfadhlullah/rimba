@@ -2165,7 +2165,9 @@ pub fn prerender_owns_focus() -> bool {
     // the window manager marks it active.
     const CLIENT_MASK: u64 = !0x1F_FFFF;
     let main = views::main_xid();
-    if main == 0 || !chain.iter().any(|w| w & CLIENT_MASK == main & CLIENT_MASK) {
+    // Windows only ever tells a program about the focus in its own windows.
+    let own = |w: &u64| cfg!(windows) || w & CLIENT_MASK == main & CLIENT_MASK;
+    if main == 0 || !chain.iter().any(own) {
         return false;
     }
     let pages = page_xids();

@@ -925,6 +925,24 @@ pub fn start_input_watch() {
     }
 }
 
+/// How many pixels a unit of Rimba's interface is (`views::px`): on Linux always one, as ever.
+#[cfg(target_os = "linux")]
+pub fn ui_scale() -> f32 {
+    1.0
+}
+
+/// The scale is always one here: it never changes.
+#[cfg(target_os = "linux")]
+pub fn update_scale(_window: &Window) -> bool {
+    false
+}
+
+/// A page's `screenX`, `screenY` in pixels: on Linux they are.
+#[cfg(target_os = "linux")]
+pub fn screen_pixels(x: i32, y: i32) -> (i32, i32) {
+    (x, y)
+}
+
 /// Move and size a window through the X server, if it is not at `r` already.
 #[cfg(target_os = "linux")]
 pub fn place_window(window: &Window, r: &Rect) {

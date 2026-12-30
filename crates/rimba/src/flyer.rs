@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use crate::messages::{self, DropNear, DropOver, DropTarget, Empty, FlyerShow};
 use crate::platform::WindowId;
-use crate::views::{self, with_ui};
+use crate::views::{self, px, with_ui};
 
 /// A tab chip: icon and title.
 pub const CHIP_W: i32 = 240;
@@ -322,16 +322,16 @@ pub fn throw(image: &str, title: &str, kind: &str, land: Box<dyn FnOnce()>) {
     });
     // The slot, in screen coordinates: the sidebar window is 8 px inside the tab window.
     let to = Rect {
-        x: b.x + views::SIDE_INSET + slot.0,
-        y: b.y + views::SIDE_INSET + slot.1,
+        x: b.x + px(views::SIDE_INSET) + slot.0,
+        y: b.y + px(views::SIDE_INSET) + slot.1,
         width: slot.2.max(8),
         height: slot.3.max(8),
     };
     let from = Rect {
-        x: ox - THROW / 2,
-        y: oy - THROW / 2,
-        width: THROW,
-        height: THROW,
+        x: ox - px(THROW) / 2,
+        y: oy - px(THROW) / 2,
+        width: px(THROW),
+        height: px(THROW),
     };
     if std::env::var_os("RIMBA_DEBUG").is_some() {
         eprintln!("[flyer] throw from {ox},{oy}");
@@ -390,8 +390,11 @@ pub fn zone_state(x: i32, y: i32) -> (f32, bool) {
     let z = views::zone_rect(&views::card_window_rect());
     let dx = (z.x - x).max(0).max(x - (z.x + z.width)) as f32;
     let dy = (z.y - y).max(0).max(y - (z.y + z.height)) as f32;
-    let near = (1.0 - dx.hypot(dy) / NEAR_PX).clamp(0.0, 1.0);
-    let over = x >= z.x - 16 && x <= z.x + z.width + 8 && y >= z.y - 16 && y <= z.y + z.height + 16;
+    let near = (1.0 - dx.hypot(dy) / (NEAR_PX * crate::platform::ui_scale())).clamp(0.0, 1.0);
+    let over = x >= z.x - px(16)
+        && x <= z.x + z.width + px(8)
+        && y >= z.y - px(16)
+        && y <= z.y + z.height + px(16);
     (near, over)
 }
 
@@ -480,10 +483,10 @@ pub fn out(kind: &str, id: u32, x: i32, y: i32, sx: i32, sy: i32) {
                 id,
                 last: (x, y),
                 src: Rect {
-                    x: sx - CHIP_W / 2,
-                    y: sy - CHIP_H / 2,
-                    width: CHIP_W,
-                    height: CHIP_H,
+                    x: sx - px(CHIP_W) / 2,
+                    y: sy - px(CHIP_H) / 2,
+                    width: px(CHIP_W),
+                    height: px(CHIP_H),
                 },
                 shown: false,
                 over: false,
@@ -541,12 +544,13 @@ pub fn out(kind: &str, id: u32, x: i32, y: i32, sx: i32, sy: i32) {
 /// never under the pointer), or to its left where that would cover the Save zone.
 fn chip_rect(x: i32, y: i32) -> Rect {
     let z = views::zone_rect(&views::card_window_rect());
-    let right = x + 14 + CHIP_W < z.x - 8 || y + 12 + CHIP_H < z.y || y + 12 > z.y + z.height;
+    let (dx, dy, w, h) = (px(14), px(12), px(CHIP_W), px(CHIP_H));
+    let right = x + dx + w < z.x - px(8) || y + dy + h < z.y || y + dy > z.y + z.height;
     Rect {
-        x: if right { x + 14 } else { x - CHIP_W - 14 },
-        y: y + 12,
-        width: CHIP_W,
-        height: CHIP_H,
+        x: if right { x + dx } else { x - w - dx },
+        y: y + dy,
+        width: w,
+        height: h,
     }
 }
 
@@ -611,8 +615,8 @@ fn tabs_screen_rect() -> Option<Rect> {
     let t = with_ui(|ui| ui.tabs_rect)?;
     let b = views::window_rect();
     Some(Rect {
-        x: b.x + views::SIDE_INSET + t.0,
-        y: b.y + views::SIDE_INSET + t.1,
+        x: b.x + px(views::SIDE_INSET) + t.0,
+        y: b.y + px(views::SIDE_INSET) + t.1,
         width: t.2,
         height: t.3,
     })
@@ -623,7 +627,7 @@ fn emit_tabs_target(on: bool, over: bool) {
     let sw = views::sidebar_width(b.width);
     // Where the sidebar's right edge is, from the Box's left edge (the page card when pinned).
     let box_left = views::card_window_rect().x - b.x;
-    let edge = views::SIDE_INSET + sw - box_left;
+    let edge = views::css(px(views::SIDE_INSET) + sw - box_left);
     let json = messages::to_json(&messages::TabsTarget { on, over, edge });
     views::emit_sidebar("tabs.target", &json);
     views::emit_box("tabs.target", &json);
@@ -642,10 +646,10 @@ fn card_out(id: u32, x: i32, y: i32, sx: i32, sy: i32) {
                 id,
                 last: (x, y),
                 src: Rect {
-                    x: sx - THROW / 2,
-                    y: sy - THROW / 2,
-                    width: THROW,
-                    height: THROW,
+                    x: sx - px(THROW) / 2,
+                    y: sy - px(THROW) / 2,
+                    width: px(THROW),
+                    height: px(THROW),
                 },
                 shown: false,
                 over: false,
@@ -662,15 +666,15 @@ fn card_out(id: u32, x: i32, y: i32, sx: i32, sy: i32) {
         None
     };
     let (w, h) = if what.as_ref().is_some_and(|w| w.kind == "image") {
-        (THROW, THROW)
+        (px(THROW), px(THROW))
     } else {
-        (CHIP_W, CHIP_H)
+        (px(CHIP_W), px(CHIP_H))
     };
     // Just below-right of the pointer, never under it: a window that moves under the pointer makes
     // the view that holds the drag see the pointer move again, and so on.
     let rect = Rect {
-        x: x + 14,
-        y: y + 12,
+        x: x + px(14),
+        y: y + px(12),
         width: w,
         height: h,
     };
@@ -684,7 +688,7 @@ fn card_out(id: u32, x: i32, y: i32, sx: i32, sy: i32) {
     } else {
         place(&rect, 8);
     }
-    if x < b.x + 48 {
+    if x < b.x + px(48) {
         views::set_sidebar_expanded(true, 0.0);
     }
     DRAG.with(|d| {
@@ -820,8 +824,8 @@ pub fn end(x: i32, y: i32, cancel: bool) {
         let at = rect_now().unwrap_or(Rect {
             x,
             y,
-            width: CHIP_W,
-            height: CHIP_H,
+            width: px(CHIP_W),
+            height: px(CHIP_H),
         });
         set_origin(at.x + at.width / 2, at.y + at.height / 2);
         emit_drop("drop.caught", &messages::to_json(&Empty {}));

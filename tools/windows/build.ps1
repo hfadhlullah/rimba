@@ -19,7 +19,7 @@ $env:RUSTFLAGS = '-C target-feature=+crt-static'
 # their first use, which only the browser process gets to.
 $link = @('-C', 'link-arg=delayimp.lib')
 foreach ($d in 'user32', 'gdi32', 'shell32', 'shlwapi', 'shcore', 'comctl32', 'ole32', 'oleaut32',
-  'winmm', 'propsys', 'setupapi', 'powrprof', 'version') { $link += '-C', "link-arg=/DELAYLOAD:$d.dll" }
+  'winmm', 'propsys', 'setupapi', 'powrprof', 'version', 'imm32', 'dwmapi') { $link += '-C', "link-arg=/DELAYLOAD:$d.dll" }
 try {
   [IO.File]::WriteAllText("$PWD\$manifest",
     $original + "`n[lib]`nname = `"rimba`"`ncrate-type = [`"cdylib`"]`npath = `"src/main.rs`"`n")

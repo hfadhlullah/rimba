@@ -22,6 +22,9 @@ mod file_chooser;
 mod first_window;
 mod flyer;
 mod hint;
+#[cfg(windows)]
+#[path = "windows/ime.rs"]
+mod ime;
 mod import;
 mod keymap;
 mod messages;
