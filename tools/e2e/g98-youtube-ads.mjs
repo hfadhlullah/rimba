@@ -28,10 +28,30 @@ try {
   await until(async () => (await sidebarTabs()).length === 1 && (await page('document.readyState')) === 'complete', 'the page');
   await sleep(1000);
   const first = await page('JSON.stringify(Object.keys(ytInitialPlayerResponse))');
-  check('the first page\'s player data has no ads (ytInitialPlayerResponse)', first === '["videoDetails"]', first);
+  check('the first page\'s player data has no ads (ytInitialPlayerResponse)', first === '["videoDetails","playerAds"]', first);
   const fetched = await page('fromFetch.then((r) => JSON.stringify(r))');
-  check('the player\'s fetch answer drops its ads', fetched === '{"videoDetails":{"videoId":"v3"}}', fetched);
+  check('the player\'s fetch answer drops its ads', fetched === '{"videoDetails":{"videoId":"v3"},"playerAds":[1]}', fetched);
   check('JSON.parse of other data is untouched', (await page(`JSON.stringify(JSON.parse('{"a":[1,2],"adPlacementsX":1}'))`)) === '{"a":[1,2],"adPlacementsX":1}');
+  const listed = await page(`JSON.stringify(JSON.parse('[{"playerResponse":{"adPlacements":[1],"adSlots":[1],"x":1}},{"y":2}]'))`);
+  check('a list of answers (get_watch) drops its ads', listed === '[{"playerResponse":{"x":1}},{"y":2}]', listed);
+  const loud = await page(`JSON.stringify(JSON.parse('{"playerConfig":{"audioConfig":{"muteOnStart":true,"x":1}},"messages":[{"youThereRenderer":{}},{"y":1}]}'))`);
+  check('a video does not start muted', loud === '{"playerConfig":{"audioConfig":{"x":1}},"messages":[{"y":1}]}', loud);
+  // The request for a video asks for no ads; the page's own object, its own setting and other data stay.
+  const asked = await page(`(() => { const c = { client: { clientName: 'WEB' } }; const o = { context: c, playerRequest: { playbackContext: {}, videoId: 'a' } }; const s = JSON.parse(JSON.stringify(o)); const own = JSON.parse(JSON.stringify({ context: c, playbackContext: {}, params: 'mine' })); return [s.playerRequest.params, o.playerRequest.params ?? 'none', own.params, JSON.stringify({ context: c })].join(); })()`);
+  check('the video is asked for without ads', asked === 'eAFgAQ,none,mine,{"context":{"client":{"clientName":"WEB"}}}', asked);
+  // The ad blocker check.
+  const alarm = await page(`(async () => { let hit = 0; const o = { onAbnormalityDetected() { hit++; } }; await Promise.resolve().then(() => o.onAbnormalityDetected()); let ok = 0; await Promise.resolve().then(() => { ok++; }); return [hit, ok, window.google_ad_status, /native code/.test(JSON.parse.toString())].join(); })()`);
+  check('the ad blocker check stays quiet, other promises run', alarm === '0,1,1,true', alarm);
+  const frame = await page(`(() => { const f = document.body.appendChild(document.createElement('iframe')); const same = f.contentWindow.fetch === window.fetch; f.remove(); return same; })()`);
+  check('an iframe gives the page no other fetch', frame === true);
+  // The wall: the video is loaded again, asking in another way each time, then left alone.
+  const wall = await page(`(async () => { const p = document.getElementById('movie_player'); const bad = { videoDetails: { videoId: 'w1' }, playabilityStatus: { status: 'ERROR', errorScreen: { enforcementMessageViewModel: {} } } }; const loads = [];
+    let r = bad; p.getPlayerResponse = () => r; p.loadVideoById = (id) => { loads.push(id); const q = JSON.parse(JSON.stringify({ context: { client: { clientName: 'WEB' } }, playbackContext: {} })); loads.push(q.params || '-'); if (loads.length >= 4) r = { videoDetails: { videoId: 'w1' }, playabilityStatus: { status: 'OK' } }; };
+    const s = document.createElement('yt-playability-error-supported-renderers'); s.id = 'error-screen'; s.style.display = 'block'; document.body.append(s);
+    await new Promise((d) => setTimeout(d, 5500)); const out = loads.join() + '|' + s.style.display; delete p.getPlayerResponse; delete p.loadVideoById; s.remove(); return out; })()`);
+  check('a walled video is asked for again another way, then shown', wall === 'w1,eAFgAQ,w1,oAEBogYBLg|none', wall);
+  const priv = await page(`(async () => { const p = document.getElementById('movie_player'); let n = 0; p.getPlayerResponse = () => ({ videoDetails: { videoId: 'p1' }, playabilityStatus: { status: 'LOGIN_REQUIRED', errorScreen: { playerErrorMessageRenderer: {} } } }); p.loadVideoById = () => { n++; }; await new Promise((d) => setTimeout(d, 800)); delete p.getPlayerResponse; delete p.loadVideoById; return n; })()`);
+  check('another error (private video) is left as it is', priv === 0, String(priv));
   check('the page\'s ad box is hidden', (await page(`getComputedStyle(document.getElementById('feedad')).display`)) === 'none');
   // An ad shows: muted, sent to its end; when it is over the sound is back.
   await page(`(() => { const v = document.querySelector('video'); v.muted = false; v.play(); document.getElementById('movie_player').classList.add('ad-showing'); return 1; })()`);
@@ -45,7 +65,7 @@ try {
   // way already): from here on it is in place before the page's own scripts.
   await page('location.reload(), 1'); await sleep(2500);
   await until(async () => (await page('document.readyState')) === 'complete', 'the reloaded page');
-  check('loaded again, what the page\'s own script read from it has no ads either', (await page('JSON.stringify(Object.keys(firstSeen))')) === '["videoDetails"]', await page('JSON.stringify(firstSeen)'));
+  check('loaded again, what the page\'s own script read from it has no ads either', (await page('JSON.stringify(Object.keys(firstSeen))')) === '["videoDetails","playerAds"]', await page('JSON.stringify(firstSeen)'));
   const parsed = await page('JSON.stringify(fromParse)');
   check('and JSON.parse of player data drops its ads', parsed === '{"playerResponse":{"videoDetails":{"videoId":"v2"}},"x":1}', parsed);
   // Allow list: the blocker off for the site, the page's data keeps its ads.
