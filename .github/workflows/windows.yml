@@ -1,0 +1,83 @@
+# A Windows test build: rimba.exe is linked, started on the runner and kept as an artifact.
+# Not a release (unsigned; see tools/windows).
+name: windows
+
+on:
+  push:
+    branches: [feat/windows]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CEF_VERSION: "156.7.0+156.0.31"
+
+jobs:
+  build:
+    name: build and start rimba.exe
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+          targets: x86_64-pc-windows-msvc
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - name: MSVC environment
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $before = @{}; Get-ChildItem env: | ForEach-Object { $before[$_.Name] = $_.Value }
+          cmd /c "`"$vs\Common7\Tools\VsDevCmd.bat`" -arch=amd64 -host_arch=amd64 >nul && set" | ForEach-Object {
+            $name, $value = $_ -split '=', 2
+            if ($before[$name] -ne $value) { "$name=$value" | Out-File $env:GITHUB_ENV -Append -Encoding utf8 }
+          }
+      - uses: actions/cache@v4
+        id: cef
+        with:
+          path: third_party/cef
+          key: cef-windows-${{ env.CEF_VERSION }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Fetch CEF
+        if: steps.cef.outputs.cache-hit != 'true'
+        run: |
+          cargo install export-cef-dir --version "$env:CEF_VERSION" --locked
+          export-cef-dir --force third_party/cef
+      - name: Interface
+        run: |
+          pnpm -C ui install --frozen-lockfile
+          pnpm -C ui build
+      - name: Build
+        run: |
+          $env:CEF_PATH = "$env:GITHUB_WORKSPACE\third_party\cef"
+          tools\windows\build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rimba-windows-x64
+          path: target/Rimba-windows-x64
+          retention-days: 14
+          if-no-files-found: error
+      - name: Start it, look at it, close it
+        timeout-minutes: 5
+        run: tools\windows\smoke.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Rimba-windows-smoke
+          path: target/smoke
+          retention-days: 14
