@@ -94,7 +94,7 @@ try {
   const n0 = opened().length;
   await at('.dl-pop [data-dl] .dl__open'); sh('xdotool click 1'); await sleep(700);
   check('G-02 a click on the row opens that file', opened().slice(n0).includes(join(dl, 'hello.pdf')), JSON.stringify(opened().slice(n0)));
-  await at('.dl-pop [data-dl]'); await at('.dl-pop [data-dl] .dl__dir'); sh('xdotool click 1'); await sleep(700);
+  await at('.dl-pop [data-dl]'); await at('.dl-pop [data-dl] [data-act="download.show"]'); sh('xdotool click 1'); await sleep(700);
   check('G-03 the row\'s folder button opens the file\'s folder', opened().at(-1) === dl, String(opened().at(-1)));
 
   // G-07: shots, light and dark, next to the concept's Shelf peek

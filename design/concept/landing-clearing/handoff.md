@@ -9,10 +9,10 @@
 - Differs from `src/`: a line under the Linux download about Ubuntu 24.04 and newer, and the tags for shared links.
 
 ## Before launch
-- [ ] The full Windows .exe is ready. The page does not go live before that.
-- [ ] Every download button points at a real file. They now open the releases page, which is empty.
+- [x] Live since 2026-12-30 with an early Windows build, by the owner's choice.
+- [x] Every download button points at a real file (GitHub pre-releases).
 - [ ] Everything the page promises (ad blocking, vault, import, Box) works on Windows too.
-- [ ] The repository has a licence file, and the H.264/AAC question is settled.
+- [ ] The repository has a licence file. (H.264/AAC: the owner chose to ship the Linux file with them.)
 
 ## Picks
 Liked: 2 Dia
