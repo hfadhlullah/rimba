@@ -256,10 +256,12 @@ static class XDoTool {
     }
   }
 
-  // The runner's own message about its paging file comes late, over what is looked at.
+  // The runner's own messages about its paging file come late, over what is looked at.
   static void Tidy() {
-    var w = FindWindowW("#32770", "System Properties");
-    if (w != IntPtr.Zero) { PostMessageW(w, 0x10, IntPtr.Zero, IntPtr.Zero); Thread.Sleep(300); }
+    foreach (var title in new[] { "System Properties", "Performance Options" }) {
+      var w = FindWindowW("#32770", title);
+      if (w != IntPtr.Zero) { PostMessageW(w, 0x10, IntPtr.Zero, IntPtr.Zero); Thread.Sleep(300); }
+    }
   }
 
   static void SaveIcon(IntPtr icon, string path) {
@@ -378,6 +380,7 @@ static class XDoTool {
           Console.WriteLine("animations " + v[1]); break;
         }
         case "shot": Tidy(); Shot(next()); break;
+        case "shotnow": Shot(next()); break; // while something moves
         case "pixels": // pixels <picture> x,y x,y ... : a line rrggbb for each
           using (var b = new Bitmap(next()))
             while (k < a.Length) {

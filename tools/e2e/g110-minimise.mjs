@@ -52,7 +52,25 @@ async function look(what, pinned = true) {
 }
 const minimise = async () => { await bridge('window.min'); await sleep(1100); if (!info().iconic) check('it is minimised', false); };
 /** The taskbar's click. */
-const back = async () => { if (WIN) { sh(`xdotool restore ${win}`); if (n < 8) for (let i = 0; i < 4; i++) shot(join(OUT, `back-${S * 100}-${n}-${i}.png`)); await sleep(500); } sh(`xdotool windowactivate ${win}`); await sleep(900); };
+const back = async () => {
+  const film = Array.from({ length: 5 }, (_, i) => join(OUT, `back-${S * 100}-${n}-${i}.png`));
+  // In one go: starting a program takes longer than the window needs to come back.
+  if (WIN) { sh(`xdotool restore ${win} ${film.slice(0, 4).map((f) => `shotnow ${f}`).join(' ')}`); await sleep(500); }
+  sh(`xdotool windowactivate ${win}`); await sleep(900);
+  if (WIN) together(film);
+};
+/** The window came back in one piece: in no picture is the sidebar there without the page, or the page without it. */
+function together(film) {
+  shot(film[4]);
+  const g = geometry(win), s = named('Rimba sidebar') && geometry(named('Rimba sidebar'));
+  if (!s) return;
+  const side = [[s.x + 24, s.y + s.h - 24], [s.x + s.w - 24, s.y + s.h - 60]];
+  const page = [[s.x + s.w + 24 * S, s.y + 24], [g.x + g.w - 24 * S, g.y + 24 * S], [g.x + g.w - 24 * S, g.y + g.h - 24 * S]];
+  const seen = film.map((f) => pixels(f, [...side, ...page]));
+  const last = seen[4];
+  const apart = seen.slice(0, 4).map((p) => { const same = p.map((v, i) => v === last[i]); return same.slice(0, 2).every(Boolean) !== same.slice(2).every(Boolean); });
+  check(`${S * 100}%, ${n}: the sidebar and the page come back together`, !apart.some(Boolean), apart.map((a) => (a ? 'apart' : 'together')).join(' '));
+}
 const max = async (on) => { if (info().zoomed !== on) { await bridge('window.max'); await sleep(900); } if (info().zoomed !== on) check(`it is ${on ? '' : 'not '}maximised`, false); };
 /** Maximised straight from the taskbar's menu, while it is minimised. */
 const maxFromTaskbar = async () => { sh(`xdotool zoom ${win}`); await sleep(400); sh(`xdotool windowactivate ${win}`); await sleep(1100); };

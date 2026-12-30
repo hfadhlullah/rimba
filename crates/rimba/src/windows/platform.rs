@@ -12,7 +12,8 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_TIMEOUT, WPARAM,
 };
 use windows_sys::Win32::Graphics::Dwm::{
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
@@ -248,6 +249,16 @@ pub fn watch_window(window: &Window) {
             size_of_val(&round) as u32,
         );
         crate::xsurface::set_round(refused == 0);
+        // Windows would fly this window alone to and from the taskbar: the panels are windows of
+        // their own, so the sidebar stood in its place beside a page still on its way, with a blank
+        // strip where the sidebar belongs. Without that animation they come and go together.
+        let still = 1i32;
+        DwmSetWindowAttribute(
+            w,
+            DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+            (&raw const still).cast(),
+            size_of_val(&still) as u32,
+        );
         SetWindowPos(
             w,
             std::ptr::null_mut(),
@@ -342,13 +353,21 @@ pub fn mark_running() {
 /// Rimba's icon on the window (the taskbar, Alt+Tab, a title bar if it has one). Chromium gives a
 /// window its own when it is not told another, whatever icon the program has.
 pub fn set_window_icon(window: &Window) {
-    // Kept by Chromium, for when it sets the large one again.
-    let png = include_bytes!("../../../../assets/icons/hicolor/64x64/apps/rimba.png");
-    if let Some(image) = image_create() {
-        if image.add_png(1.0, Some(png)) == 1 {
-            let mut image = image;
-            window.set_window_app_icon(Some(&mut image));
-        }
+    // Kept by Chromium, which sets them again when it shows the window.
+    let icon = |sizes: [&[u8]; 2]| {
+        let image = image_create()?;
+        (image.add_png(1.0, Some(sizes[0])) == 1).then_some(())?;
+        image.add_png(2.0, Some(sizes[1]));
+        Some(image)
+    };
+    let png16 = include_bytes!("../../../../assets/icons/hicolor/16x16/apps/rimba.png");
+    let png32 = include_bytes!("../../../../assets/icons/hicolor/32x32/apps/rimba.png");
+    let png64 = include_bytes!("../../../../assets/icons/hicolor/64x64/apps/rimba.png");
+    if let Some(mut small) = icon([png16, png32]) {
+        window.set_window_icon(Some(&mut small));
+    }
+    if let Some(mut large) = icon([png32, png64]) {
+        window.set_window_app_icon(Some(&mut large));
     }
     // The program's own icon has a picture for each size, and Chromium sets no small one on a
     // window without a title bar.
