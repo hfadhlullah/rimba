@@ -44,6 +44,14 @@ strip --strip-unneeded "$app/libcef.so" "$app/libvk_swiftshader.so" "$app/libvul
 printf '%s\n' "" "In the AppImage the source maps (*.map) are left out." >> "$app/extensions/rimba-vault/NOTICE-RIMBA.txt"
 mv "$app/vaultwarden/vaultwarden" "$app/vaultwarden/vaultwarden.bin"
 install -m755 $here/vaultwarden.sh "$app/vaultwarden/vaultwarden"
+# The compiler writes the builder's home directory into error messages. It is replaced by a neutral
+# name of the same length, so nothing in the programs moves.
+printf '%s\n' "" "In the AppImage the builder's home directory in its error messages is replaced." >> "$app/vaultwarden/NOTICE-RIMBA.txt"
+for home in "$(readlink -f "$HOME")" "$HOME"; do
+  [ ${#home} -ge 6 ] || continue
+  H="$home" perl -0777 -pi -e 'BEGIN { $h = $ENV{H}; $n = "/build" . "_" x (length($h) - 6) } s/\Q$h\E(?=\/)/$n/g' "$app/rimba" "$app/vaultwarden/vaultwarden.bin"
+  if grep -rlF "$home/" "$appdir"; then echo "the builder's home directory is still in the files above" >&2; exit 1; fi
+done
 install -m644 $here/libs.sh "$app/libs.sh"
 
 # --- libraries for systems that lack them, one directory per package.

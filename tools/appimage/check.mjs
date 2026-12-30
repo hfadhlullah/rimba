@@ -89,7 +89,8 @@ try {
   const code = await Promise.race([second.done, sleep(15000).then(() => 'still running')]);
   check('a second start hands over to the first and ends', code !== 'still running' && app.exitCode === null, `exit ${code}`);
 
-  const g = geometry(mainWin());
+  // xdotool fails when a window closes while it looks through them, as one does right now: ask again.
+  let g; for (let i = 0; !g; i++) { try { g = geometry(mainWin()); } catch (e) { if (i > 20) throw e; await sleep(250); } }
   sh(`xdotool mousemove ${g.x + 700} ${g.y + 400} click 1`);
   await sleep(500);
   sh('xdotool key ctrl+q');
