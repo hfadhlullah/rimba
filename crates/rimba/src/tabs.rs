@@ -54,11 +54,15 @@ pub const AUDIO_SCRIPT: &str = r#"(()=>{
 
 /// Run in a background tab before it sleeps: says `1` for a page with edited form fields, a
 /// beforeunload handler that wants a prompt, or a media element playing, which stays awake. (Sound from Web Audio
-/// alone is not seen: CEF's audio handler would have to be on every page to hear it.)
+/// alone is not seen: CEF's audio handler would have to be on every page to hear it.) A call stays
+/// awake too: a live stream on the page, or a site allowed to use the microphone or the camera. The
+/// permission is what tells a muted call with the camera off, which holds neither device; CEF's
+/// `on_media_access_change` is not called for these browsers.
 const SLEEP_PROBE: &str = r#"(()=>{
   let busy = false;
   try {
     for (const m of document.querySelectorAll('video,audio')) if (!m.paused && !m.ended && !m.muted && m.volume > 0 && m.readyState > 2) busy = true;
+    for (const m of document.querySelectorAll('video,audio')) if (m.srcObject && m.srcObject.active) busy = true;
     if (typeof window.onbeforeunload === 'function') busy = true;
     // Unsaved form input stays awake.
     for (const el of document.querySelectorAll('input,textarea,select')) {
@@ -78,7 +82,9 @@ const SLEEP_PROBE: &str = r#"(()=>{
       if (e.defaultPrevented) busy = true;
     }
   } catch (_) {}
-  console.debug('__rimba:sleepprobe__' + (busy ? '1' : '0'));
+  const say = () => console.debug('__rimba:sleepprobe__' + (busy ? '1' : '0'));
+  if (busy || !navigator.permissions) return say();
+  Promise.all(['microphone', 'camera'].map((name) => navigator.permissions.query({ name }).then((p) => { if (p.state === 'granted') busy = true; }, () => {}))).then(say);
 })();"#;
 
 pub struct Tab {
