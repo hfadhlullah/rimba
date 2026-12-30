@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rimba, a browser for Linux and Windows</title>
+<meta name="description" content="Rimba is a browser for Linux and Windows. Its sidebar slides away until only the web page is left.">
+<link rel="icon" href="rimba-mark.svg">
+<link rel="preload" href="fonts/instrument-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script>document.documentElement.classList.add("js")</script>
+</head>
+<body>
+<a class="skip" href="#downloads">Skip to downloads</a>
+<header class="bar">
+  <a class="bar__home" href="#top"><img src="rimba-mark.svg" alt="" width="28" height="28">Rimba</a>
+  <nav aria-label="Page"><a href="#features">Features</a><a href="https://github.com/hfadhlullah/rimba">GitHub</a></nav>
+  <a class="btn btn--small" href="#downloads">Download Rimba</a>
+</header>
+<main id="top">
+  <section class="scene" aria-label="Introduction">
+    <div class="stage">
+      <img class="leaf leaf--lb" src="img/leaf-lb.webp" alt="" width="900" height="1100">
+      <img class="leaf leaf--rb" src="img/leaf-rb.webp" alt="" width="900" height="1100">
+      <p class="word" aria-hidden="true">Rimba</p>
+      <div class="intro">
+        <h1>A browser that makes a clearing for the page</h1>
+        <p>Rimba means jungle in Indonesian. When you read, the sidebar slides off and only your web page is left.</p>
+        <div class="get">
+          <a class="btn" data-os="linux" href="https://github.com/hfadhlullah/rimba/releases">Download for Linux</a>
+          <a class="btn btn--line" data-os="windows" href="https://github.com/hfadhlullah/rimba/releases">Download for Windows</a>
+        </div>
+      </div>
+      <div class="win" role="img" aria-label="Rimba showing a web page beside its sidebar of favorites, tabs and saved pictures">
+        <div class="win__track">
+          <picture><source media="(max-width: 40rem)" srcset="img/tall.webp"><img class="win__page" src="img/page-part.webp" alt="" width="1014" height="800"></picture>
+          <picture><source media="(max-width: 40rem)" srcset="img/tall-side.webp"><img class="win__side" src="img/sidebar.webp" alt="" width="266" height="800"></picture>
+        </div>
+        <img class="win__full" src="img/page-only.webp" alt="" width="1280" height="800">
+        <picture><source media="(max-width: 40rem)" srcset="img/tall-side.webp"><img class="win__peek" src="img/sidebar.webp" alt="" width="266" height="800"></picture>
+      </div>
+      <img class="leaf leaf--lf" src="img/leaf-lf.webp" alt="" width="900" height="1100">
+      <img class="leaf leaf--rf" src="img/leaf-rf.webp" alt="" width="900" height="1100">
+      <div class="after"><p>Only the page. <span class="by-mouse">Move to the left edge and the sidebar comes back.</span></p><button class="btn btn--small" type="button" id="peek">Show the sidebar</button></div>
+    </div>
+  </section>
+
+  <section class="part spaces" id="features">
+    <div class="part__text">
+      <h2>Work stays in its own folder</h2>
+      <p>Make a space for work, one for home, one for the trip you are planning. Each keeps its own favorites and tabs, tucked in a folder at the top of the sidebar.</p>
+      <p>Point at the folder and the spaces rise out of it. Open a work tab from anywhere and Rimba turns to Work by itself.</p>
+    </div>
+    <img class="shot shot--bleed" src="img/spaces.webp" alt="Rimba's sidebar with the spaces Personal, Work and Trips rising from the favorites folder" width="680" height="520" loading="lazy">
+  </section>
+  <section class="part switcher">
+    <picture><source media="(max-width: 40rem)" srcset="img/switcher-phone.webp" width="580" height="570"><img class="shot" src="img/switcher.webp" alt="The tab switcher over a page, showing open tabs as pictures in the groups Personal and Work" width="1014" height="640" loading="lazy"></picture>
+    <div class="part__text">
+      <h2>Hold Ctrl and Tab to see every open page</h2>
+      <p>Pages show as pictures, grouped by space, favorites included. Let go on the one you want. If you like it plainer, a setting turns the pictures into a simple list.</p>
+    </div>
+  </section>
+  <section class="box">
+    <div class="box__in">
+      <div class="part__text">
+        <h2>Throw it to the right edge and it is saved</h2>
+        <p>This one works. Drag a picture off the page to the right edge, or press it.</p>
+      </div>
+      <div class="rimbox">
+        <div class="rim" id="rim">
+          <div class="rim__page" id="page">
+            <div class="site"><b>Fernery</b><span>Archive</span><span>Prints</span><span>About</span></div>
+            <div class="cols">
+              <div><button type="button" class="it it--image" data-kind="image" data-title="Ferns over a moss lawn" data-img=fern-moss-lawn aria-label="Save to the Box: Ferns over a moss lawn"><img src="img/p-fern-moss-lawn.webp" alt="" draggable="false" width="600" height="800"></button><button type="button" class="it it--image" data-kind="image" data-title="Moss, from above" data-img=moss-groundcover aria-label="Save to the Box: Moss, from above"><img src="img/p-moss-groundcover.webp" alt="" draggable="false" width="600" height="407"></button><button type="button" class="it it--image" data-kind="image" data-title="Monstera, wet" data-img=monstera aria-label="Save to the Box: Monstera, wet"><img src="img/p-monstera.webp" alt="" draggable="false" width="600" height="399"></button></div>
+              <div><button type="button" class="it it--quote" data-kind="quote" data-title="The oldest thing in this wood is the moss." aria-label="Save to the Box: The oldest thing in this wood is the moss."><q>The oldest thing in this wood is the moss.</q></button><button type="button" class="it it--image" data-kind="image" data-title="Fern frond, still curled" data-img=fern-frond aria-label="Save to the Box: Fern frond, still curled"><img src="img/p-fern-frond.webp" alt="" draggable="false" width="600" height="403"></button><button type="button" class="it it--image" data-kind="image" data-title="Summer leaves" data-img=summer-leaves aria-label="Save to the Box: Summer leaves"><img src="img/p-summer-leaves.webp" alt="" draggable="false" width="600" height="398"></button></div>
+              <div><button type="button" class="it it--page" data-kind="page" data-title="A glass case in Christchurch" data-img=wardian-christchurch aria-label="Save to the Box: A glass case in Christchurch"><img src="img/p-wardian-christchurch.webp" alt="" draggable="false" width="600" height="432"><b>A glass case in Christchurch</b></button><button type="button" class="it it--image" data-kind="image" data-title="After the rain" data-img=temperate-rain aria-label="Save to the Box: After the rain"><img src="img/p-temperate-rain.webp" alt="" draggable="false" width="600" height="427"></button><button type="button" class="it it--image" data-kind="image" data-title="Aquascape at night" data-img=aquascape aria-label="Save to the Box: Aquascape at night"><img src="img/p-aquascape.webp" alt="" draggable="false" width="600" height="343"></button></div>
+            </div>
+          </div>
+          <div class="wall" id="wall" hidden></div>
+          <div class="zone" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 13h5l1.500 3h5L16 13h5M5.500 5.500 3 13v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5l-2.500-7.500A2 2 0 0 0 16.600 4H7.400a2 2 0 0 0-1.900 1.500Z" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linejoin="round" stroke-linecap="round"/></svg><b>Drop to save</b><span>Unsorted</span></div>
+          <div class="side" id="side">
+            <img src="img/rim-side.webp" alt="" width="266" height="800">
+            <h3>Shelf</h3>
+            <button type="button" class="side__box" id="boxbtn" aria-expanded="false">Box <span id="count">6</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <ul class="side__shelf" id="shelf"><li><img src="img/p-fern-emerging.webp" alt="" draggable="false" width="600" height="900"></li><li><img src="img/p-moss-capsules.webp" alt="" draggable="false" width="600" height="450"></li><li><q>Half of the rain in this valley…</q></li></ul>
+          </div>
+          <div class="toast" id="toast"><span role="status"></span><button type="button">Undo</button></div>
+        </div>
+      </div>
+      <div class="box__foot">
+        <p>The Box is the wall of everything you kept. It lives on your computer, works offline, and is never sent anywhere.</p>
+        <button class="btn" type="button" id="open">Open the Box</button>
+      </div>
+    </div>
+  </section>
+  <section class="part more">
+    <div class="more__pic">
+      <img class="shot" id="look" src="img/command.webp" alt="The command bar finding a tab, two saved things and a visited page, in the light look" width="1280" height="800" loading="lazy">
+      <div class="seg" role="group" aria-label="Look"><button type="button" aria-pressed="true" data-look="command">Light</button><button type="button" aria-pressed="false" data-look="command-dark">Dark</button></div>
+    </div>
+    <div>
+      <h2>The rest of what you need is inside</h2>
+      <dl>
+        <div><dt>Ads and trackers are blocked</dt><dd>Rimba has its own blocker. Turn it off for one site, or altogether.</dd></div>
+        <div><dt>Passwords fill themselves</dt><dd>A Bitwarden-compatible vault opens once when you start, then stays out of sight.</dd></div>
+        <div><dt>One bar finds everything</dt><dd>Ctrl and T searches your tabs, your history, your Box and the web.</dd></div>
+        <div><dt>Your bookmarks come along</dt><dd>Bring them in from Chrome or Firefox.</dd></div>
+      </dl>
+    </div>
+  </section>
+  <section class="downloads" id="downloads">
+    <h2>Step into the clearing</h2>
+    <div class="downloads__two">
+      <section class="dl" data-os="linux" aria-labelledby="dl-l">
+        <h3 id="dl-l">Linux</h3>
+        <p>One AppImage file for Fedora, Arch, Ubuntu and others. Allow it to run, then open it. There is nothing to install.</p>
+        <a class="btn" href="https://github.com/hfadhlullah/rimba/releases">Download the AppImage</a>
+      </section>
+      <section class="dl" data-os="windows" aria-labelledby="dl-w">
+        <h3 id="dl-w">Windows</h3>
+        <p>A desktop app for 64-bit Windows 10 and 11. Download it, open it, and pin it to your taskbar.</p>
+        <a class="btn" href="https://github.com/hfadhlullah/rimba/releases">Download the .exe</a>
+      </section>
+    </div>
+  </section>
+</main>
+<footer class="foot"><p>Rimba runs on Chromium. <a href="https://github.com/hfadhlullah/rimba">Read the code on GitHub</a></p></footer>
+<script src="app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+:root {
+  color-scheme: dark;
+  --forest: oklch(35% 0.085 152);        /* the page: the jungle */
+  --forest-deep: oklch(24% 0.055 154);   /* the far end of the page, and shadows' hue */
+  --word: oklch(87% 0.17 128);           /* the name and the main button: new leaf */
+  --word-press: oklch(80% 0.17 130);
+  --on-word: oklch(23% 0.06 150);
+  --ink: oklch(97% 0.02 125);
+  --ink-2: oklch(88% 0.04 135);
+  --line: oklch(66% 0.07 145);
+  --pale: oklch(94.5% 0.022 135);        /* Rimba's own sidebar green: the clearing */
+  --pale-ink: oklch(23% 0.03 150);
+  --pale-ink-2: oklch(40% 0.03 150);
+  --display: "Instrument Serif", Georgia, serif;
+  --body: Figtree, "Segoe UI", sans-serif;
+  --t-body: 1.0625rem; --t-lead: 1.25rem; --t-h3: 1.75rem; --t-h2: clamp(2.5rem, 4.6vw, 4rem); --t-h1: clamp(2.5rem, 4.4vw, 3.75rem);
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 40px; --s7: 64px; --s8: 96px; --s9: 144px;
+  --r-ctl: 12px; --r-win: 12px;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --shadow: 0 30px 80px oklch(14% 0.04 154 / .55), 0 4px 14px oklch(14% 0.04 154 / .35);
+  --gut: max(16px, 3.2vw);
+}
