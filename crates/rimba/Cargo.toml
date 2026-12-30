@@ -10,12 +10,18 @@ publish.workspace = true
 name = "rimba"
 path = "src/main.rs"
 
+[features]
+# A build for the update check only (tools/e2e/g111-update.mjs): its own key, server and version.
+update-test = []
+
 [dependencies]
 cef = { workspace = true, features = ["build-util"] }
 rimba-adblock = { path = "../rimba-adblock" }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "=0.10.8"
+# The signature of the update list (update.rs); rcgen already brings it.
+ring = "=0.17.14"
 # Rimba Vault Local: the local server's own certificate (vault_server.rs).
 rcgen = "=0.13.2"
 rimba-store = { path = "../rimba-store" }
@@ -41,6 +47,7 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    "Win32_Security",
     "Win32_System_Threading",
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",

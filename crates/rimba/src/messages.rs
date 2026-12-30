@@ -27,6 +27,7 @@
 //! settings.get | settings.open | settings.close?back=0|1 | settings.set?key=&value=
 //! settings.allow_add?host= | settings.allow_remove?host= | settings.scan | settings.import?browser=chrome|firefox
 //! settings.clear?what=history|cookies|cache
+//! update.get | update.check | update.download | update.cancel | update.install | update.page
 //! ext.popup | log?msg=
 //! menu.pick?seq=&id=&copied=0|1 | menu.size?seq=&w=&h= | menu.close
 //! ```
@@ -301,6 +302,21 @@ pub struct ImportScan {
 #[derive(Serialize, TS)]
 pub struct SettingsNote {
     pub what: String,
+    pub text: String,
+}
+
+/// `update.state`: the updates in Settings, About (update.rs).
+#[derive(Serialize, TS)]
+pub struct UpdateState {
+    /// `idle`, `checking`, `current`, `available`, `downloading`, `ready`, `installing`, `error` or
+    /// `manual`.
+    pub state: String,
+    /// This Rimba's version, and the newer one's (empty: none is known).
+    pub version: String,
+    pub next: String,
+    pub megabytes: u32,
+    pub percent: u32,
+    /// Why, for `error` and `manual`; something to do first, for `ready`.
     pub text: String,
 }
 
@@ -585,6 +601,7 @@ const EVENTS: &[(&str, &str)] = &[
     ("settings.open", "Empty"),
     ("settings.imports", "ImportScan"),
     ("settings.note", "SettingsNote"),
+    ("update.state", "UpdateState"),
     ("vault.state", "VaultState"),
     ("vault.lock", "VaultLock"),
     ("menu.open", "MenuOpen"),
@@ -643,6 +660,7 @@ pub fn typescript() -> String {
         ImportBrowser::decl(),
         ImportScan::decl(),
         SettingsNote::decl(),
+        UpdateState::decl(),
         MenuItem::decl(),
         MenuOpen::decl(),
         SpaceInfo::decl(),

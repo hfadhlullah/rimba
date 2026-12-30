@@ -10,11 +10,12 @@ const OUT = process.env.SHOTS || TMP;
 const PORT = 8228;
 const server = createServer((req, res) => {
   res.writeHead(200, { 'content-type': 'text/html' });
-  res.end(req.url === '/pop' ? '<title>Popped</title><h1>Popped' : `<title>Opener</title><body onclick="window.open('/pop', 'p', 'width=500,height=400')"><h1>Opener`);
+  res.end(req.url === '/pop' ? '<title>Popped</title><h1>Popped' : `<title>Opener</title><body style="height:100vh;margin:0" onclick="window.open('/pop', 'p', 'width=500,height=400')"><h1>Opener`);
 }).listen(PORT, '127.0.0.1');
 const h = startRimba({ data: mkdtempSync(join(TMP, 'rimba-w08-')), args: [`http://localhost:${PORT}/`] });
 const exe = join(ROOT, 'target/Rimba-windows-x64/rimba.exe');
-const want = join(ROOT, 'assets/icons/hicolor/64x64/apps/rimba.png');
+// Up to 32 px the icon is the leaf alone, above that the leaf on its plate.
+const want = join(ROOT, 'assets/icons/hicolor/32x32/apps/rimba.png');
 const x = (...a) => execFileSync('xdotool', a, { encoding: 'utf8' }).trim();
 
 /** How far a picture is from Rimba's icon, both on white at 32 px: 0 is the same, 1 the opposite. */
@@ -28,7 +29,7 @@ function off(path) {
 function carries(what, ...args) {
   const path = join(OUT, `${what.replace(/\W+/g, '-')}.png`);
   let size = '', d = 1;
-  try { size = x(...args, path); d = off(path); } catch (e) { size = String(e.stderr || e.message).trim(); }
+  try { size = x(...args, path); d = off(path); if (args[2] === 'small' && !size.startsWith('16x')) d = 1; } catch (e) { size = String(e.stderr || e.message).trim(); }
   check(`${what} is Rimba's icon`, d < 0.12, `${size}, off by ${d}`);
 }
 const others = () => sh('xdotool search --onlyvisible --name .').split('\n').filter((id) => id !== win && !/^Rimba /.test(x('getwindowname', id)) && /Chrome_WidgetWin/.test(JSON.parse(x('info', id)).class) && !(JSON.parse(x('info', id)).style & 0x40000000));

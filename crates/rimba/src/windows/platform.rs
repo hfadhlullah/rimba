@@ -17,12 +17,14 @@ use windows_sys::Win32::Graphics::Dwm::{
 use windows_sys::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::{
-    ExitProcess, GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    CreateMutexW, ExitProcess, GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, GetSystemMetricsForDpi,
+    SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL};
 use windows_sys::Win32::UI::Shell::{
@@ -330,26 +332,41 @@ pub fn forget_window(xid: u64) {
 pub fn set_shape(_window: &Window, _w: i32, _h: i32, _radius: i32, _corners: i32, _clip_left: i32) {
 }
 
-/// Rimba's icon on the window (its title bar if it has one, the taskbar, Alt+Tab). Chromium gives a
+/// Says that a Rimba is open, until this process ends: the installer waits for that
+/// (tools/windows/installer.iss).
+pub fn mark_running() {
+    let name: Vec<u16> = "Rimba.Running\0".encode_utf16().collect();
+    unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+}
+
+/// Rimba's icon on the window (the taskbar, Alt+Tab, a title bar if it has one). Chromium gives a
 /// window its own when it is not told another, whatever icon the program has.
 pub fn set_window_icon(window: &Window) {
-    let icon = |png: &[u8]| {
-        let image = image_create()?;
-        (image.add_png(1.0, Some(png)) == 1).then_some(())?;
-        Some(image)
-    };
-    // Twice the size each is shown at on a screen at 100%: Windows scales down well, not up.
-    let small = icon(include_bytes!(
-        "../../../../assets/icons/hicolor/32x32/apps/rimba.png"
-    ));
-    let large = icon(include_bytes!(
-        "../../../../assets/icons/hicolor/64x64/apps/rimba.png"
-    ));
-    let (Some(mut small), Some(mut large)) = (small, large) else {
-        return eprintln!("[window] Rimba's icon cannot be read");
-    };
-    window.set_window_icon(Some(&mut small));
-    window.set_window_app_icon(Some(&mut large));
+    // Kept by Chromium, for when it sets the large one again.
+    let png = include_bytes!("../../../../assets/icons/hicolor/64x64/apps/rimba.png");
+    if let Some(image) = image_create() {
+        if image.add_png(1.0, Some(png)) == 1 {
+            let mut image = image;
+            window.set_window_app_icon(Some(&mut image));
+        }
+    }
+    // The program's own icon has a picture for each size, and Chromium sets no small one on a
+    // window without a title bar.
+    let w = hwnd(window);
+    unsafe {
+        let program = GetModuleHandleW(std::ptr::null());
+        let dpi = GetDpiForWindow(w);
+        for (kind, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+            let size = GetSystemMetricsForDpi(metric, dpi);
+            // Resource 1 (tools/windows/resources.py), shared: Windows keeps it and frees it.
+            let name = std::ptr::without_provenance(1);
+            let icon = LoadImageW(program, name, IMAGE_ICON, size, size, LR_SHARED);
+            if icon.is_null() {
+                return eprintln!("[window] the program has no icon of its own");
+            }
+            SendMessageW(w, WM_SETICON, kind as usize, icon as isize);
+        }
+    }
 }
 
 // Only for panels that are CEF windows (`RIMBA_PANELS=views`), which Windows never had.

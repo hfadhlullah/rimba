@@ -741,7 +741,7 @@ fn decode_splits(text: &str, ids: &[u32]) -> Vec<crate::split::Node> {
     out
 }
 
-fn save_now() {
+pub fn save_now() {
     let pinned = views::with_ui(|ui| ui.pinned);
     with_tabs(|t| {
         let Some(store) = &t.store else { return };

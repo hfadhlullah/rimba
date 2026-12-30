@@ -1419,6 +1419,7 @@ dependencies = [
  "rcgen",
  "rimba-adblock",
  "rimba-store",
+ "ring",
  "serde",
  "serde_json",
  "sha2",

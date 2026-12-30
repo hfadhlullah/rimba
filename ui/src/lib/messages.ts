@@ -261,6 +261,21 @@ export type ImportScan = { browsers: Array<ImportBrowser>, };
 
 export type SettingsNote = { what: string, text: string, };
 
+export type UpdateState = { 
+/**
+ * `idle`, `checking`, `current`, `available`, `downloading`, `ready`, `installing`, `error` or
+ * `manual`.
+ */
+state: string, 
+/**
+ * This Rimba's version, and the newer one's (empty: none is known).
+ */
+version: string, next: string, megabytes: number, percent: number, 
+/**
+ * Why, for `error` and `manual`; something to do first, for `ready`.
+ */
+text: string, };
+
 export type MenuItem = { id: string, label: string, keys: string, enabled: boolean, 
 /**
  * Text the menu page puts on the clipboard itself when the item is picked (Copy link
@@ -333,6 +348,7 @@ export interface Events {
   'settings.open': Empty;
   'settings.imports': ImportScan;
   'settings.note': SettingsNote;
+  'update.state': UpdateState;
   'vault.state': VaultState;
   'vault.lock': VaultLock;
   'menu.open': MenuOpen;

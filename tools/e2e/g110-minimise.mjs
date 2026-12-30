@@ -1,5 +1,7 @@
 // Minimised and back, in every order with maximised: the page and the sidebar are in their places,
-// drawn, and the page still repaints. On Linux the window manager is run.sh's openbox.
+// drawn, and the page still repaints. On Linux the window manager is run.sh's openbox. On Windows
+// also at 150%, with the system's animations on as on a person's own computer, and with pictures of
+// the moment the window comes back.
 //   SHOTS=<dir> tools/e2e/run.sh g110-minimise.mjs
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -13,9 +15,8 @@ const server = createServer((req, res) => {
   res.writeHead(200, { 'content-type': 'text/html' });
   res.end('<title>Page</title><body style="margin:0;height:3000px;background:#ff00ff">');
 }).listen(PORT, '127.0.0.1');
-const h = startRimba({ data: mkdtempSync(join(TMP, 'rimba-g110-')), args: [`http://localhost:${PORT}/`] });
-
-let win, n = 0;
+let h, win, n = 0, S = 1;
+const PASSES = WIN ? [1, 1.5] : [1];
 const near = (a, b, by) => a.every((v, i) => Math.abs(v - b[i]) <= by);
 const pixels = (path, at) => {
   const pts = at.map((p) => p.map(Math.round));
@@ -31,31 +32,34 @@ async function look(what, pinned = true) {
   const c = ['ff00ff', '00ffff', 'ffff00', '00ff00'][++colour % 4];
   await cdp(`localhost:${PORT}`, `document.body.style.background = '#${c}'; document.visibilityState`).then((v) => v !== 'visible' && check(`${what}: the page knows it is seen`, false, v));
   await sleep(700);
+  if (S > 1) what = `${S * 100}%: ${what}`;
   const g = geometry(win);
   const path = join(OUT, `${String(++n).padStart(2, '0')}-${what.replace(/\W+/g, '-').toLowerCase()}.png`);
   await shot(path);
-  const side = Math.min(320, Math.max(240, Math.floor(g.w / 5)));
-  const left = pinned ? g.x + side + 16 : g.x + 8, right = g.x + g.w - 8, bottom = g.y + g.h - 8;
+  const side = Math.round(Math.min(320, Math.max(240, Math.floor(g.w / S / 5))) * S);
+  const left = pinned ? g.x + side + 16 * S : g.x + 8 * S, right = g.x + g.w - 8 * S, bottom = g.y + g.h - 8 * S;
   const mid = g.y + g.h / 2, x = (left + right) / 2;
-  const page = pixels(path, [[left + 4, mid], [right - 4, mid], [x, g.y + 12], [x, bottom - 4], [x, mid]]);
+  const page = pixels(path, [[left + 4, mid], [right - 4, mid], [x, g.y + 12 * S], [x, bottom - 4], [x, mid]]);
   let ok = page.every((p) => p === c), more = '';
   if (pinned) {
     const s = named('Rimba sidebar') ? geometry(named('Rimba sidebar')) : { x: 0, y: 0, w: 0, h: 0 };
     // Its rows and buttons: a blank one has one colour.
-    const seen = new Set(pixels(path, Array.from({ length: 260 }, (_, i) => [g.x + 20 + (i % 26) * 8, g.y + 22 + Math.floor(i / 26) * 26])));
-    ok &&= near([s.x, s.y, s.w, s.h], [g.x + 8, g.y + 8, side, g.h - 16], 1) && seen.size >= 5 && !seen.has(c);
+    const seen = new Set(pixels(path, Array.from({ length: 260 }, (_, i) => [g.x + (20 + (i % 26) * 8) * S, g.y + (22 + Math.floor(i / 26) * 26) * S])));
+    ok &&= near([s.x, s.y, s.w, s.h], [g.x + 8 * S, g.y + 8 * S, side, g.h - 16 * S], S > 1 ? 2 : 1) && seen.size >= 5 && !seen.has(c);
     more = ` sidebar ${s.x},${s.y} ${s.w}x${s.h}, ${seen.size} colours`;
   }
   check(`${what}: the page and the sidebar are in place and drawn`, ok, `window ${g.x},${g.y} ${g.w}x${g.h}${more} page ${page.join(' ')} (want ${c})`);
 }
 const minimise = async () => { await bridge('window.min'); await sleep(1100); if (!info().iconic) check('it is minimised', false); };
 /** The taskbar's click. */
-const back = async () => { if (WIN) { sh(`xdotool restore ${win}`); await sleep(500); } sh(`xdotool windowactivate ${win}`); await sleep(900); };
+const back = async () => { if (WIN) { sh(`xdotool restore ${win}`); if (n < 8) for (let i = 0; i < 4; i++) shot(join(OUT, `back-${S * 100}-${n}-${i}.png`)); await sleep(500); } sh(`xdotool windowactivate ${win}`); await sleep(900); };
 const max = async (on) => { if (info().zoomed !== on) { await bridge('window.max'); await sleep(900); } if (info().zoomed !== on) check(`it is ${on ? '' : 'not '}maximised`, false); };
 /** Maximised straight from the taskbar's menu, while it is minimised. */
 const maxFromTaskbar = async () => { sh(`xdotool zoom ${win}`); await sleep(400); sh(`xdotool windowactivate ${win}`); await sleep(1100); };
 
-try {
+for (S of PASSES) try {
+  if (WIN) console.log(sh('xdotool animations on'));
+  h = startRimba({ data: mkdtempSync(join(TMP, 'rimba-g110-')), args: [...(S > 1 ? [`--force-device-scale-factor=${S}`] : []), `http://localhost:${PORT}/`] });
   await until(async () => (await sidebarTabs())?.length === 1, 'the first tab', 40000);
   await sleep(1500);
   win = mainWin();
@@ -93,6 +97,6 @@ try {
   check('nothing panicked', !/panicked at/.test(logText(h)));
 } catch (e) { check('g110 ran to the end', false, `${e.message} ${(e.stack || '').split('\n')[1] || ''}`); } finally {
   await stopRimba(h);
-  server.close();
 }
+server.close();
 process.exit(results.some((r) => !r.ok) ? 1 : 0);

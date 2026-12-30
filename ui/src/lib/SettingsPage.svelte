@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { on, send, WINDOWS } from './bridge';
   import RimbaMark from './RimbaMark.svelte';
-  import type { CollectionInfo, EngineInfo, ExtensionInfo, ImportBrowser } from './messages';
+  import type { CollectionInfo, EngineInfo, ExtensionInfo, ImportBrowser, UpdateState } from './messages';
 
   // The Settings page (DESIGN.md "Settings"), the concept's page: a section list on the left
   // and one section at a time on the right. Rust owns the values and the window; this page shows
@@ -58,6 +58,30 @@
   );
   const backupText = $derived(backupDays < 0 ? 'Never backed up' : backupDays === 0 ? 'Backed up today' : `Last backup ${backupDays} day${backupDays === 1 ? '' : 's'} ago`);
   const backupDue = $derived(storage === 'local' && localUsers > 0 && (backupDays < 0 || backupDays >= 30));
+  // Updates (About): Rust says how far it is, this page only shows it.
+  let update = $state<UpdateState>({ state: 'idle', version: __RIMBA_VERSION__, next: '', megabytes: 0, percent: 0, text: '' });
+  const updateHint = $derived.by(() => {
+    const next = `Rimba ${update.next}`;
+    switch (update.state) {
+      case 'checking': return 'Checking…';
+      case 'current': return 'Rimba is up to date.';
+      case 'available': return `${next} is out (${update.megabytes} MB).`;
+      case 'downloading': return `Downloading ${next}: ${update.percent}%`;
+      case 'ready': return update.text || `${next} is downloaded. Rimba closes and opens again with your tabs.`;
+      case 'installing': return `Installing ${next}…`;
+      case 'manual': return `${next} is out. ${update.text}`;
+      case 'error': return update.text;
+      default: return 'Rimba looks for a new version only when you ask.';
+    }
+  });
+  // One button at a time: its words and what it asks for.
+  const updateStep = $derived<[string, string]>(
+    update.state === 'available' ? ['Update now', 'update.download']
+      : update.state === 'downloading' ? ['Cancel', 'update.cancel']
+      : update.state === 'ready' ? ['Restart and update', 'update.install']
+      : update.state === 'manual' ? ['Open the download page', 'update.page']
+      : [update.state === 'error' ? 'Try again' : 'Check for updates', 'update.check']
+  );
   let extensions = $state<ExtensionInfo[]>([]);
   // Rimba Vault's own state, read from the extension when the section is shown.
   let vault = $state<{ signedIn: boolean; email: string; fill: boolean; locked: boolean; read: boolean }>({ signedIn: false, email: '', fill: true, locked: false, read: false });
@@ -171,6 +195,7 @@
 
   onMount(() => {
     const offs = [
+      on('update.state', (d) => (update = d)),
       on('settings.changed', (d) => {
         theme = d.theme;
         palette = d.palette;
@@ -228,6 +253,7 @@
       })
     ];
     send('settings.get');
+    send('update.get');
     return () => offs.forEach((off) => off());
   });
 
@@ -379,7 +405,10 @@
           <RimbaMark size={72} />
           <div class="about__name"><span class="about__word">Rimba</span><span class="about__sub">Browser</span></div>
         </div>
-        <div class="set__row"><div class="set__l"><span class="set__label">Version</span></div><div class="set__c"><span class="set__num" data-version>{__RIMBA_VERSION__}</span></div></div>
+        <div class="set__row"><div class="set__l"><span class="set__label">Version</span></div><div class="set__c"><span class="set__num" data-version>{update.version}</span></div></div>
+        <div class="set__row"><div class="set__l"><span class="set__label">Updates</span><span class="set__hint" class:set__warn={update.state === 'error'} role="status" data-update={update.state}>{updateHint}</span>
+          {#if update.state === 'downloading'}<span class="upd" aria-hidden="true"><span class="upd__on" style:transform={`scaleX(${update.percent / 100})`}></span></span>{/if}
+        </div><div class="set__c"><button class="btn" data-update-go disabled={update.state === 'checking' || update.state === 'installing'} onclick={() => send(updateStep[1])}>{updateStep[0]}</button></div></div>
         <div class="set__row"><div class="set__l"><span class="set__label">Engine</span></div><div class="set__c"><span class="set__num">Chromium {ENGINE}</span></div></div>
       {:else}
         <div class="set__row set__row--col"><div class="set__l"><span class="set__label" id="lSleep">Put inactive tabs to sleep</span><span class="set__hint">A tab you have not looked at for this long frees its memory and reloads when you open it. Meetings and calls stay awake.</span></div><div class="set__c">{@render segment('Put inactive tabs to sleep', 'lSleep', SLEEPS, String(sleepMin), 'data-sleep', 'sleep_min')}</div></div>
@@ -411,6 +440,8 @@
   .about__name { display: flex; flex-direction: column; gap: 6px; }
   .about__word { font-size: 2rem; line-height: 1; font-weight: 700; letter-spacing: -0.02em; color: var(--ink); }
   .about__sub { font-size: 0.75rem; letter-spacing: 0.32em; text-transform: uppercase; color: var(--ink-3); }
+  .upd { display: block; height: 4px; margin-top: var(--s-1); border-radius: var(--r-pill); background: var(--control-line); overflow: hidden; }
+  .upd__on { display: block; height: 100%; background: var(--moss); transform-origin: left; transition: transform 160ms linear; }
   .set__row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-5); min-height: 56px; padding-block: var(--s-2); border-bottom: 1px solid var(--line); }
   .set__row--col { flex-direction: column; align-items: flex-start; padding-block: var(--s-4); }
   .set__l { display: grid; gap: 2px; min-width: 0; }

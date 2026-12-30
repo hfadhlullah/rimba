@@ -291,6 +291,12 @@ fn dispatch(cmd: &str, query: &str) {
             crate::settingsview::import(&param(query, "browser").unwrap_or_default())
         }
         "settings.clear" => crate::settingsview::clear(&param(query, "what").unwrap_or_default()),
+        "update.get" => crate::update::emit(),
+        "update.check" => crate::update::check(),
+        "update.download" => crate::update::download(),
+        "update.cancel" => crate::update::cancel(),
+        "update.install" => crate::update::install(),
+        "update.page" => crate::update::page(),
         "hint.save" => crate::hint::save(),
         "hint.hold" => crate::hint::hold(),
         "hint.leave" => crate::hint::leave(),

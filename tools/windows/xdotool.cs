@@ -57,6 +57,8 @@ static class XDoTool {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref GUITHREADINFO i);
   [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtrW(IntPtr w, int i);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string c, string t);
+  [DllImport("user32.dll")] static extern bool SystemParametersInfoW(uint a, uint b, int[] v, uint f);
   [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr w, uint m, IntPtr a, IntPtr b, uint f, uint ms, out IntPtr r);
   [DllImport("user32.dll")] static extern IntPtr GetClassLongPtrW(IntPtr w, int i);
   [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern uint ExtractIconExW(string f, int i, IntPtr[] big, IntPtr[] small, uint n);
@@ -254,6 +256,12 @@ static class XDoTool {
     }
   }
 
+  // The runner's own message about its paging file comes late, over what is looked at.
+  static void Tidy() {
+    var w = FindWindowW("#32770", "System Properties");
+    if (w != IntPtr.Zero) { PostMessageW(w, 0x10, IntPtr.Zero, IntPtr.Zero); Thread.Sleep(300); }
+  }
+
   static void SaveIcon(IntPtr icon, string path) {
     if (icon == IntPtr.Zero) throw new Exception("no icon");
     using (var i = Icon.FromHandle(icon)) using (var b = i.ToBitmap()) { b.Save(path, ImageFormat.Png); Console.WriteLine(b.Width + "x" + b.Height); }
@@ -365,7 +373,11 @@ static class XDoTool {
         case "close": PostMessageW(Id(next()), 0x112, new IntPtr(0xF060), IntPtr.Zero); break;
         case "zoom": { var w = Id(next()); PostMessageW(w, 0x112, new IntPtr(IsZoomed(w) ? 0xF120 : 0xF030), IntPtr.Zero); break; }
         case "restore": PostMessageW(Id(next()), 0x112, new IntPtr(0xF120), IntPtr.Zero); break;
-        case "shot": Shot(next()); break;
+        case "animations": { // on|off: windows shrink and grow as they are minimised, as on a person's computer
+          var v = new int[] { 8, next() == "on" ? 1 : 0 }; SystemParametersInfoW(0x49, 8, v, 2); SystemParametersInfoW(0x48, 8, v, 0);
+          Console.WriteLine("animations " + v[1]); break;
+        }
+        case "shot": Tidy(); Shot(next()); break;
         case "pixels": // pixels <picture> x,y x,y ... : a line rrggbb for each
           using (var b = new Bitmap(next()))
             while (k < a.Length) {

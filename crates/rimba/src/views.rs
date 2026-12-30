@@ -2072,6 +2072,8 @@ pub fn sidebar_ready() {
     crate::extensions::vault_watch();
     // This session's downloads (the footer's downloads button).
     crate::downloads::emit();
+    // How an update went, once the window is there.
+    crate::bridge::post_ui_delayed(1500, crate::update::started);
 }
 
 // The hidden sidebar shows nothing at the left edge (design rule). Its overlay is invisible

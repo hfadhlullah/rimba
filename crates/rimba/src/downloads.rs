@@ -121,6 +121,11 @@ fn reserve(dir: &Path, name: &str, id: u32) -> PathBuf {
     })
 }
 
+/// How many downloads are running.
+pub fn running() -> usize {
+    STATE.with(|s| s.borrow().running.len())
+}
+
 /// Whether a download started by this browser is still running.
 pub fn browser_downloading(browser_id: i32) -> bool {
     STATE.with(|s| s.borrow().running.values().any(|&b| b == browser_id))

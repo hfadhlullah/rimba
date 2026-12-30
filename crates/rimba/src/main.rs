@@ -36,6 +36,7 @@ mod splitview;
 mod surface;
 mod tabs;
 mod toast;
+mod update;
 mod vault_server;
 mod views;
 mod window;
@@ -139,6 +140,9 @@ fn run(sandbox_info: *mut u8) {
         eprintln!("rimba: the engine did not start (another Rimba may already be running)");
         std::process::exit(1);
     }
+
+    #[cfg(windows)]
+    platform::mark_running();
 
     run_message_loop();
     shutdown();
