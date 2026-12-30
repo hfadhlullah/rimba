@@ -532,6 +532,13 @@ fn overlays_allowed(ui: &Ui) -> bool {
             .is_some_and(|w| w.is_minimized() != 1 && tab_on_screen(w))
 }
 
+/// The window is minimised with its pinned sidebar beside the page. Windows itself hides the panels
+/// with their window and shows them with it: hidden by Rimba as well, they came back a moment after
+/// the page, and the window stood there with an empty strip.
+fn windows_hides_panels(ui: &Ui) -> bool {
+    cfg!(windows) && card_active(ui) && ui.window.as_ref().is_some_and(|w| w.is_minimized() == 1)
+}
+
 /// The tab window is mapped and so is its frame (a desktop switch unmaps it without any
 /// minimised state).
 fn tab_on_screen(w: &Window) -> bool {
@@ -926,6 +933,9 @@ pub fn forget_page_place() {
 
 /// The corners of the page card follow it (or go away when it is not a card).
 fn sync_corners() {
+    if with_ui(|ui| windows_hides_panels(ui)) {
+        return;
+    }
     let st = with_ui(|ui| {
         (card_active(ui) && overlays_allowed(ui))
             .then(|| (card_rect(ui), ui.window.as_ref().map_or(0, |w| w.xid())))
@@ -1037,6 +1047,9 @@ fn place_sidebar(ui: &Ui) {
 /// with it, so the page is not drawn again per step.
 fn place_sidebar_panel(ui: &Ui) {
     use crate::panel::{self, Kind};
+    if windows_hides_panels(ui) {
+        return;
+    }
     let b = win_bounds(ui);
     let sw = sidebar_width(b.width);
     let hidden_px = (sw as f32 * (1.0 - ui.slide)).round().clamp(0.0, sw as f32) as i32;
@@ -3255,6 +3268,7 @@ wrap_client! {
 
     impl Client {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(DevToolsLifeSpan::new()) }
+        fn display_handler(&self) -> Option<DisplayHandler> { Some(PopupDisplayHandler::new()) }
     }
 }
 

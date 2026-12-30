@@ -5,6 +5,7 @@
 //   SHOTS=<dir> tools/e2e/run.sh g110-minimise.mjs
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { sleep, sh, move, cdp, bridge, mainWin, geometry, named, shot, until, startRimba, stopRimba, sidebarTabs, logText, check, results, TMP, WIN } from './lib.mjs';
 
@@ -64,12 +65,18 @@ function together(film) {
   shot(film[4]);
   const g = geometry(win), s = named('Rimba sidebar') && geometry(named('Rimba sidebar'));
   if (!s) return;
-  const side = [[s.x + 24, s.y + s.h - 24], [s.x + s.w - 24, s.y + s.h - 60]];
-  const page = [[s.x + s.w + 24 * S, s.y + 24], [g.x + g.w - 24 * S, g.y + 24 * S], [g.x + g.w - 24 * S, g.y + g.h - 24 * S]];
-  const seen = film.map((f) => pixels(f, [...side, ...page]));
-  const last = seen[4];
-  const apart = seen.slice(0, 4).map((p) => { const same = p.map((v, i) => v === last[i]); return same.slice(0, 2).every(Boolean) !== same.slice(2).every(Boolean); });
-  check(`${S * 100}%, ${n}: the sidebar and the page come back together`, !apart.some(Boolean), apart.map((a) => (a ? 'apart' : 'together')).join(' '));
+  const x = s.x + s.w + 24 * S, area = { sidebar: [s.w, s.h, s.x, s.y], page: [g.x + g.w - 24 * S - x, g.h - 48 * S, x, g.y + 24 * S] };
+  // How much of an area differs from the picture taken once all is still: an empty strip instead of the sidebar is over 5 %.
+  const differs = (f, [w, h, l, t]) => {
+    const crop = `${Math.round(w)}x${Math.round(h)}+${Math.round(l)}+${Math.round(t)}`;
+    const r = spawnSync('magick', ['compare', '-metric', 'AE', '-fuzz', '1%', '(', f, '-crop', crop, '+repage', ')', '(', film[4], '-crop', crop, '+repage', ')', 'null:'], { encoding: 'utf8' });
+    // The count of differing pixels, in brackets where ImageMagick puts its own scale first; some print the share there.
+    const v = parseFloat(/\(([\d.e+-]+)\)/.exec(r.stderr)?.[1] ?? r.stderr);
+    return v <= 1 ? v : v / (w * h);
+  };
+  const seen = film.slice(0, 4).map((f) => [differs(f, area.sidebar), differs(f, area.page)]);
+  const ok = seen.every(([a, b]) => (a < 0.02) === (b < 0.02));
+  check(`${S * 100}%, ${n}: the sidebar and the page come back together`, ok, seen.map((p) => p.map((d) => `${(d * 100).toFixed(1)}%`).join('/')).join(' '));
 }
 const max = async (on) => { if (info().zoomed !== on) { await bridge('window.max'); await sleep(900); } if (info().zoomed !== on) check(`it is ${on ? '' : 'not '}maximised`, false); };
 /** Maximised straight from the taskbar's menu, while it is minimised. */

@@ -56,6 +56,7 @@ try {
   await sleep(2500);
   carries('the developer tools, large', 'icon', dev, 'big');
   carries('the developer tools, small', 'icon', dev, 'small');
+  check('the developer tools window has a title', /DevTools/.test(x('getwindowname', dev)), x('getwindowname', dev));
   shot(join(OUT, 'devtools.png'));
 } catch (e) { check('w08 ran to the end', false, e.message); try { shot(join(OUT, 'error.png')); } catch {} } finally {
   await stopRimba(h);
