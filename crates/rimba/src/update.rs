@@ -237,6 +237,9 @@ fn is_now(run: u32) -> bool {
 
 // ------------------------------------------------------------------------ fetching
 
+/// The server answered that it has no such file.
+const MISSING: &str = "The update is not on the server. Try again later.";
+
 /// Gets each piece; false: enough, stop.
 type Take = Box<dyn FnMut(&[u8]) -> bool>;
 type Done = Box<dyn FnOnce(Result<(), String>)>;
@@ -266,7 +269,11 @@ wrap_urlrequest_client! {
             let came = request.is_some_and(|r| r.request_status() == UrlrequestStatus::SUCCESS);
             let result = match (came, status) {
                 (true, 200) => Ok(()),
-                (true, _) => Err(format!("The update server answered {status}. Try again later.")),
+                (_, 404) => Err(MISSING.to_string()),
+                // Its page was not read to the end, so `came` is false: it did answer.
+                (_, s) if s != 0 && s != 200 => {
+                    Err(format!("The update server has a problem ({s}). Try again later."))
+                }
                 _ => Err("The update server cannot be reached. Check your connection.".to_string()),
             };
             // Whoever writes the pieces down sees that there are no more.
@@ -304,6 +311,8 @@ fn fetch(url: &str, take: Take, done: Done) {
 fn fetch_text(name: &str, run: u32, then: impl FnOnce(Vec<u8>) + 'static) {
     let body = std::rc::Rc::new(RefCell::new(Vec::new()));
     let got = body.clone();
+    // No list at all: no release that can be updated to is out yet.
+    let list = name == "update.json";
     fetch(
         &format!("{}/latest/download/{name}", source::RELEASES),
         Box::new(move |bytes| {
@@ -317,6 +326,7 @@ fn fetch_text(name: &str, run: u32, then: impl FnOnce(Vec<u8>) + 'static) {
             }
             match result {
                 Ok(()) => then(got.take()),
+                Err(e) if list && e == MISSING => show("none", ""),
                 Err(e) => show("error", &e),
             }
         }),

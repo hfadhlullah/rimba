@@ -65,6 +65,7 @@
     switch (update.state) {
       case 'checking': return 'Checking…';
       case 'current': return 'Rimba is up to date.';
+      case 'none': return 'No update is out yet.';
       case 'available': return `${next} is out (${update.megabytes} MB).`;
       case 'downloading': return `Downloading ${next}: ${update.percent}%`;
       case 'ready': return update.text || `${next} is downloaded. Rimba closes and opens again with your tabs.`;

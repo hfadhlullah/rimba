@@ -1,4 +1,4 @@
-// With no favorites the grid is one row of faint slots with "Drop a tab here": it lights while a
+// With no favorites the grid is one row of faint slots, without words: it lights while a
 // tab is dragged, takes the tab, and stays as tall when the first favorite lands. Screenshots of
 // each state in every theme go to SHOTS.
 //   E2E_SIZE=1440x900 SHOTS=<dir> tools/e2e/run.sh g107-favorites-empty.mjs
@@ -12,7 +12,7 @@ const page = (n) => `http://${n.toLowerCase()}.localhost:${PORT}/tab-page.html?n
 const SHOTS = process.env.SHOTS || join(TMP, 'g107');
 mkdirSync(SHOTS, { recursive: true });
 const h = startRimba({ data: mkdtempSync(join(TMP, 'rimba-g107-')), args: [page('A')] });
-const grid = () => cdp('#sidebar', `(() => { const g = document.querySelector('.favs'); const r = g.getBoundingClientRect(); const s = [...g.querySelectorAll('.fav--slot')]; const h = g.querySelector('.favs__hint'); return { empty: g.classList.contains('is-empty'), ready: g.classList.contains('is-ready'), slots: s.length, over: s.filter((e) => e.classList.contains('is-over')).length, rows: new Set(s.map((e) => Math.round(e.getBoundingClientRect().top))).size, cols: getComputedStyle(g).gridTemplateColumns.split(' ').length, h: Math.round(r.height), w: Math.round(r.width), hint: h?.textContent ?? '', fits: !h || h.scrollWidth <= r.width, stops: g.querySelectorAll('button, [tabindex]').length, paint: s[0] ? getComputedStyle(s[0]).backgroundColor + getComputedStyle(s[0]).opacity : '' }; })()`);
+const grid = () => cdp('#sidebar', `(() => { const g = document.querySelector('.favs'); const r = g.getBoundingClientRect(); const s = [...g.querySelectorAll('.fav--slot')];  return { empty: g.classList.contains('is-empty'), ready: g.classList.contains('is-ready'), slots: s.length, over: s.filter((e) => e.classList.contains('is-over')).length, rows: new Set(s.map((e) => Math.round(e.getBoundingClientRect().top))).size, cols: getComputedStyle(g).gridTemplateColumns.split(' ').length, h: Math.round(r.height), w: Math.round(r.width), hint: g.textContent.trim(), stops: g.querySelectorAll('button, [tabindex]').length, paint: s[0] ? getComputedStyle(s[0]).backgroundColor + getComputedStyle(s[0]).opacity : '' }; })()`);
 const rowSel = async (n) => `.tabs [data-tab="${(await sidebarTabs()).find((t) => t.title === `Tab ${n}`).id}"] .tab__main`;
 // The sidebar's own picture: one of the screen waits for the button to be let go during a drag.
 let view;
@@ -30,7 +30,7 @@ try {
 
   const rest = await grid();
   check('no favorites: one row of slots, as many as fit', rest.empty && rest.rows === 1 && rest.slots === rest.cols && rest.slots >= 3, JSON.stringify(rest));
-  check('it says what it is for, and nothing in it takes the keyboard', rest.hint === 'Drop a tab here' && rest.stops === 0 && !rest.ready);
+  check('it has no words, and nothing in it takes the keyboard', rest.hint === '' && rest.stops === 0 && !rest.ready);
 
   // Dragged in the list only: the slots light, none is chosen, and the tab stays a tab.
   const row = await inSidebar(await rowSel('A'));
@@ -76,7 +76,7 @@ try {
   for (const w of [1000, WIN ? 1400 : 1440]) {
     sh(`xdotool windowsize ${mainWin()} ${w} 800`); await sleep(1200);
     const g = await grid();
-    check(`${w} px wide window: one full row and the hint fits`, g.rows === 1 && g.slots === g.cols && g.fits, JSON.stringify(g));
+    check(`${w} px wide window: one full row`, g.rows === 1 && g.slots === g.cols, JSON.stringify(g));
     await snap(`width-${w}`);
   }
 } catch (e) { check('g107 ran to the end', false, e.message); } finally {

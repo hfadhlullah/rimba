@@ -55,6 +55,8 @@ const minimise = async () => { await bridge('window.min'); await sleep(1100); if
 /** The taskbar's click. */
 const back = async () => {
   const film = Array.from({ length: 5 }, (_, i) => join(OUT, `back-${S * 100}-${n}-${i}.png`));
+  // The pointer in the middle of the screen, over the page: on the address field its colour changes.
+  if (WIN) move(800, 450);
   // In one go: starting a program takes longer than the window needs to come back.
   if (WIN) { sh(`xdotool restore ${win} ${film.slice(0, 4).map((f) => `shotnow ${f}`).join(' ')}`); await sleep(500); }
   sh(`xdotool windowactivate ${win}`); await sleep(900);

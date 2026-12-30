@@ -46,7 +46,8 @@ const asked = [];
 const server = createServer((req, res) => {
   asked.push(req.url);
   const r = release;
-  if (r.down) return res.writeHead(404).end('no');
+  if (r.gone) return req.socket.destroy();
+  if (r.down) return res.writeHead(r.down).end('no');
   const list = Buffer.from(r.raw ?? JSON.stringify({ version: r.version, files: { [WIN ? 'windows-x86_64' : 'linux-x86_64']: { name: r.name, size: r.size, sha256: r.sha256 } } }));
   if (req.url === '/releases/latest/download/update.json') return res.end(list);
   if (req.url === '/releases/latest/download/update.json.sig') return res.end(sign(null, r.signed ? list : Buffer.from('another list'), key).toString('hex'));
@@ -79,7 +80,7 @@ const kept = () => JSON.stringify([
   dbRows(data, 'select kind, title, url from box_items order by id'), dbRows(data, "select key, value from settings where key in ('theme', 'palette') order by key"),
 ]);
 /** Ask, and take the one step after it if the release is offered. */
-const ask = async (r) => { release = r; await go(); await reach('current|available|error|manual'); };
+const ask = async (r) => { release = r; await go(); await reach('none|current|available|error|manual'); };
 
 const env = WIN ? {} : { XDG_STATE_HOME: join(data, 'state'), ...(process.env.OLD ? {} : { APPIMAGE: app, APPDIR: join(ROOT, process.env.E2E_BUNDLE || 'target/bundle') }) };
 let h;
@@ -102,7 +103,12 @@ try {
 
   // ---- what is wrong with a release is told, and no file is asked for
   const refused = async (what, r) => { const n = asked.length; await ask(r); const files = asked.slice(n).filter((u) => !u.includes('update.json')); check(what, (await state()) === 'error' && !files.length, `${await said()} ${files}`); };
-  await refused('no release there', { down: true });
+  await ask({ down: 404 });
+  check('no release there: told calmly', (await state()) === 'none' && (await said()) === 'No update is out yet.', await said());
+  await refused('the server has a problem: named so, not the connection', { down: 500 });
+  check('...with its number', (await said()).includes('(500)'), await said());
+  await refused('no connection', { gone: true });
+  check('...is told as that', (await said()).includes('Check your connection'), await said());
   shot(join(OUT, '2-error.png'));
   await refused('a list somebody else signed', { ...good(), signed: false });
   await refused('a list that is not one', { ...good(), raw: '{"version":' });

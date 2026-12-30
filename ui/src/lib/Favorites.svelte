@@ -372,7 +372,6 @@
     {#each { length: cols } as _, i (i)}
       <div class="fav fav--slot" class:is-over={i === 0 && tabOver !== null} aria-hidden="true"></div>
     {/each}
-    <span class="favs__hint">Drop a tab here</span>
   </div>
 {/if}
 
@@ -503,14 +502,12 @@
     box-shadow: inset 0 0 0 1px var(--line);
   }
   .fav--slot { border-radius: var(--r-control); background: var(--well); box-shadow: inset 0 0 0 1px var(--control-line); }
-  /* No favorites: one row of faint slots under a short hint. A carried tab lights them all, and the
+  /* No favorites: one row of faint slots, without words. A carried tab lights them all, and the
      one it would land in the most. */
   /* One row whatever the width (slid away, the sidebar is a few pixels wide). */
   .favs.is-empty { position: relative; grid-auto-rows: 0; grid-template-rows: auto; row-gap: 0; overflow: hidden; }
   .is-empty .fav--slot { opacity: 0.55; box-shadow: none; transition: opacity var(--t-hover) var(--ease-out), background-color var(--t-hover) var(--ease-out); }
   .is-empty.is-ready .fav--slot { opacity: 1; background: var(--moss-tint); }
-  .favs__hint { position: absolute; inset: 0; display: grid; place-items: center; font-size: var(--text-label); color: var(--ink-2); pointer-events: none; }
-  .is-ready .favs__hint { color: var(--moss-ink); }
   .fav--slot.is-over, .is-empty.is-ready .fav--slot.is-over { background: var(--drop-over); box-shadow: inset 0 0 0 1.5px var(--moss); }
   /* The lifted tile follows the pointer: scale, green shadow (DESIGN.md Motion). */
   .ghost {
