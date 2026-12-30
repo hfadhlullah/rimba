@@ -62,14 +62,16 @@ try {
   { const p = await at(row('A')); move(p.x, p.y); await sleep(150); sh('xdotool click 3'); await sleep(500); }
   check('a right click on a row opens its menu', (await sb(`document.querySelectorAll('[role=menuitem]').length`)) > 2);
   shot(join(OUT, 'tab-menu.png'));
-  sh('xdotool key Escape'); await sleep(400);
+  { const s = geometry(named('Rimba sidebar')); await click(s.x + 120, s.y + 470); await sleep(400); }
+  check('a click beside it closes it', (await sb(`document.querySelectorAll('[role=menuitem]').length`)) === 0);
   { const [a, c] = [await at(row('C')), await at(row('A'))]; await slow(a, { x: c.x, y: c.y - 14 }); shot(join(OUT, 'row-drag.png')); sh('xdotool mouseup 1'); await sleep(800); }
   check('a row dragged to the top of the list is first', (await names()) === 'CAB', await names());
   await bridge('settings.open'); await until(() => named('Rimba Settings'), 'Settings', 5000); await sleep(700);
   { const g = geometry(named('Rimba Settings')); await click(g.x + 500, g.y + 300); move(g.x + 500, g.y + 320); await sleep(200);
-    const top = () => cdp('#settings', `Math.max(...[...document.querySelectorAll('*')].map(e => e.scrollTop))`);
-    const before = await top(); for (let i = 0; i < 4; i++) { sh('xdotool click 5'); await sleep(80); } await sleep(600); const after = await top();
-    check('the wheel scrolls Settings', after > before, `${before} -> ${after}`); }
+    // Its first page fits the window: what the page was told counts, down and back up.
+    await cdp('#settings', `window.__wheel = []; addEventListener('wheel', (e) => window.__wheel.push(Math.sign(e.deltaY)), { passive: true }); 1`);
+    sh('xdotool click 5'); await sleep(200); sh('xdotool click 4'); await sleep(500);
+    const w = await cdp('#settings', 'window.__wheel.join()'); check('the wheel reaches Settings, down and up', w === '1,-1', w); }
   await bridge('settings.close'); await sleep(600);
   { const p = page(); move(p.x + 400, p.y + 400); await sleep(200); sh('xdotool click 5'); await sleep(500); }
   check('the wheel scrolls the page', (await cdp(`n=${await active()}`, 'window.__wheel')) > 0);
@@ -83,6 +85,8 @@ try {
   sh('xdotool key ctrl+a'); sh('xdotool type --delay 20 -- "é ñ ü ß €"'); await sleep(400);
   check('Ctrl+A selects, and accented letters replace it', (await bar()) === 'é ñ ü ß €', await bar());
   sh('xdotool key ctrl+a'); console.log(sh('xdotool layout 00020409')); await sleep(500);
+  // Chromium reads the whole new layout at the first key, which eats a dead key.
+  sh('xdotool key x'); await sleep(150); sh('xdotool key BackSpace'); await sleep(150);
   sh('xdotool key apostrophe'); await sleep(60); sh('xdotool key e'); await sleep(100); sh('xdotool key AltGr+n'); await sleep(400);
   check('dead keys and AltGr (US-International): \' then e, AltGr+n', (await bar()) === 'éñ', await bar());
   console.log(sh('xdotool layout 00000409')); await sleep(300);

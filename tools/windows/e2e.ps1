@@ -28,6 +28,9 @@ $size = if ($env:E2E_SIZE) { $env:E2E_SIZE -split 'x' } else { '1440', '900' }
 xdotool resolution $size[0] $size[1]
 xdotool resolution $size[0] $size[1]
 
+# The runner's own windows out of the way.
+(New-Object -ComObject Shell.Application).MinimizeAll()
+
 $failed = @()
 foreach ($check in $args | ForEach-Object { $_ }) {
   $name = [IO.Path]::GetFileNameWithoutExtension($check)

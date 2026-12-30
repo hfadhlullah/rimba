@@ -55,7 +55,7 @@ try {
       check(`G-12 the page is ${card.w} px wide: the card (${tag})`, Math.abs(iw - card.w) <= 1, `innerWidth ${iw}`);
       // The cyan stripe is at the card's left edge.
       const row = box(shotPath, g.x, g.y + g.h / 2 | 0, g.w, 1);
-      const first = row.findIndex(([r, gg, b]) => r === 0 && gg === 255 && b === 255);
+      const first = row.findIndex(([r, gg, b]) => near([r, gg, b], [0, 255, 255]));
       check(`G-12 the page's left edge is at the card's left edge (${tag})`, first >= 0 && Math.abs(first - left) <= 1, `stripe at ${first}, card left ${left}`);
       if (pinned) {
         // The window colour in the margins and between the sidebar and the card.

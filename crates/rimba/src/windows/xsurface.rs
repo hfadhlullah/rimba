@@ -711,9 +711,39 @@ fn children(host: u64) -> Vec<HWND> {
     out
 }
 
-/// Show a page's window above the other pages (the panels are above the whole window).
+/// How long the page shown before stays in front of the next one. A page that was hidden is white
+/// until Chromium has drawn it again: two to four frames.
+const COVER_MS: i64 = 80;
+
+thread_local! {
+    /// The page being shown behind the one it replaces (`show_child`), until `unmap` was told.
+    static COVERED: Cell<u64> = const { Cell::new(0) };
+    /// The pages that go once the next one is drawn, and which `unmap` said so.
+    static LEAVING: RefCell<HashMap<u64, u32>> = RefCell::new(HashMap::new());
+}
+
+/// Show a page's window above the other pages (the panels are above the whole window): behind the
+/// one it replaces first, which `unmap` hides a moment later.
 pub fn show_child(xid: u64) {
-    stack(xid, HWND_TOP, SWP_SHOWWINDOW);
+    LEAVING.with(|l| l.borrow_mut().remove(&xid));
+    let visible = |w: HWND| unsafe { GetWindowLongPtrW(w, GWL_STYLE) } as u32 & WS_VISIBLE != 0;
+    let kind = class(h(xid));
+    let front = (!visible(h(xid)))
+        .then(|| children(id(unsafe { GetParent(h(xid)) })))
+        .and_then(|all| all.into_iter().find(|w| visible(*w) && class(*w) == kind));
+    let Some(front) = front else {
+        return stack(xid, HWND_TOP, SWP_SHOWWINDOW);
+    };
+    stack(xid, front, SWP_SHOWWINDOW);
+    COVERED.with(|c| c.set(xid));
+    crate::bridge::post_ui(|| COVERED.with(|c| c.set(0)));
+}
+
+/// The window's class.
+fn class(w: HWND) -> Vec<u16> {
+    let mut name = [0u16; 64];
+    let n = unsafe { GetClassNameW(w, name.as_mut_ptr(), name.len() as i32) };
+    name[..n.max(0) as usize].to_vec()
 }
 
 /// Any child of `host` that is not a page (`ours`) goes below them all: Chromium makes one to draw
@@ -826,6 +856,19 @@ pub fn map(xid: u64) {
 pub fn unmap(xid: u64) {
     if let Some(win) = win(xid) {
         win.shown.set(false);
+    } else if COVERED.with(Cell::get) != 0 {
+        let turn = LEAVING.with(|l| {
+            let mut l = l.borrow_mut();
+            let turn = l.get(&xid).map_or(0, |t| t.wrapping_add(1));
+            l.insert(xid, turn);
+            turn
+        });
+        return crate::bridge::post_ui_delayed(COVER_MS, move || {
+            if LEAVING.with(|l| l.borrow().get(&xid) == Some(&turn)) {
+                LEAVING.with(|l| l.borrow_mut().remove(&xid));
+                stack(xid, std::ptr::null_mut(), SWP_NOZORDER | SWP_HIDEWINDOW);
+            }
+        });
     }
     stack(xid, std::ptr::null_mut(), SWP_NOZORDER | SWP_HIDEWINDOW);
 }

@@ -270,6 +270,7 @@ static class XDoTool {
       switch (a[k]) {
         case "_NET_WM_NAME": case "WM_NAME": Console.WriteLine("_NET_WM_NAME(UTF8_STRING) = \"" + Name(id) + "\""); break;
         case "_NET_WM_STATE": Console.WriteLine("_NET_WM_STATE(ATOM) = " + State(id)); break;
+        case "WM_STATE": Console.WriteLine(!Child(id) && IsWindowVisible(id) && ExStyle(id) != 0 && Name(id) != "Rimba resize edge" ? "WM_STATE(WM_STATE): window state: Normal" : "WM_STATE:  not found."); break;
         case "_NET_WM_PID": Console.WriteLine("_NET_WM_PID(CARDINAL) = " + Pid(id)); break;
         case "WM_TRANSIENT_FOR": {
           var o = GetWindow(id, 4);
@@ -403,6 +404,7 @@ static class XDoTool {
         }
         // ask the window with the keyboard to use another keyboard layout, e.g. 00020409 (US-International)
         case "layout": { var l = LoadKeyboardLayoutW(next(), 0x81); PostMessageW(RawFocus(), 0x50, IntPtr.Zero, l); Console.WriteLine("layout " + l.ToInt64().ToString("x")); break; }
+        case "clip": Console.WriteLine(System.Windows.Forms.Clipboard.GetText()); break;
         // hold a process still, and let it go on (SIGSTOP and SIGCONT)
         case "suspend": NtSuspendProcess(Process.GetProcessById(int.Parse(next())).Handle); break;
         case "resume": NtResumeProcess(Process.GetProcessById(int.Parse(next())).Handle); break;

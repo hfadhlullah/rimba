@@ -9,7 +9,7 @@
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { panelRect } from './panel-lib.mjs';
-import { sleep, cdp, sh, geometry, click, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, targets, ROOT, TMP } from './lib.mjs';
+import { WIN, sleep, cdp, sh, geometry, click, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, targets, ROOT, TMP } from './lib.mjs';
 
 const PORT = 8151;
 const page = (req, res) => {
@@ -74,8 +74,9 @@ try {
   // ===== G-12 the keyboard stays in the page =====
   check('G-12 the X focus is not in the toast window while it shows', !/toast/i.test(focused()), focused());
   check('G-12 typing continues in the page while the toast shows (3 of 3 keys arrive)', (await typed('A', 3)) === 3);
-  await sleep(1500);
-  check('G-12 ...and again 2 s into it', (await typed('A', 3)) === 3 && !!toastWin());
+  await sleep(WIN ? 0 : 1500); // asking about windows and typing take that long there already
+  const again = await typed('A', 3);
+  check('G-12 ...and again 2 s into it', again === 3 && !!toastWin(), `${again} of 3, ${Date.now() - t0} ms after the command`);
   // 6 s with Undo
   const gone = await goneAfter(8000);
   const total = Date.now() - t0;

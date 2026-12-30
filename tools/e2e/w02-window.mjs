@@ -100,7 +100,7 @@ try {
   await bridge('window.min'); await sleep(1200);
   check('minimised, no panel stays on the screen', info().iconic && !named('Rimba sidebar'), `iconic ${info().iconic}, sidebar ${named('Rimba sidebar') || 'hidden'}`);
   shot(join(OUT, 'minimised.png'));
-  sh(`xdotool restore ${win}`); await sleep(1200);
+  sh(`xdotool restore ${win}`); await sleep(600); sh(`xdotool windowactivate ${win}`); await sleep(600);
   check('back from the taskbar it is where it was', near(info().client, [200, 100, 1000, 640]), `${info().client}`);
   await inPlace('back from the taskbar');
 

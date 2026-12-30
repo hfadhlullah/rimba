@@ -6,7 +6,7 @@
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { existsSync, readFileSync as readFile, rmSync, mkdirSync as mkdir } from 'node:fs';
-import { rustTabs, sidebarTabs, sleep, sh, cdp, startRimba, stopRimba, until, serve, webPages, targets, bridge, check, results, dbRows, logText, makePng, TMP } from './lib.mjs';
+import { WIN, rustTabs, sidebarTabs, sleep, sh, cdp, startRimba, stopRimba, until, serve, webPages, targets, bridge, check, results, dbRows, logText, makePng, TMP } from './lib.mjs';
 
 const PORT = 8991;
 const SHOTS = process.env.SHOTS || '';
@@ -446,6 +446,8 @@ try {
   shot('menu-no-dialog.png');
   const up = await at('#up', 20);
   sh(`xdotool mousemove ${up.x} ${up.y}`); await sleep(150); sh('xdotool click 1'); await sleep(1500);
+  // On Windows the page's file field opens Chromium's own dialog: closed again.
+  if (WIN) { sh('xdotool key Escape'); await sleep(1000); }
   await pageEval('log.clicks = 0');
   const again = await openOn('#blank').then(() => true, () => false);
   if (again) { await key('Escape'); await waitGone(); }

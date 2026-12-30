@@ -11,7 +11,7 @@
 // Usage: node g27-box.mjs     (see run.sh; needs `just build`)
 import { mkdtempSync, readFileSync, existsSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, rustTabs, mainWin, named, boxWin, dbRows, dbExec, seedRows, storeCopy, fakeXdgOpen, screenOfEl, dragBetween, attach, makePng, logText, TMP, results, wmQuit } from './lib.mjs';
+import { WIN, sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, rustTabs, mainWin, named, boxWin, dbRows, dbExec, seedRows, storeCopy, fakeXdgOpen, screenOfEl, dragBetween, attach, makePng, logText, TMP, results, wmQuit } from './lib.mjs';
 
 const PORT = 8163;
 const data = mkdtempSync(join(TMP, 'rimba-g27-'));
@@ -32,7 +32,8 @@ const cols = () => dbRows(data, 'SELECT id, name, position FROM collections ORDE
 const count = (t) => dbRows(data, `SELECT count(*) FROM ${t}`)[0][0];
 const du = (i) => `data:image/png;base64,${readFileSync(join(assets, `seed${i}.png`)).toString('base64')}`;
 const boxDir = join(data, 'rimba/box');
-const xdgCalls = () => (existsSync(xlog) ? readFileSync(xlog, 'utf8').split('\n').filter(Boolean) : []);
+// Windows opens the file's folder instead: Rimba's log says for which file.
+const xdgCalls = () => WIN ? [...logText(h).matchAll(/^\[box\] xdg-open (.*?)\r?$/gm)].map((m) => m[1]) : (existsSync(xlog) ? readFileSync(xlog, 'utf8').split('\n').filter(Boolean) : []);
 let bx, sb, tb;
 const quit = async (h) => { wmQuit(); const t0 = Date.now(); while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200); };
 const key = async (k, wait = 250) => { sh(`xdotool key ${k}`); await sleep(wait); };
@@ -318,6 +319,7 @@ try {
   const fileStored = items().find((r) => r[0] === fileId)[6];
   await clickAt(card(fileId)); await sleep(900);
   check('G-10 a click on a file opens its stored copy with xdg-open', xdgCalls().length === 1 && xdgCalls()[0] === join(boxDir, fileStored), JSON.stringify(xdgCalls()));
+  if (WIN) { await sleep(1500); sh(`xdotool windowactivate ${mainWin()}`); await sleep(500); } // the folder's window is in front
   // a Shelf click on a picture or a file lands in the Box on that card (G-07)
   await leaveBox();
   await sleep(500);

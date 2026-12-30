@@ -17,6 +17,7 @@ function winSh(cmd) {
   const opts = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
   // The X scripts beside this file that the tool answers too, and a screenshot of the desktop.
   cmd = cmd.replace(/^python3 -I \S*?wmclose\.py /, 'xdotool close ').replace(/^python3 -I \S*?menutime\.py /, 'xdotool menutime ');
+  cmd = cmd.replace(/^identify /, 'magick identify ').replace(/^xclip -o -selection clipboard\b/, 'xdotool clip');
   if (/^magick import -window root \S+$/.test(cmd)) return execFile('xdotool', ['shot', cmd.split(' ')[4]], opts).trim();
   const m = /^(xdotool|xprop|xwininfo) ([^|&;`$<>\n']*?)( 2>(&1|\/dev\/null))?( \|\| true)?$/.exec(cmd);
   if (m) {
@@ -31,6 +32,14 @@ function winSh(cmd) {
   // Paths go in with forward slashes: bash takes a backslash for itself.
   const c = cmd.replace(/\b[A-Za-z]:\\[^\s"']*/g, (p) => p.replaceAll('\\', '/'));
   return execSync(c, { ...opts, shell: 'C:\\Program Files\\Git\\bin\\bash.exe' }).trim();
+}
+
+/** Give the keyboard to a panel's window. Windows: with a click on an empty part of it at `x`, `y`
+ * (it has no focus a program from outside could set). */
+export async function focusPanel(id, x, y) {
+  if (!WIN) return void sh(`xdotool windowfocus ${id} 2>&1 || true`);
+  const g = geometry(id);
+  await click(g.x + x, g.y + y);
 }
 
 /** Say what a check leaves out on Windows, and why. True there, so `if (skipWin(...)) ...`. */
@@ -70,6 +79,7 @@ export async function cdp(match, expression) {
 
 /** Main window id: the big window of class "rimba". */
 export function windowId() {
+  if (WIN) return mainWin(); // the resize edges are windows of their own there
   const ids = sh('xdotool search --name .').split('\n').filter(Boolean);
   for (const id of ids) {
     const m = /Geometry: (\d+)x(\d+)/.exec(sh(`xdotool getwindowgeometry ${id}`));
