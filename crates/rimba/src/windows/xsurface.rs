@@ -377,12 +377,22 @@ fn host_radius(win: &Win) -> i32 {
     if square { 0 } else { crate::views::px(8) }
 }
 
+thread_local! {
+    /// The main windows last seen minimised.
+    static MINIMISED: RefCell<std::collections::HashSet<usize>> = RefCell::default();
+}
+
 /// The host moved, changed size, was minimised or came back: its panels go with it, at once. Called
 /// from the main window's procedure; it touches nothing but these windows.
 pub fn follow(host: HWND) {
     if unsafe { IsIconic(host) } != 0 {
+        MINIMISED.with(|m| m.borrow_mut().insert(host as usize));
         return;
     }
+    // Windows shows the panels again only once the main window is done with its new size, which
+    // takes Chromium a while: until then it stood there without its sidebar.
+    let back = unsafe { IsWindowVisible(host) } != 0
+        && MINIMISED.with(|m| m.borrow_mut().remove(&(host as usize)));
     let of_host = |w: &&Rc<Win>| w.embed && w.host.get() == host;
     let wins: Vec<Rc<Win>> = WINS.with(|w| w.borrow().values().filter(of_host).cloned().collect());
     let (x0, y0) = origin(host);
@@ -391,8 +401,10 @@ pub fn follow(host: HWND) {
         for w in &wins {
             let (x, y) = w.at.get();
             let to = (x0 + x, y0 + y);
-            if !all.is_null() && origin(w.hwnd) != to {
-                let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+            let hidden = back && w.shown.get() && IsWindowVisible(w.hwnd) == 0;
+            if !all.is_null() && (hidden || origin(w.hwnd) != to) {
+                let show = if hidden { SWP_SHOWWINDOW } else { 0 };
+                let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | show;
                 let none = std::ptr::null_mut();
                 all = DeferWindowPos(all, w.hwnd, none, to.0, to.1, 0, 0, flags);
             }

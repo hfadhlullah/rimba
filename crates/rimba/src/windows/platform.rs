@@ -27,7 +27,9 @@ use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, GetSystemMetricsForDpi,
     SetProcessDpiAwarenessContext,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_CONTROL, VK_LBUTTON, VK_RBUTTON,
+};
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, RemoveWindowSubclass, SetCurrentProcessExplicitAppUserModelID,
     SetWindowSubclass,
@@ -75,6 +77,13 @@ pub fn start_process() {
 pub fn pointer_position() -> Option<(i32, i32)> {
     let mut p = POINT { x: 0, y: 0 };
     (unsafe { GetCursorPos(&mut p) } != 0).then_some((p.x, p.y))
+}
+
+/// Whether the left or right mouse button is down now.
+pub fn button_held() -> bool {
+    [VK_LBUTTON, VK_RBUTTON]
+        .iter()
+        .any(|b| unsafe { GetAsyncKeyState(*b as i32) } < 0)
 }
 
 /// Whether a Ctrl key is down now.
@@ -314,9 +323,10 @@ unsafe extern "system" fn main_procedure(
             0
         }
         WM_WINDOWPOSCHANGED | WM_SHOWWINDOW | WM_SIZE | WM_DPICHANGED => {
+            // The panels are windows of their own: they go with it at once, before Chromium takes its
+            // time with the new size, and Rimba lays them out again after.
+            crate::xsurface::follow(hwnd);
             let r = next();
-            // The panels are windows of their own: they go with it at once, and Rimba lays them out
-            // again after.
             crate::xsurface::follow(hwnd);
             moved();
             r
