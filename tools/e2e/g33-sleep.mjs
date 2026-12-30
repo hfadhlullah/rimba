@@ -36,7 +36,10 @@ const renderers = (h) => {
   const mine = new Set([h.proc.pid]);
   for (let grew = true; grew;) { grew = false; for (const r of rows) if (!mine.has(r.pid) && mine.has(r.ppid)) { mine.add(r.pid); grew = true; } }
   const zyg = new Set(rows.filter((r) => mine.has(r.pid) && r.args.includes('--type=zygote') && !r.args.includes('--no-zygote-sandbox') && r.ppid === h.proc.pid).map((r) => r.pid));
-  return String(rows.filter((r) => zyg.has(r.ppid)).length);
+  // The sandbox puts a second zygote between the first and the renderers: count all below it.
+  const below = new Set(zyg);
+  for (let grew = true; grew;) { grew = false; for (const r of rows) if (!below.has(r.pid) && below.has(r.ppid)) { below.add(r.pid); grew = true; } }
+  return String(below.size - zyg.size);
 };
 const hits = (n) => srv.log.filter((u) => u.includes(`name=${n}`)).length;
 const visits = (n) => dbRows(data, `select visit_count from history where url like '%name=${n}'`);
