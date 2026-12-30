@@ -26,3 +26,5 @@ Rimba is written in Rust and Svelte, on Chromium. Bugs, ideas and code are all w
 </p>
 
 [Report a bug or share an idea](https://github.com/hfadhlullah/rimba/issues/new)
+
+Rimba is free and open source under the [MIT License](LICENSE).
