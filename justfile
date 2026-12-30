@@ -118,6 +118,11 @@ install-dev: (build "release")
     update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
     echo "installed: $dest (launcher: Rimba (dev))"
 
+# Pack a release build as one file for any Linux: target/dist/Rimba-x86_64.AppImage
+# (README, "One file for any Linux").
+appimage: (build "release")
+    tools/appimage/build.sh
+
 # Run Rimba (X11 through XWayland). Extra args go to the app, e.g. `just run https://example.com`.
 run *args: build
     cd target/bundle && ./rimba --ozone-platform=x11 {{args}}

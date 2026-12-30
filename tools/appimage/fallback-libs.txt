@@ -1,0 +1,37 @@
+# Libraries some desktops do not have: Ubuntu 22.04 packages from Ubuntu's own
+# dated archive, so a URL never changes. AppRun uses one only where the system has none.
+# To update: raise the date, then take the new names and checksums from that day's Packages files.
+# base https://snapshot.ubuntu.com/ubuntu/20261229T000000Z/
+75f3879ab9969a930b5bf4b9229345d57e2ebe310ad8ce58c9d91393d823b236 pool/main/n/nss/libnss3_3.98-0ubuntu0.22.04.5_amd64.deb
+b3c96e4a61675c87f8d9655109346748847d859abc95f20493159d06b5aa30ef pool/main/n/nspr/libnspr4_4.35-0ubuntu0.22.04.1_amd64.deb
+598b522b64a20c9a3ea44fa816b539976c39d41bf2bccd104fed49954638f0f9 pool/main/a/atk1.0/libatk1.0-0_2.36.0-3build1_amd64.deb
+98924a5b376da9c075663ea61721fb0d91a55be3473c4643286491247f229b48 pool/main/a/at-spi2-atk/libatk-bridge2.0-0_2.38.0-3_amd64.deb
+93b243e9d8fb3de9ba78251cf3dec2c6b66836ea7329ae4026981ce8dda62de4 pool/main/a/at-spi2-core/libatspi2.0-0_2.44.0-3_amd64.deb
+a62b3ef0425265cc4bd1dde68de7ba593a7155c59ec5e21cd3ac9344166394ff pool/main/c/cups/libcups2_2.4.1op1-1ubuntu4.24_amd64.deb
+8e37ae1e9b89f0190ab0086159f1847b0bd48aba32eba230944dd66d4d98c0a6 pool/main/a/avahi/libavahi-client3_0.8-5ubuntu5.6_amd64.deb
+409769bf767fa0aa6cb19eff87056181dddb51713f2926d82684919571ca9894 pool/main/a/avahi/libavahi-common3_0.8-5ubuntu5.6_amd64.deb
+65e08f0b5d1e620cc5cc9478cd1035f83ea752a6fae23141afd2d111a8f6c555 pool/main/g/gnutls28/libgnutls30_3.7.3-4ubuntu1.9_amd64.deb
+e6046b05a47c4a0a052b4a186d163a195b274cc7e18884868c0c10c8cac7f89a pool/main/k/krb5/libgssapi-krb5-2_1.19.2-2ubuntu0.13_amd64.deb
+b0839fbdc8ba52b961401d2cdcbbcc428cccd84e28564c4e013af8f3c2ff6c3a pool/main/k/krb5/libkrb5-3_1.19.2-2ubuntu0.13_amd64.deb
+a71527b693defa094b0b8f4e66cfe4885dfe6b42f940883928719ec96a02cb1a pool/main/k/krb5/libk5crypto3_1.19.2-2ubuntu0.13_amd64.deb
+e2b5740c523005c9cc32b5e8721d8b43785aeae1e21cbe9f0c050d078d57f476 pool/main/k/krb5/libkrb5support0_1.19.2-2ubuntu0.13_amd64.deb
+552bc8169451cfdcf174a8da845b13ced0a55777149af5cf47491193161ed791 pool/main/e/e2fsprogs/libcom-err2_1.46.5-2ubuntu1.2_amd64.deb
+940daf78ee0229549b4eabc92ffd79dd038ed96a44e2e912305a23540cf22a0a pool/main/k/keyutils/libkeyutils1_1.6.1-2ubuntu3_amd64.deb
+9d949950970a062a81051a78ec4075b8dba608f063afaa5c8752a612d139a9b5 pool/main/p/p11-kit/libp11-kit0_0.24.0-6ubuntu0.1_amd64.deb
+bc935e1871aa4a75d3f4ff549af32b7316aecfbea2200d85055878767b8398c8 pool/main/libi/libidn2/libidn2-0_2.3.2-2build1_amd64.deb
+988fb59de6a0a313844277e8a6e45d3dc16f5ea75a603a46b16b936426f0ac65 pool/main/libu/libunistring/libunistring2_1.0-1_amd64.deb
+a0903b4fae3ac2548a22d8822382e6d23586e42196d83ff67e82df36cd39fc6c pool/main/libt/libtasn1-6/libtasn1-6_4.18.0-4ubuntu0.2_amd64.deb
+6da09e685e5587f8873f662b007de45f75424fb33d2c4a51837380e683d33c7e pool/main/n/nettle/libnettle8_3.7.3-1build2_amd64.deb
+2402ac51ebc760799b01f3fd4933126c5eb446e5b043832601fb589f5e50c363 pool/main/n/nettle/libhogweed6_3.7.3-1build2_amd64.deb
+d199a77e11701d4d620dd4f62e05740e3072dce893856ea3bbaa6ae9fa19fef1 pool/main/g/gmp/libgmp10_6.2.1+dfsg-3ubuntu1_amd64.deb
+b4f88c91fa6f4c942097be6abfc365fb133c5e147640168cbb7704fd855eac10 pool/main/libf/libffi/libffi8_3.4.2-4_amd64.deb
+1e3d7e7b53149f6fff92e1fbf4203b61301ca4e251b2949a34bf788dd999621f pool/main/libx/libxcomposite/libxcomposite1_0.4.5-1build2_amd64.deb
+a705af86334b9c219e5f50e21e5bc51bfbf8b8189ca88d4fcafff734de81a503 pool/main/libx/libxdamage/libxdamage1_1.1.5-2build2_amd64.deb
+f627555440060edf19801d77d369c99547cf47123fe4e30c5bdb8b664f0b4467 pool/main/libx/libxfixes/libxfixes3_6.0.0-1_amd64.deb
+5fbce1f1ec150c715fd83eeef5626363580218db09cedc8ac888b172476b0c82 pool/main/libx/libxrandr/libxrandr2_1.5.2-1build1_amd64.deb
+ce28aa1271c0c7cfd8e86c73b38a4e9d5267f146679498baa1f8a2b0afaae6ab pool/main/libx/libxrender/libxrender1_0.9.10-1ubuntu0.22.04.1_amd64.deb
+201fc6c6d8fa44d024ba5114731baa76f10753e97f0414012364db8b337a59fb pool/main/libx/libxi/libxi6_1.8-1ubuntu0.2_amd64.deb
+4ea5fa73bc989f5b8cbeecfdb650e142920859837279d0a64891cb80aff9dfc8 pool/main/libx/libxcursor/libxcursor1_1.2.0-2build4_amd64.deb
+8301ed750f1e58952be1147fc8b3f86a0d491d28e49136a6dda0a0bde3f993af pool/main/a/alsa-lib/libasound2_1.2.6.1-1ubuntu1.4_amd64.deb
+a0470edb237d52b71ad41f755c043164abed01423585ed5ea19525b3baaf84f7 pool/main/libx/libxkbcommon/libxkbcommon0_1.4.0-1_amd64.deb
+b8ace115e360edf9e1da646a5a3c8f5fa8f721b9db613081a81634039b7a868e pool/main/o/openssl/libssl3_3.0.2-0ubuntu1.31_amd64.deb
