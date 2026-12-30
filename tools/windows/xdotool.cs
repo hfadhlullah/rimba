@@ -69,6 +69,11 @@ static class XDoTool {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(ref DEVMODE o, uint f);
   [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr w, uint f);
   [DllImport("user32.dll")] static extern bool GetMonitorInfoW(IntPtr m, ref MONITORINFO i);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadKeyboardLayoutW(string id, uint f);
+  [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr w);
+  [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr dc, int x, int y);
+  [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr p);
+  [DllImport("ntdll.dll")] static extern int NtResumeProcess(IntPtr p);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr w, int a, out int v, int n);
 
   static readonly HashSet<uint> Ours = new HashSet<uint>();
@@ -113,12 +118,16 @@ static class XDoTool {
   }
 
   static IntPtr Focus() {
+    var w = RawFocus();
+    // What takes the keyboard for a panel says which.
+    return Class(w) == "RimbaKeys" ? GetWindowLongPtrW(w, -21) : w;
+  }
+
+  static IntPtr RawFocus() {
     uint pid; var fg = GetForegroundWindow();
     uint t = GetWindowThreadProcessId(fg, out pid);
     var i = new GUITHREADINFO(); i.size = Marshal.SizeOf(typeof(GUITHREADINFO));
-    if (t != 0 && GetGUIThreadInfo(t, ref i) && i.focus != IntPtr.Zero)
-      // What takes the keyboard for a panel says which.
-      return Class(i.focus) == "RimbaKeys" ? GetWindowLongPtrW(i.focus, -21) : i.focus;
+    if (t != 0 && GetGUIThreadInfo(t, ref i) && i.focus != IntPtr.Zero) return i.focus;
     return fg;
   }
 
@@ -154,7 +163,7 @@ static class XDoTool {
 
   static readonly Dictionary<string, ushort> Keys = new Dictionary<string, ushort>(StringComparer.OrdinalIgnoreCase) {
     {"ctrl",0x11},{"control",0x11},{"Control_L",0x11},{"Control_R",0xA3},{"shift",0x10},{"Shift_L",0x10},{"Shift_R",0xA1},{"alt",0x12},{"Alt_L",0x12},
-    {"super",0x5B},{"Super_L",0x5B},{"Return",0x0D},{"Enter",0x0D},{"KP_Enter",0x0D},{"Escape",0x1B},{"Tab",9},{"BackSpace",8},{"Delete",0x2E},
+    {"AltGr",0xA5},{"super",0x5B},{"Super_L",0x5B},{"Return",0x0D},{"Enter",0x0D},{"KP_Enter",0x0D},{"Escape",0x1B},{"Tab",9},{"BackSpace",8},{"Delete",0x2E},
     {"Insert",0x2D},{"Home",0x24},{"End",0x23},{"Prior",0x21},{"Page_Up",0x21},{"Next",0x22},{"Page_Down",0x22},{"Left",0x25},{"Up",0x26},{"Right",0x27},
     {"Down",0x28},{"space",0x20},{"comma",0xBC},{"period",0xBE},{"slash",0xBF},{"minus",0xBD},{"equal",0xBB},{"plus",0xBB},{"semicolon",0xBA},
     {"bracketleft",0xDB},{"bracketright",0xDD},{"backslash",0xDC},{"apostrophe",0xDE},{"grave",0xC0},{"Menu",0x5D}
@@ -283,6 +292,8 @@ static class XDoTool {
     Console.WriteLine("  Absolute upper-left Y:  " + r.T);
     Console.WriteLine("  Width: " + (r.R - r.L));
     Console.WriteLine("  Height: " + (r.B - r.T));
+    // 32 is a panel with room for its shadow round it, as on X (panel-lib.mjs).
+    Console.WriteLine("  Depth: " + (Regex.IsMatch(Name(w), "^Rimba (toast|hint|drop zone|flyer)$") ? 32 : 24));
     Console.WriteLine("  Map State: " + (Visible(w) ? "IsViewable" : "IsUnMapped"));
     return 0;
   }
@@ -353,6 +364,48 @@ static class XDoTool {
           break;
         }
         case "mainof": { var w = MainOf(uint.Parse(next())); if (w == IntPtr.Zero) return 1; Console.WriteLine(w.ToInt64()); break; }
+        case "pixelwatch": { // pixelwatch.py: every change of colour of one pixel, with its time in ms
+          int x = int.Parse(next()), y = int.Parse(next()), ms = int.Parse(next());
+          var t = Stopwatch.StartNew(); var dc = GetDC(IntPtr.Zero); uint last = 0xffffffff;
+          while (t.ElapsedMilliseconds < ms) {
+            uint c = GetPixel(dc, x, y);
+            if (c != last) Console.WriteLine(t.Elapsed.TotalMilliseconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " " + ((c & 0xff) << 16 | (c & 0xff00) | (c >> 16 & 0xff)).ToString("x6"));
+            last = c;
+          }
+          break;
+        }
+        case "menutime": { // menutime.py: ms from a right press at x, y to the page menu on screen, or -1
+          next(); int x = int.Parse(next()), y = int.Parse(next());
+          MoveTo(x, y); Thread.Sleep(150);
+          var t = Stopwatch.StartNew(); bool up = false; double ms = -1;
+          Button(3, true);
+          while (t.ElapsedMilliseconds < 2000 && ms < 0) {
+            if (!up && t.ElapsedMilliseconds > 30) { Button(3, false); up = true; }
+            foreach (var w in Tops()) if (IsWindowVisible(w) && Name(w) == "Rimba menu") ms = t.Elapsed.TotalMilliseconds;
+            Thread.Sleep(1);
+          }
+          if (!up) { Thread.Sleep(30); Button(3, false); }
+          Console.WriteLine(ms.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
+          break;
+        }
+        case "filesource": { // a small window at x, y that drags a file out, as Explorer does, for <seconds>
+          string file = next(); int x = int.Parse(next()), y = int.Parse(next()), s = int.Parse(next());
+          var f = new System.Windows.Forms.Form();
+          f.FormBorderStyle = System.Windows.Forms.FormBorderStyle.None; f.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+          f.Bounds = new Rectangle(x, y, 80, 60); f.BackColor = Color.Orange; f.TopMost = true; f.ShowInTaskbar = false;
+          f.MouseDown += delegate {
+            var d = new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.FileDrop, new[] { file });
+            Console.WriteLine("dropped: " + f.DoDragDrop(d, System.Windows.Forms.DragDropEffects.Copy));
+          };
+          var stop = new System.Windows.Forms.Timer(); stop.Interval = s * 1000; stop.Tick += delegate { f.Close(); }; stop.Start();
+          System.Windows.Forms.Application.Run(f);
+          break;
+        }
+        // ask the window with the keyboard to use another keyboard layout, e.g. 00020409 (US-International)
+        case "layout": { var l = LoadKeyboardLayoutW(next(), 0x81); PostMessageW(RawFocus(), 0x50, IntPtr.Zero, l); Console.WriteLine("layout " + l.ToInt64().ToString("x")); break; }
+        // hold a process still, and let it go on (SIGSTOP and SIGCONT)
+        case "suspend": NtSuspendProcess(Process.GetProcessById(int.Parse(next())).Handle); break;
+        case "resume": NtResumeProcess(Process.GetProcessById(int.Parse(next())).Handle); break;
         case "resolution": {
           var m = new DEVMODE(); m.size = (short)Marshal.SizeOf(typeof(DEVMODE)); EnumDisplaySettingsW(null, -1, ref m);
           m.width = int.Parse(next()); m.height = int.Parse(next()); m.fields = 0x180000;
@@ -388,7 +441,7 @@ static class XDoTool {
 
   static void Load() { Ours.Clear(); foreach (var p in Process.GetProcessesByName("rimba")) Ours.Add((uint)p.Id); }
 
-  static int Main(string[] a) {
+  [STAThread] static int Main(string[] a) {
     SetProcessDpiAwarenessContext(new IntPtr(-4));
     Load();
     var o = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)); o.NewLine = "\n"; o.AutoFlush = true; Console.SetOut(o);

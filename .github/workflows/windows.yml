@@ -94,7 +94,7 @@ jobs:
       matrix:
         include:
           - name: windows
-            run: w01-panels.mjs
+            run: w01-panels.mjs w02-window.mjs w04-input.mjs
           - name: tabs
             run: g10-tabs.mjs g11-session.mjs g20-cmdbar.mjs g23-favorites.mjs
           - name: box

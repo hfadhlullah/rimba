@@ -9,7 +9,7 @@
 import { mkdtempSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { join } from 'node:path';
-import { sleep, check, startRimba, stopRimba, until, serve, webPages, sidebarTabs, bridge, dbRows, logText, TMP, wmQuit } from './lib.mjs';
+import { WIN, sleep, check, startRimba, stopRimba, until, serve, webPages, sidebarTabs, bridge, dbRows, logText, TMP, wmQuit } from './lib.mjs';
 
 const DELAY = +(process.env.RIMBA_SLEEP_SECS || 8);
 const srv = serve(8133, { '/slow.html': () => {} }); // never answers: a load that stays in progress
@@ -21,6 +21,7 @@ const loaded = async (n) => (await tab(n))?.loaded;
 // Renderers (forked from the sandboxed zygote, so they keep its `--type=zygote` name) among the
 // descendants of the browser process.
 const renderers = (h) => {
+  if (WIN) return execSync(`powershell -NoProfile -Command "@(Get-CimInstance Win32_Process -Filter 'ParentProcessId=${h.proc.pid}' | Where-Object CommandLine -Match 'type=renderer').Count"`, { encoding: 'utf8' }).trim();
   const rows = execSync('ps -eo pid=,ppid=,args=', { encoding: 'utf8' }).split('\n').filter(Boolean).map((l) => { const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l); return { pid: +m[1], ppid: +m[2], args: m[3] }; });
   const mine = new Set([h.proc.pid]);
   for (let grew = true; grew;) { grew = false; for (const r of rows) if (!mine.has(r.pid) && mine.has(r.ppid)) { mine.add(r.pid); grew = true; } }

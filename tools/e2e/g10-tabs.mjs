@@ -6,9 +6,10 @@
 // finally a window-manager close request quits cleanly with the session saved first.
 // Usage: OUT=<dir> node g10-tabs.mjs     (see run.sh)
 import { execSync, spawn } from 'node:child_process';
-import { sleep, cdp, sh, windowId, geometry, click, move, shot, check, startRimba, stopRimba, logText, until, serve, webPages, sidebarTabs, rustTabs, bridge, titleOf, targets, named } from './lib.mjs';
+import { WIN, sleep, cdp, sh, windowId, geometry, click, move, shot, check, startRimba, stopRimba, logText, until, serve, webPages, sidebarTabs, rustTabs, bridge, titleOf, targets, named } from './lib.mjs';
 
-const out = process.env.OUT || '.';
+const out = process.env.OUT || (WIN && process.env.SHOTS) || '.';
+const [WATCH, ...WATCH_ARGS] = WIN ? ['xdotool', 'pixelwatch'] : ['python3', '-I', './pixelwatch.py'];
 const srv = serve(8130);
 const busy = (n, bg) => `http://localhost:8130/spike3-page.html?name=${n}&bg=${bg}&busy=1`;
 const calm = (n) => `http://localhost:8130/tab-page.html?name=${n}`;
@@ -104,13 +105,13 @@ try {
   const g2 = geometry(windowId());
   const px = g2.x + g2.w - 120, py = g2.y + g2.h - 120;
   // the desktop colour: a pixel outside every window
-  const rootColour = sh(`xdotool getdisplaygeometry`) && (execSync(`python3 -I ./pixelwatch.py 1435 895 30`, { encoding: 'utf8', env: { ...process.env, DISPLAY: process.env.E2E_DISPLAY || ':94' } }).trim().split('\n')[0].split(' ')[1]);
+  const rootColour = sh(`xdotool getdisplaygeometry`) && (execSync(`${[WATCH, ...WATCH_ARGS].join(' ')} 1435 895 30`, { encoding: 'utf8', env: { ...process.env, DISPLAY: process.env.E2E_DISPLAY || ':94' } }).trim().split('\n')[0].split(' ')[1]);
   const bad = [], blips = [], greyMs = [];
   const PAGE = new Set(['0000ff', 'ff0000']);
   let frames = 0;
   for (let i = 0; i < 20; i++) {
     const to = i % 2 === 0 ? 'P2' : 'P1';
-    const p = spawn('python3', ['-I', './pixelwatch.py', String(px), String(py), '700'], { env: { ...process.env, DISPLAY: process.env.E2E_DISPLAY || ':94' } });
+    const p = spawn(WATCH, [...WATCH_ARGS, String(px), String(py), '700'], { env: { ...process.env, DISPLAY: process.env.E2E_DISPLAY || ':94' } });
     let buf = ''; p.stdout.on('data', (d) => (buf += d));
     await sleep(120);
     await bridge('tab.activate', { id: String(await idOf(to)) });

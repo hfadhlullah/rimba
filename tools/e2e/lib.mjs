@@ -15,6 +15,9 @@ export const sh = (cmd) => (WIN ? winSh(cmd) : execSync(cmd, { env: { ...process
  * takes a tenth of a second to start). */
 function winSh(cmd) {
   const opts = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
+  // The X scripts beside this file that the tool answers too, and a screenshot of the desktop.
+  cmd = cmd.replace(/^python3 -I \S*?wmclose\.py /, 'xdotool close ').replace(/^python3 -I \S*?menutime\.py /, 'xdotool menutime ');
+  if (/^magick import -window root \S+$/.test(cmd)) return execFile('xdotool', ['shot', cmd.split(' ')[4]], opts).trim();
   const m = /^(xdotool|xprop|xwininfo) ([^|&;`$<>\n']*?)( 2>(&1|\/dev\/null))?( \|\| true)?$/.exec(cmd);
   if (m) {
     const args = [...m[2].matchAll(/"((?:\\.|[^"\\])*)"|(\S+)/g)].map((a) => a[1]?.replace(/\\(.)/g, '$1') ?? a[2]);

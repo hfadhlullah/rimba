@@ -33,13 +33,15 @@ function look(name, rects) {
 }
 const pct = (v) => `${Math.round(v * 100)}%`;
 /** The panel covers the page where it is, and the page shows in `beside`. */
-async function above(what, title, beside, margin = 0) {
+async function above(what, title, beside, margin = 0, part = [0, 1]) {
   const id = await until(() => named(title), title, 8000).catch(() => '');
   if (!id) return check(what, false, `no window named ${title}`);
   await sleep(500);
   const g = geometry(id);
-  // The toast's window has room for its shadow round it.
-  const r = { x: g.x + margin, y: g.y + margin, w: g.w - 2 * margin, h: g.h - 2 * margin };
+  // The toast's window has room for its shadow round it; `part` is from where to where it is
+  // looked at, in shares of its height (the bar's window is taller than what is drawn, and the
+  // Ctrl+Tab list has pictures of the pages).
+  const r = { x: g.x + margin, y: g.y + margin + g.h * part[0], w: g.w - 2 * margin, h: (g.h - 2 * margin) * (part[1] - part[0]) };
   const b = beside?.(r);
   const [inside, page] = look(what.replace(/\W+/g, '-').toLowerCase(), b ? [r, b] : [r]);
   check(what, inside < 0.03 && (!b || page > 0.98), `page colour in the panel ${pct(inside)}${b ? `, beside it ${pct(page)}` : ''} (${r.w}x${r.h} at ${r.x},${r.y})`);
@@ -63,9 +65,9 @@ try {
   await sidebar('is above the page');
 
   sh('xdotool key ctrl+t');
-  await above('the command bar is above the page', 'Rimba command bar', low);
+  await above('the command bar is above the page', 'Rimba command bar', low, 0, [0, 0.5]);
   sh(`xdotool windowsize ${win} 1000 700`); await sleep(900);
-  await above('the command bar after a resize', 'Rimba command bar', low);
+  await above('the command bar after a resize', 'Rimba command bar', low, 0, [0, 0.5]);
   sh('xdotool key Escape'); await shut('Rimba command bar');
   await sidebar('after a resize');
 
@@ -83,7 +85,7 @@ try {
   await sleep(2500);
   await sidebar('after a tab switch');
   sh('xdotool keydown ctrl key Tab');
-  await above('the Ctrl+Tab list is above the page', 'Rimba switcher', low);
+  await above('the Ctrl+Tab list is above the page', 'Rimba switcher', low, 0, [0.76, 1]);
   sh('xdotool keyup ctrl'); await shut('Rimba switcher');
   colour = COLOUR.A; await sleep(700);
   await sidebar('after Ctrl+Tab');

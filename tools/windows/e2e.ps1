@@ -11,14 +11,15 @@ New-Item -ItemType Directory $out, $bin -Force | Out-Null
 
 # The X tools the checks call, answered for Windows (it goes by the name it is started with).
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /optimize /platform:x64 `
-  /r:System.Drawing.dll "/out:$bin\xdotool.exe" tools\windows\xdotool.cs
+  /r:System.Drawing.dll,System.Windows.Forms.dll "/out:$bin\xdotool.exe" tools\windows\xdotool.cs
 if ($LASTEXITCODE) { throw 'xdotool.cs does not compile' }
 Copy-Item "$bin\xdotool.exe" "$bin\xprop.exe"
 Copy-Item "$bin\xdotool.exe" "$bin\xwininfo.exe"
 # The checks call Python by its Linux name.
 $python = (Get-Command python).Source
-"@`"$python`" %*" | Set-Content "$bin\python3.cmd"
-$env:PYTHON3 = $python
+$python3 = Join-Path (Split-Path $python) 'python3.exe'
+if (-not (Test-Path $python3)) { Copy-Item $python $python3 }
+$env:PATH = "$(Split-Path $python);$env:PATH"
 $env:PATH = "$bin;$env:PATH"
 $env:E2E_TMP = Join-Path $env:RUNNER_TEMP 'e2e'
 New-Item -ItemType Directory $env:E2E_TMP -Force | Out-Null
@@ -28,7 +29,7 @@ xdotool resolution $size[0] $size[1]
 xdotool resolution $size[0] $size[1]
 
 $failed = @()
-foreach ($check in $args) {
+foreach ($check in $args | ForEach-Object { $_ }) {
   $name = [IO.Path]::GetFileNameWithoutExtension($check)
   Write-Host "::group::$check"
   $env:SHOTS = Join-Path $out $name

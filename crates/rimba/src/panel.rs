@@ -855,6 +855,12 @@ fn layout(i: &Rc<Inner>, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32))
     true
 }
 
+/// Whether what the page leaves see-through stays so in the window; else it is drawn over the
+/// window colour. Settings and the Box fill the page card, whose corners are the corner pieces'.
+fn keeps_alpha(i: &Inner) -> bool {
+    i.composited.get() || (xsurface::SMOOTH && !matches!(i.kind, Kind::Settings | Kind::Box))
+}
+
 /// Draw `rects` (window pixels) again from the cached frame.
 fn put_cached(i: &Rc<Inner>, rects: &[(i32, i32, i32, i32)]) {
     let cache = i.cache.borrow();
@@ -864,7 +870,7 @@ fn put_cached(i: &Rc<Inner>, rects: &[(i32, i32, i32, i32)]) {
     let backdrop = crate::views::surface_color() & 0x00ff_ffff;
     xsurface::put(
         i.xid.get(),
-        i.composited.get(),
+        keeps_alpha(i),
         backdrop,
         &cache.0,
         cache.1,
@@ -886,7 +892,7 @@ fn draw_popup(i: &Rc<Inner>) {
     let backdrop = crate::views::surface_color() & 0x00ff_ffff;
     xsurface::put_at(
         xid,
-        i.composited.get(),
+        keeps_alpha(i),
         backdrop,
         &f.0,
         f.1,
@@ -1832,7 +1838,7 @@ wrap_render_handler! {
             };
             // The surface colour: what the overlay windows have always been without a compositor.
             let backdrop = crate::views::surface_color() & 0x00ff_ffff;
-            xsurface::put(i.xid.get(), i.composited.get(), backdrop, frame, width, height, &rects);
+            xsurface::put(i.xid.get(), keeps_alpha(&i), backdrop, frame, width, height, &rects);
             if i.popup.get().is_some() {
                 draw_popup(&i);
             }
@@ -1984,7 +1990,15 @@ fn draw_corners(c: &Corners) {
             }
         }
         let backdrop = c.color & 0x00ff_ffff;
-        xsurface::put(*xid, false, backdrop, &frame, r, r, &[(0, 0, r, r)]);
+        xsurface::put(
+            *xid,
+            xsurface::SMOOTH,
+            backdrop,
+            &frame,
+            r,
+            r,
+            &[(0, 0, r, r)],
+        );
     }
 }
 

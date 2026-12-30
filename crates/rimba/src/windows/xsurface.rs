@@ -604,24 +604,24 @@ pub fn picture(xid: u64, to_w: usize, to_h: usize) -> Option<(Vec<u8>, usize, us
 }
 
 /// Put the `rects` (x, y, w, h) of a premultiplied BGRA frame `fw` x `fh` into the window. What the
-/// frame leaves see-through stays so (`SMOOTH`): there is no colour to blend it over.
+/// frame leaves see-through stays so with `alpha`, else it is drawn over the colour `backdrop`.
 pub fn put(
     xid: u64,
-    composited: bool,
+    alpha: bool,
     backdrop: u32,
     frame: &[u8],
     fw: i32,
     fh: i32,
     rects: &[(i32, i32, i32, i32)],
 ) {
-    put_at(xid, composited, backdrop, frame, fw, fh, rects, (0, 0));
+    put_at(xid, alpha, backdrop, frame, fw, fh, rects, (0, 0));
 }
 
 /// The same with the frame's top left at `at` in the window.
 pub fn put_at(
     xid: u64,
-    _composited: bool,
-    _backdrop: u32,
+    alpha: bool,
+    backdrop: u32,
     frame: &[u8],
     fw: i32,
     fh: i32,
@@ -651,6 +651,9 @@ pub fn put_at(
                 let into = &mut to[(row * w + x0) as usize..(row * w + x1) as usize];
                 for (p, b) in into.iter_mut().zip(line.as_chunks::<4>().0) {
                     *p = u32::from_le_bytes(*b);
+                    if !alpha && b[3] != 255 {
+                        *p = over(*p, backdrop);
+                    }
                 }
             }
             dirty = Some(match dirty {
@@ -662,6 +665,16 @@ pub fn put_at(
     if dirty.is_some() {
         show_frame(&win, dirty);
     }
+}
+
+/// The premultiplied pixel `p` drawn over the colour `under` (0xRRGGBB).
+fn over(p: u32, under: u32) -> u32 {
+    let left = 255 - (p >> 24);
+    let part = |shift: u32| {
+        let (top, bottom) = (p >> shift & 0xff, under >> shift & 0xff);
+        (top + (bottom * left + 127) / 255).min(255) << shift
+    };
+    0xff00_0000 | part(16) | part(8) | part(0)
 }
 
 /// Fill the window with the colour `rgb` (0xRRGGBB).
