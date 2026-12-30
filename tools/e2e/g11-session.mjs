@@ -4,7 +4,7 @@
 // and a newer one is not overwritten.
 import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { sleep, sh, cdp, geometry, windowId, startRimba, stopRimba, logText, until, serve, webPages, sidebarTabs, bridge, check, TMP, ROOT, wmQuit } from './lib.mjs';
 
@@ -63,7 +63,7 @@ try {
 
   // ---- G-06: damaged database
   const d2 = mkdtempSync(join(TMP, 'rimba-g11b-'));
-  execSync(`mkdir -p ${d2}/rimba`);
+  mkdirSync(join(d2, 'rimba'));
   writeFileSync(join(d2, 'rimba/rimba.db'), 'this is not a database, it is a long enough text to look like a damaged file ................................');
   h = startRimba({ data: d2, args: [page('Z')] });
   await until(async () => (await sidebarTabs()).length === 1, 'tab after damaged db', 20000);
@@ -75,7 +75,7 @@ try {
 
   // ---- G-06: a database that opens but whose rows cannot be read (fix round 1, finding 5)
   const d4 = mkdtempSync(join(TMP, 'rimba-g11d-'));
-  execSync(`mkdir -p ${d4}/rimba`);
+  mkdirSync(join(d4, 'rimba'));
   execSync(`python3 -I -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript(open(sys.argv[2]).read()); c.execute(\\"insert into tabs(position,url,title,favicon,active) values(0,'http://localhost:8130/tab-page.html?name=R1','','',1)\\"); c.execute(\\"insert into tabs(position,url,title,favicon,active) values(1,'http://localhost:8130/tab-page.html?name=R2','','','maybe')\\"); c.execute('pragma user_version=1'); c.commit()" ${d4}/rimba/rimba.db ${join(ROOT, 'crates/rimba-store/migrations/0001_tabs.sql')}`);
   h = startRimba({ data: d4, args: [page('X')] });
   await until(async () => (await sidebarTabs()).length >= 1, 'tab after unreadable rows', 20000);
@@ -89,7 +89,7 @@ try {
 
   // ---- G-06: newer schema
   const d3 = mkdtempSync(join(TMP, 'rimba-g11c-'));
-  execSync(`mkdir -p ${d3}/rimba`);
+  mkdirSync(join(d3, 'rimba'));
   execSync(`python3 -I -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('create table tabs(id integer primary key, position integer, url text, title text, favicon text, active integer)'); c.execute(\\"insert into tabs values(1,0,'http://localhost:8130/tab-page.html?name=FUTURE','','',1)\\"); c.execute('pragma user_version=99'); c.commit()" ${d3}/rimba/rimba.db`);
   const sha = () => createHash('sha256').update(readFileSync(join(d3, 'rimba/rimba.db'))).digest('hex');
   const before3 = sha();

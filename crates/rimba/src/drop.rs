@@ -131,6 +131,9 @@ pub const DRAG_SCRIPT: &str = r#"(()=>{
 
 /// A drag with files entered the page (from the desktop): show the zone.
 pub fn drag_external_entered_page() {
+    if !crate::views::OUTSIDE_DRAGS {
+        return;
+    }
     eprintln!("[drop] page drag enter: external files (DOM dragenter)");
     crate::views::set_drop_visible(true);
 }
@@ -142,6 +145,9 @@ thread_local! {
 
 /// A drag started inside the page: show the zone. `link`: the dragged link's address, if any.
 pub fn drag_started_in_page(said: &str) {
+    if !crate::views::OUTSIDE_DRAGS {
+        return;
+    }
     eprintln!("[drop] drag started in page");
     let (link, pic) = said.split_once('\t').unwrap_or((said, ""));
     let pic = if (pic.starts_with("https://") || pic.starts_with("http://")) && pic.len() <= 8192 {
@@ -241,6 +247,9 @@ fn take_files() -> Vec<PathBuf> {
 
 /// A drag entered the page view (a drag from page content or from the desktop).
 pub fn drag_entered_page(data: Option<&DragData>) {
+    if !crate::views::OUTSIDE_DRAGS {
+        return;
+    }
     if let Some(d) = data {
         remember_files(d);
         let link = CefString::from(&d.link_url()).to_string();

@@ -134,7 +134,9 @@ fn dispatch(cmd: &str, query: &str) {
                     .unwrap_or(0)
             };
             let (dx, dy) = crate::panel::page_shift(crate::panel::Kind::Sidebar);
-            views::with_ui(|ui| ui.shelf_slot = Some((n("x") - dx, n("y") - dy, n("w"), n("h"))));
+            let px = views::px;
+            let slot = (px(n("x") - dx), px(n("y") - dy), px(n("w")), px(n("h")));
+            views::with_ui(|ui| ui.shelf_slot = Some(slot));
         }
         // A drag started in the sidebar is on: Esc (which goes to the page's window) cancels it.
         "drag.hold" => {
@@ -148,7 +150,9 @@ fn dispatch(cmd: &str, query: &str) {
                     .unwrap_or(0)
             };
             let (dx, dy) = crate::panel::page_shift(crate::panel::Kind::Sidebar);
-            views::with_ui(|ui| ui.tabs_rect = Some((n("x") - dx, n("y") - dy, n("w"), n("h"))));
+            let px = views::px;
+            let rect = (px(n("x") - dx), px(n("y") - dy), px(n("w")), px(n("h")));
+            views::with_ui(|ui| ui.tabs_rect = Some(rect));
         }
         "ui.dark" => {
             let reduce = param(query, "reduce").as_deref() == Some("1");

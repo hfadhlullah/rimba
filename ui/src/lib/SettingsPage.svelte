@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { on, send } from './bridge';
+  import { on, send, WINDOWS } from './bridge';
   import RimbaMark from './RimbaMark.svelte';
   import type { CollectionInfo, EngineInfo, ExtensionInfo, ImportBrowser } from './messages';
 
@@ -345,7 +345,7 @@
         </dl>
       {:else if section === 'vault'}
         {#if !vaultOn}
-          <p class="set__hint">Rimba Vault is turned off. Turn it on in Extensions; it starts with Rimba.</p>
+          <p class="set__hint">{WINDOWS ? 'Rimba Vault is not in the Windows version yet.' : 'Rimba Vault is turned off. Turn it on in Extensions; it starts with Rimba.'}</p>
         {:else}
           <div class="set__row"><div class="set__l"><span class="set__label">Status</span></div><div class="set__c"><span class="set__num" data-vault-status>{!vault.read ? 'Checking…' : !vault.signedIn ? 'Signed out' : `${vault.locked ? 'Locked' : 'Unlocked'}${vault.email ? ' · ' + vault.email : ''}`}</span></div></div>
           <div class="set__row"><div class="set__l"><span class="set__label">Your passwords</span><span class="set__hint">Sign in, fill, save and look up logins. Also from the key in the address bar.</span></div><div class="set__c"><button class="btn" data-vault-open onclick={() => send('vault.open', { view: 'vault' })}>Open Rimba Vault</button></div></div>
@@ -373,7 +373,7 @@
         {:else}
           <p class="set__hint">No extensions.</p>
         {/each}
-        <p class="set__hint">Turning one on or off takes effect when Rimba starts again. Add your own by putting its unpacked folder in ~/.local/share/rimba/extensions.</p>
+        <p class="set__hint">Turning one on or off takes effect when Rimba starts again. Add your own by putting its unpacked folder in {WINDOWS ? '%LOCALAPPDATA%\\Rimba\\extensions' : '~/.local/share/rimba/extensions'}.</p>
       {:else if section === 'about'}
         <div class="about">
           <RimbaMark size={72} />

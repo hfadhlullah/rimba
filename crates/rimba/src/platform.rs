@@ -1,8 +1,46 @@
 //! X11 helpers for Rimba's windows: the pointer, the X server's view of a window (bounds, shape,
 //! stacking, taskbar state), whether another application is active, and real user input.
-//! X11 and XWayland only.
+//! X11 and XWayland here; Windows has the same functions in `windows/platform.rs`.
 
+#[cfg(target_os = "linux")]
 use cef::*;
+
+#[cfg(windows)]
+#[path = "windows/platform.rs"]
+mod imp;
+#[cfg(windows)]
+pub use imp::*;
+
+/// The system's own event and cursor in CEF's handler signatures, and its window handle.
+#[cfg(target_os = "linux")]
+pub type OsEvent = sys::XEvent;
+#[cfg(target_os = "linux")]
+pub type OsCursor = std::os::raw::c_ulong;
+
+/// A window's number as Rimba keeps it (an X id, or an `HWND`; 0 for none).
+pub trait WindowId {
+    fn xid(&self) -> u64;
+}
+
+#[cfg(target_os = "linux")]
+impl WindowId for Window {
+    fn xid(&self) -> u64 {
+        self.window_handle()
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl WindowId for BrowserHost {
+    fn xid(&self) -> u64 {
+        self.window_handle()
+    }
+}
+
+/// The handle CEF wants for the window `xid`.
+#[cfg(target_os = "linux")]
+pub fn os_window(xid: u64) -> sys::cef_window_handle_t {
+    xid
+}
 
 /// Pointer position on screen (X11 / XWayland), for the hidden sidebar's hover strip: an
 /// overlay view cannot be transparent, so the strip is detected by polling, not by a view.
@@ -26,11 +64,6 @@ pub fn pointer_position() -> Option<(i32, i32)> {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn pointer_position() -> Option<(i32, i32)> {
-    None
-}
-
 /// Whether a Ctrl key is down now.
 #[cfg(target_os = "linux")]
 pub fn ctrl_down() -> bool {
@@ -52,11 +85,6 @@ pub fn ctrl_down() -> bool {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn ctrl_down() -> bool {
-    false
-}
-
 // ---------------------------------------------------------------- the window's X state
 //
 // One X connection of its own, read in a thread: the window's moves, resizes, maps and state
@@ -71,6 +99,8 @@ mod edges {
     use std::os::fd::AsRawFd;
     use std::os::unix::net::UnixStream;
     use std::sync::{Mutex, OnceLock};
+
+    use crate::shape::shape_rects;
     use x11_dl::xlib::{
         ConfigureNotify, Display as XDisplay, MapNotify, PropertyChangeMask, PropertyNotify,
         StructureNotifyMask, UnmapNotify, XEvent, Xlib,
@@ -313,43 +343,6 @@ mod edges {
     /// When re-apply timers were last queued for a window (see `set_shape`).
     static TIMED: Mutex<Vec<(u64, std::time::Instant)>> = Mutex::new(Vec::new());
 
-    /// How far row `dy` (rows from the nearest horizontal edge, 0 = the edge row) of a rounded
-    /// corner of radius `r` is pulled in.
-    pub fn corner_inset(r: i32, dy: i32) -> i32 {
-        let d = (r - dy) as f32 - 0.5;
-        (r as f32 - ((r * r) as f32 - d * d).max(0.0).sqrt()).round() as i32
-    }
-
-    /// Row insets of a rounded rectangle: for each pixel row, how far the left and right edges
-    /// are pulled in. `corners` bits: 1 top-left, 2 top-right, 4 bottom-right, 8 bottom-left.
-    fn row_insets(w: i32, h: i32, r: i32, corners: i32) -> Vec<(i32, i32)> {
-        let r = r.min(w / 2).min(h / 2).max(0);
-        let inset = |dy: i32| corner_inset(r, dy);
-        (0..h)
-            .map(|y| {
-                let (mut l, mut rr) = (0, 0);
-                if y < r {
-                    if corners & 1 != 0 {
-                        l = inset(y);
-                    }
-                    if corners & 2 != 0 {
-                        rr = inset(y);
-                    }
-                }
-                if y >= h - r {
-                    let dy = h - 1 - y;
-                    if corners & 8 != 0 {
-                        l = inset(dy);
-                    }
-                    if corners & 4 != 0 {
-                        rr = inset(dy);
-                    }
-                }
-                (l, rr)
-            })
-            .collect()
-    }
-
     /// Clip a window to a rounded rectangle (XFixes shape region), and to `x >= clip_left` in
     /// window coordinates (a window that is slid partly outside another one). `radius` 0 with
     /// `clip_left` 0 removes the shape. A shape is one bit per pixel: the corners are stepped.
@@ -431,47 +424,6 @@ mod edges {
             return;
         }
         apply_shape(&xlib, xid, key);
-    }
-
-    /// The rectangles of a rounded rectangle clipped to `x >= clip_left`, one per run of rows with
-    /// the same insets (the pieces of an X shape region).
-    pub fn shape_rects(
-        w: i32,
-        h: i32,
-        radius: i32,
-        corners: i32,
-        clip_left: i32,
-    ) -> Vec<x11_dl::xlib::XRectangle> {
-        let rows = row_insets(w, h, radius, corners);
-        let mut rects: Vec<x11_dl::xlib::XRectangle> = Vec::new();
-        let mut y0 = 0usize;
-        while y0 < rows.len() {
-            let mut y1 = y0 + 1;
-            while y1 < rows.len() && rows[y1] == rows[y0] {
-                y1 += 1;
-            }
-            let x0 = rows[y0].0.max(clip_left);
-            let x1 = w - rows[y0].1;
-            if x1 > x0 {
-                rects.push(x11_dl::xlib::XRectangle {
-                    x: x0 as i16,
-                    y: y0 as i16,
-                    width: (x1 - x0) as u16,
-                    height: (y1 - y0) as u16,
-                });
-            }
-            y0 = y1;
-        }
-        if rects.is_empty() {
-            // Nothing of the window is inside the clip: a one pixel shape far outside.
-            rects.push(x11_dl::xlib::XRectangle {
-                x: (w - 1) as i16,
-                y: 0,
-                width: 1,
-                height: 1,
-            });
-        }
-        rects
     }
 
     fn apply_shape(xlib: &Xlib, xid: u64, key: [i32; 5]) {
@@ -900,11 +852,6 @@ pub fn input_epoch() -> u64 {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn input_epoch() -> u64 {
-    0
-}
-
 /// Start the thread that counts real presses. It has its own X connection, sleeps in
 /// `XNextEvent` and wakes only for a press (XInput2 raw events on the root window, which a page
 /// cannot cause).
@@ -978,8 +925,17 @@ pub fn start_input_watch() {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn start_input_watch() {}
+/// How many pixels a unit of Rimba's interface is (`views::px`): on Linux always one, as ever.
+#[cfg(target_os = "linux")]
+pub fn ui_scale() -> f32 {
+    1.0
+}
+
+/// The scale is always one here: it never changes.
+#[cfg(target_os = "linux")]
+pub fn update_scale(_window: &Window) -> bool {
+    false
+}
 
 /// Move and size a window through the X server, if it is not at `r` already.
 #[cfg(target_os = "linux")]
@@ -987,33 +943,21 @@ pub fn place_window(window: &Window, r: &Rect) {
     edges::place(window, r);
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn place_window(_window: &Window, _r: &Rect) {}
-
 /// Clip an overlay window to a rounded rectangle (and to `x >= clip_left`); see `edges::set_shape`.
 #[cfg(target_os = "linux")]
 pub fn set_shape(window: &Window, w: i32, h: i32, radius: i32, corners: i32, clip_left: i32) {
     edges::set_shape(window, w, h, radius, corners, clip_left);
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn set_shape(_window: &Window, _w: i32, _h: i32, _radius: i32, _corners: i32, _clip_left: i32) {
-}
-
-#[cfg(target_os = "linux")]
-pub use edges::corner_inset;
+pub use crate::shape::corner_inset;
 /// The pieces of a rounded rectangle as an X shape region (the off-screen panels use it).
-#[cfg(target_os = "linux")]
-pub use edges::shape_rects;
+pub use crate::shape::shape_rects;
 
 /// Raise an overlay window above every other window of the application.
 #[cfg(target_os = "linux")]
 pub fn raise_window(window: &Window) {
     edges::raise(window);
 }
-
-#[cfg(not(target_os = "linux"))]
-pub fn raise_window(_window: &Window) {}
 
 /// Corner bits for `set_shape`.
 pub const ALL_CORNERS: i32 = 15;
@@ -1024,11 +968,6 @@ pub const RIGHT_CORNERS: i32 = 2 | 4;
 #[cfg(target_os = "linux")]
 pub fn window_bounds(window: &Window) -> Option<Rect> {
     edges::x11_bounds(window)
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn window_bounds(_window: &Window) -> Option<Rect> {
-    None
 }
 
 #[cfg(target_os = "linux")]
@@ -1042,8 +981,32 @@ pub fn set_window_icon(window: &Window) {
     edges::set_icon(window);
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn set_window_icon(_window: &Window) {}
+/// End the process at once, with no clean-up.
+#[cfg(target_os = "linux")]
+pub fn exit_now() -> ! {
+    unsafe { libc::_exit(0) }
+}
+
+/// What opens `path` outside Rimba: the desktop's own opener.
+#[cfg(target_os = "linux")]
+pub fn open_command(path: &std::path::Path) -> std::process::Command {
+    let mut c = std::process::Command::new("xdg-open");
+    c.arg(path);
+    c
+}
+
+/// Move a file to the desktop's trash; false when it stays where it is. May take a while.
+#[cfg(target_os = "linux")]
+pub fn move_to_trash(path: &std::path::Path) -> bool {
+    std::process::Command::new("gio")
+        .args(["trash", "--"])
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
 
 #[cfg(target_os = "linux")]
 pub fn set_skip_taskbar(window: &Window, skip: bool) {
@@ -1054,6 +1017,7 @@ pub fn set_skip_taskbar(window: &Window, skip: bool) {
 /// desktop they belong to. `RIMBA_APP_ID` when set; else the systemd unit the desktop launched
 /// Rimba in (`app-rimba\x2ddev@<id>.service` is `rimba-dev`), when such an entry exists; else
 /// `rimba-dev`. Read at start (`main`), before Chromium moves the process into a unit of its own.
+#[cfg(target_os = "linux")]
 pub fn app_id() -> &'static str {
     static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     ID.get_or_init(|| {
@@ -1071,6 +1035,7 @@ pub fn app_id() -> &'static str {
 
 /// The application id in a systemd app unit (`app[-<launcher>]-<id>[@<random>].service` or
 /// `app[-<launcher>]-<id>[-<random>].scope`), with systemd's `\xNN` escapes undone.
+#[cfg(target_os = "linux")]
 fn unit_app_id(cgroup: &str) -> Option<String> {
     let unit = cgroup.lines().last()?.rsplit('/').next()?;
     let rest = unit.strip_prefix("app-")?;
@@ -1098,6 +1063,7 @@ fn unit_app_id(cgroup: &str) -> Option<String> {
 }
 
 /// Whether `<id>.desktop` is installed in one of the XDG application folders.
+#[cfg(target_os = "linux")]
 fn desktop_entry_exists(id: &str) -> bool {
     let home = std::env::var("XDG_DATA_HOME")
         .ok()
@@ -1128,18 +1094,10 @@ pub fn set_transient_for(window: &Window, parent: &Window) {
     edges::set_transient(window, parent);
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn set_transient_for(_window: &Window, _parent: &Window) {}
-
 /// Whether the window is really mapped on the X server (not only shown as far as CEF knows).
 #[cfg(target_os = "linux")]
 pub fn is_mapped(window: &Window) -> bool {
     edges::is_mapped(window)
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn is_mapped(_window: &Window) -> bool {
-    true
 }
 
 /// Another application's window has the focus.
@@ -1154,11 +1112,6 @@ pub fn stacking() -> Vec<u64> {
     edges::stacking()
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn stacking() -> Vec<u64> {
-    Vec::new()
-}
-
 /// The X id of the active window when it is one of Rimba's (0 otherwise).
 #[cfg(target_os = "linux")]
 pub fn own_active_xid() -> u64 {
@@ -1168,41 +1121,17 @@ pub fn own_active_xid() -> u64 {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn own_active_xid() -> u64 {
-    0
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn foreign_active() -> bool {
-    false
-}
-
 /// One of Rimba's own windows has the focus (nothing activates Rimba unless it is already).
 #[cfg(target_os = "linux")]
 pub fn own_active() -> bool {
     edges::own_active()
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn own_active() -> bool {
-    true
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn forget_window(_xid: u64) {}
-
-#[cfg(not(target_os = "linux"))]
-pub fn set_skip_taskbar(_window: &Window, _skip: bool) {}
-
 /// Follow the window's moves, resizes, maps and state changes (`views::follow_event`).
 #[cfg(target_os = "linux")]
 pub fn watch_window(window: &Window) {
     edges::watch(window)
 }
-
-#[cfg(not(target_os = "linux"))]
-pub fn watch_window(_window: &Window) {}
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {

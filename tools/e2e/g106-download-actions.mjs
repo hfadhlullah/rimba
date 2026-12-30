@@ -3,7 +3,8 @@
 //   OUT=<dir> tools/e2e/run.sh g106-download-actions.mjs     (needs `just build`)
 import { mkdtempSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep, sh, move, cdp, bridge, mainWin, geometry, until, startRimba, stopRimba, serve, check, results, named, TMP, ROOT } from './lib.mjs';
+import { execFileSync } from 'node:child_process';
+import { sleep, sh, move, cdp, bridge, mainWin, geometry, until, startRimba, stopRimba, serve, check, results, named, shot as whole, TMP, ROOT, WIN } from './lib.mjs';
 
 const OUT = process.env.OUT || join(ROOT, 'target/e2e-tmp/shots'); mkdirSync(OUT, { recursive: true });
 const dl = mkdtempSync(join(TMP, 'rimba-dl106-')), data = mkdtempSync(join(TMP, 'rimba-g106-'));
@@ -26,7 +27,7 @@ try {
   await bridge('settings.set', { key: 'theme', value: 'dark' }); await bridge('sidebar.pin', { on: '1' }); await sleep(800);
   const over = async (js) => { const r = JSON.parse(await sb(`JSON.stringify((() => { const r = ${js}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })())`)); move(g.x + r[0] - 3, g.y + r[1]); move(g.x + r[0], g.y + r[1]); await sleep(350); };
   const act = (n, a) => over(`${row(n)}.querySelector('[data-act="download.${a}"]')`);
-  const shot = (n) => sh(`magick import -window root -crop 300x420+${g.x}+${g.y + g.h - 420} +repage ${join(OUT, `dl-${n}.png`)}`);
+  const shot = (n) => (WIN ? whole(join(process.env.SHOTS, `dl-${n}.png`)) : sh(`magick import -window root -crop 300x420+${g.x}+${g.y + g.h - 420} +repage ${join(OUT, `dl-${n}.png`)}`));
   const click = async () => { sh('xdotool click 1'); await sleep(500); };
   for (const p of ['keep.pdf', 'label.pdf', 'slow.bin']) { await bridge('tab.open', { url: `http://localhost:8191/${p}` }); await sleep(900); }
   await until(() => existsSync(join(dl, 'keep.pdf')) && readdirSync(dl).some((f) => f.startsWith('Delivery')) && open === 1, 'the downloads');
@@ -49,10 +50,11 @@ try {
   const fit = await sb(`(() => { const r = ${row(long)}, a = r.querySelector('.dl__acts').getBoundingClientRect(), n = r.querySelector('.dl__name').getBoundingClientRect(); return a.left - n.right; })()`);
   check('the name does not run under the buttons', fit >= 0, String(fit));
   await act(long, 'trash'); shot('trash');
-  check('and Move to trash', (await st(long)) === 'Move to trash');
+  check('and Move to trash', (await st(long)) === (WIN ? 'Move to Recycle Bin' : 'Move to trash'), await st(long));
   await click(); await until(async () => (await st(long)) === null, 'the row to go');
   const bin = join(data, 'Trash/files');
-  check('the file is in the trash, not deleted', !existsSync(join(dl, long)) && existsSync(join(bin, long)), existsSync(bin) ? String(readdirSync(bin)) : 'no trash');
+  const inBin = WIN ? execFileSync('powershell', ['-NoProfile', '-Command', "(New-Object -ComObject Shell.Application).Namespace(10).Items() | ForEach-Object { $_.Path + '|' + $_.Name }"], { encoding: 'utf8' }) : existsSync(bin) ? String(readdirSync(bin)) : '';
+  check('the file is in the trash, not deleted', !existsSync(join(dl, long)) && inBin.includes('Delivery label with a long name'), inBin.trim() || 'not there');
   check('a message says so', named('Rimba toast') !== '');
   check('the other file is untouched', existsSync(join(dl, 'keep.pdf')) && (await st('keep.pdf')) !== null);
   check('the keyboard is still in the popup', (await sb("!!document.activeElement?.closest('.dl-pop')")) === true);

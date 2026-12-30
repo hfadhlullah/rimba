@@ -141,14 +141,15 @@ impl Kind {
 
     /// Corner radius and corners of the panel's rounded rectangle for a `w` x `h` panel.
     fn shape(self, h: i32, flat: bool) -> (i32, i32) {
+        let px = crate::views::px;
         match self {
             Kind::Toast => (h / 2, ALL_CORNERS),
-            Kind::Hint => (16, LEFT_CORNERS),
-            Kind::Flyer => (8, ALL_CORNERS),
-            Kind::Zone | Kind::Cmd | Kind::Switcher => (16, ALL_CORNERS),
+            Kind::Hint => (px(16), LEFT_CORNERS),
+            Kind::Flyer => (px(8), ALL_CORNERS),
+            Kind::Zone | Kind::Cmd | Kind::Switcher => (px(16), ALL_CORNERS),
             // `--r-control`, the tab menu's corners.
-            Kind::Menu => (10, ALL_CORNERS),
-            Kind::Sidebar => (if flat { 0 } else { 16 }, ALL_CORNERS),
+            Kind::Menu => (px(10), ALL_CORNERS),
+            Kind::Sidebar => (if flat { 0 } else { px(16) }, ALL_CORNERS),
             // The page card's corners round it (the corner windows above it).
             Kind::Settings | Kind::Box => (0, ALL_CORNERS),
         }
@@ -244,10 +245,10 @@ struct Inner {
     click: Cell<(u64, i32, i32, i32)>,
     generation: Cell<u32>,
     /// The shape that takes the pointer, to put on the window manager's frame once there is one.
-    input: RefCell<Vec<x11_dl::xlib::XRectangle>>,
+    input: RefCell<Vec<crate::xsurface::XRectangle>>,
     /// What was last sent to the X server and the page, so a panel that only moves (the flyer,
     /// every 8 ms) costs one move request.
-    last_bounding: RefCell<Vec<x11_dl::xlib::XRectangle>>,
+    last_bounding: RefCell<Vec<crate::xsurface::XRectangle>>,
     css: Cell<(bool, i32)>,
     cm: Cell<(bool, Option<Instant>)>,
     /// Flat on the window colour (the pinned sidebar): square, no shadow.
@@ -382,7 +383,7 @@ fn start_browser(kind: Kind) {
     i.creating.set(true);
     i.loaded.set(false);
     let mut client = PanelClient::new(kind);
-    let info = WindowInfo::default().set_as_windowless(0);
+    let info = WindowInfo::default().set_as_windowless(crate::platform::os_window(0));
     let settings = BrowserSettings {
         // Transparent: what the page does not paint is see-through.
         background_color: 0,
@@ -622,9 +623,9 @@ fn composited_now(i: &Rc<Inner>) -> bool {
 
 /// `rects` cut to the box `vis` (x0, y0, x1, y1): what is left of each, none for what is outside.
 fn clip_rects(
-    rects: &[x11_dl::xlib::XRectangle],
+    rects: &[crate::xsurface::XRectangle],
     vis: (i32, i32, i32, i32),
-) -> Vec<x11_dl::xlib::XRectangle> {
+) -> Vec<crate::xsurface::XRectangle> {
     rects
         .iter()
         .filter_map(|r| {
@@ -633,7 +634,7 @@ fn clip_rects(
                 (r.x as i32 + r.width as i32).min(vis.2),
                 (r.y as i32 + r.height as i32).min(vis.3),
             );
-            (x1 > x0 && y1 > y0).then_some(x11_dl::xlib::XRectangle {
+            (x1 > x0 && y1 > y0).then_some(crate::xsurface::XRectangle {
                 x: x0 as i16,
                 y: y0 as i16,
                 width: (x1 - x0) as u16,
@@ -762,18 +763,27 @@ fn layout(i: &Rc<Inner>, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32))
         c if c > 0 && i.kind == Kind::Cmd => c.min(rect.3),
         _ => rect.3,
     };
-    let mut rects = crate::platform::shape_rects(rect.2, drawn_h, radius, corners, 0);
-    for r in rects.iter_mut() {
-        r.x += ml_px as i16;
-        r.y += mt_px as i16;
-    }
-    let mut rects = clip_rects(&rects, vis);
+    let shape = |radius: i32| {
+        let mut rects = crate::platform::shape_rects(rect.2, drawn_h, radius, corners, 0);
+        for r in rects.iter_mut() {
+            r.x += ml_px as i16;
+            r.y += mt_px as i16;
+        }
+        clip_rects(&rects, vis)
+    };
+    let rounded = shape(radius);
+    // With alpha of its own the page draws its smooth corners itself: only the pointer needs them.
+    let mut rects = if xsurface::SMOOTH {
+        shape(0)
+    } else {
+        rounded.clone()
+    };
     let fresh = !i.mapped.get();
     if composited {
         // What takes the pointer: the panel's rounded rectangle only (in the shadow margin the
         // pointer reaches the page behind). What is drawn: the visible part of the window.
         let mut input = if i.kind.takes_pointer() {
-            rects.clone()
+            rounded
         } else {
             Vec::new()
         };
@@ -781,7 +791,7 @@ fn layout(i: &Rc<Inner>, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32))
             *i.input.borrow_mut() = input.clone();
             xsurface::set_shape(xid, false, &mut input);
         }
-        let mut visible = vec![x11_dl::xlib::XRectangle {
+        let mut visible = vec![crate::xsurface::XRectangle {
             x: vis.0 as i16,
             y: vis.1 as i16,
             width: (vis.2 - vis.0).max(1) as u16,
@@ -801,6 +811,8 @@ fn layout(i: &Rc<Inner>, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32))
         xsurface::set_shape(xid, true, &mut rects);
         if !i.kind.takes_pointer() {
             xsurface::set_shape(xid, false, &mut []);
+        } else if xsurface::SMOOTH {
+            xsurface::set_shape(xid, false, &mut rounded.clone());
         }
     }
     // A panel that slides draws what its move uncovered from the frame it already has.
@@ -843,6 +855,12 @@ fn layout(i: &Rc<Inner>, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32))
     true
 }
 
+/// Whether what the page leaves see-through stays so in the window; else it is drawn over the
+/// window colour. Settings and the Box fill the page card, whose corners are the corner pieces'.
+fn keeps_alpha(i: &Inner) -> bool {
+    i.composited.get() || (xsurface::SMOOTH && !matches!(i.kind, Kind::Settings | Kind::Box))
+}
+
 /// Draw `rects` (window pixels) again from the cached frame.
 fn put_cached(i: &Rc<Inner>, rects: &[(i32, i32, i32, i32)]) {
     let cache = i.cache.borrow();
@@ -852,7 +870,7 @@ fn put_cached(i: &Rc<Inner>, rects: &[(i32, i32, i32, i32)]) {
     let backdrop = crate::views::surface_color() & 0x00ff_ffff;
     xsurface::put(
         i.xid.get(),
-        i.composited.get(),
+        keeps_alpha(i),
         backdrop,
         &cache.0,
         cache.1,
@@ -874,7 +892,7 @@ fn draw_popup(i: &Rc<Inner>) {
     let backdrop = crate::views::surface_color() & 0x00ff_ffff;
     xsurface::put_at(
         xid,
-        i.composited.get(),
+        keeps_alpha(i),
         backdrop,
         &f.0,
         f.1,
@@ -1340,6 +1358,8 @@ pub fn x_event(ev: Ev) {
         | Ev::DndLeave { xid }
         | Ev::DndDrop { xid, .. }
         | Ev::Configured { xid, .. } => *xid,
+        #[cfg(windows)]
+        Ev::NativeKey { xid, .. } | Ev::Wheel { xid, .. } | Ev::Compose { xid, .. } => *xid,
         Ev::Restack | Ev::HostRestack | Ev::HostClick { .. } | Ev::Destroyed { .. } => return,
     };
     let Some(i) = by_xid(xid) else { return };
@@ -1474,6 +1494,43 @@ pub fn x_event(ev: Ev) {
             }
             send_key(&host, keycode, state, press, keysym, &text);
         }
+        #[cfg(windows)]
+        Ev::NativeKey { event, .. } => {
+            if i.kind.keys() {
+                host.send_key_event(Some(&event));
+            }
+        }
+        #[cfg(windows)]
+        Ev::Wheel {
+            x,
+            y,
+            dx,
+            dy,
+            state,
+            ..
+        } => host.send_mouse_wheel_event(Some(&at(x, y, state)), dx, dy),
+        #[cfg(windows)]
+        Ev::Compose { text, .. } => match text {
+            Some((text, caret)) => {
+                let units = text.encode_utf16().count() as u32;
+                let line = CompositionUnderline {
+                    range: Range { from: 0, to: units },
+                    color: 0xff00_0000,
+                    ..Default::default()
+                };
+                let none = Range {
+                    from: u32::MAX,
+                    to: u32::MAX,
+                };
+                let caret = Range {
+                    from: caret.min(units),
+                    to: caret.min(units),
+                };
+                let text = CefString::from(text.as_str());
+                host.ime_set_composition(Some(&text), Some(&[line]), Some(&none), Some(&caret));
+            }
+            None => host.ime_cancel_composition(),
+        },
         Ev::DndEnter { src, data, .. } => {
             if std::env::var_os("RIMBA_DEBUG_DND").is_some() {
                 eprintln!("[xdnd] enter {} data {:?}", i.kind.name(), data);
@@ -1781,7 +1838,7 @@ wrap_render_handler! {
             };
             // The surface colour: what the overlay windows have always been without a compositor.
             let backdrop = crate::views::surface_color() & 0x00ff_ffff;
-            xsurface::put(i.xid.get(), i.composited.get(), backdrop, frame, width, height, &rects);
+            xsurface::put(i.xid.get(), keeps_alpha(&i), backdrop, frame, width, height, &rects);
             if i.popup.get().is_some() {
                 draw_popup(&i);
             }
@@ -1840,7 +1897,7 @@ wrap_display_handler! {
         fn on_cursor_change(
             &self,
             _browser: Option<&mut Browser>,
-            _cursor: std::os::raw::c_ulong,
+            _cursor: crate::platform::OsCursor,
             type_: CursorType,
             _info: Option<&CursorInfo>,
         ) -> i32 {
@@ -1910,7 +1967,7 @@ fn outside(r: i32, corner: usize, x: i32, y: i32) -> f32 {
 
 /// Draw the pieces: the window colour outside the arc, mixed with the page's on its edge.
 fn draw_corners(c: &Corners) {
-    let r = crate::views::CARD_RADIUS;
+    let r = crate::views::px(crate::views::CARD_RADIUS);
     for (k, xid) in c.xids.iter().enumerate() {
         if *xid == 0 {
             continue;
@@ -1919,6 +1976,12 @@ fn draw_corners(c: &Corners) {
         for y in 0..r {
             for x in 0..r {
                 let a = outside(r, k, x, y);
+                if xsurface::SMOOTH {
+                    let part = |shift: u32| ((c.color >> shift & 0xff) as f32 * a).round() as u8;
+                    let alpha = (a * 255.0).round() as u8;
+                    frame.extend_from_slice(&[part(0), part(8), part(16), alpha]);
+                    continue;
+                }
                 let mix = |shift: u32| {
                     let (w, p) = (c.color >> shift & 0xff, c.under[k] >> shift & 0xff);
                     (w as f32 * a + p as f32 * (1.0 - a)).round() as u8
@@ -1927,13 +1990,21 @@ fn draw_corners(c: &Corners) {
             }
         }
         let backdrop = c.color & 0x00ff_ffff;
-        xsurface::put(*xid, false, backdrop, &frame, r, r, &[(0, 0, r, r)]);
+        xsurface::put(
+            *xid,
+            xsurface::SMOOTH,
+            backdrop,
+            &frame,
+            r,
+            r,
+            &[(0, 0, r, r)],
+        );
     }
 }
 
 /// The shape of piece `corner`: every pixel the arc cuts, one run per row. The page shows in the
 /// rest.
-fn corner_shape(r: i32, corner: usize) -> Vec<x11_dl::xlib::XRectangle> {
+fn corner_shape(r: i32, corner: usize) -> Vec<crate::xsurface::XRectangle> {
     let mut rects = Vec::new();
     for y in 0..r {
         let n = (0..r).filter(|x| outside(r, corner, *x, y) > 0.0).count() as i32;
@@ -1941,7 +2012,7 @@ fn corner_shape(r: i32, corner: usize) -> Vec<x11_dl::xlib::XRectangle> {
             continue;
         }
         let x0 = if corner == 0 || corner == 3 { 0 } else { r - n };
-        rects.push(x11_dl::xlib::XRectangle {
+        rects.push(crate::xsurface::XRectangle {
             x: x0 as i16,
             y: y as i16,
             width: n as u16,
@@ -1954,7 +2025,7 @@ fn corner_shape(r: i32, corner: usize) -> Vec<x11_dl::xlib::XRectangle> {
 /// The page's colour just inside each corner of the card `rect` of window `parent`.
 fn sample_card(parent: u64, rect: (i32, i32, i32, i32), was: [u32; 4]) -> [u32; 4] {
     let (x, y, w, h) = rect;
-    let i = crate::views::CARD_RADIUS / 2;
+    let i = crate::views::px(crate::views::CARD_RADIUS) / 2;
     let at = [
         (x + i, y + i),
         (x + w - 1 - i, y + i),
@@ -1977,7 +2048,7 @@ pub fn show_corners(screen: (i32, i32, i32, i32), origin: (i32, i32), parent: u6
         return;
     }
     let rect = (screen.0 - origin.0, screen.1 - origin.1, screen.2, screen.3);
-    let r = crate::views::CARD_RADIUS;
+    let r = crate::views::px(crate::views::CARD_RADIUS);
     let restack = CORNERS.with(|c| {
         let mut c = c.borrow_mut();
         if c.xids[0] != 0 && c.parent != parent {
@@ -2043,7 +2114,9 @@ pub fn show_corners(screen: (i32, i32, i32, i32), origin: (i32, i32), parent: u6
     if restack {
         restack_embedded();
     }
-    watch_card_corners();
+    if !xsurface::SMOOTH {
+        watch_card_corners();
+    }
 }
 
 /// While the corners are shown, mix their edges again when the page's colour there changed (it

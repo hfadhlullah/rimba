@@ -16,6 +16,9 @@ mod favorites;
 mod file_chooser;
 mod flyer;
 mod hint;
+#[cfg(windows)]
+#[path = "windows/ime.rs"]
+mod ime;
 mod import;
 mod keymap;
 mod messages;
@@ -24,19 +27,47 @@ mod panel;
 mod platform;
 mod scheme;
 mod settingsview;
+mod shape;
 mod split;
 mod splitview;
+mod surface;
 mod tabs;
 mod toast;
 mod vault_server;
 mod views;
 mod window;
+#[cfg(windows)]
+#[path = "windows/xsurface.rs"]
+mod xsurface;
+#[cfg(not(windows))]
 mod xsurface;
 mod youtube_ads;
 
 use cef::*;
 
 fn main() {
+    run(std::ptr::null_mut());
+}
+
+/// The way in on Windows with Chromium's sandbox: `rimba.exe` is CEF's `bootstrap.exe`, which
+/// sets the sandbox up, loads Rimba as `rimba.dll` and calls this (tools/windows/build.ps1).
+/// Rimba built as a plain `.exe` starts in `main` and has no sandbox.
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+#[allow(non_snake_case)]
+pub extern "C" fn RunWinMain(
+    _instance: sys::HINSTANCE,
+    _command_line: *mut u16,
+    _show: i32,
+    sandbox_info: *mut std::ffi::c_void,
+    _version: *mut std::ffi::c_void,
+) -> i32 {
+    run(sandbox_info.cast());
+    0
+}
+
+/// `sandbox_info` is what CEF's Windows sandbox needs (null without it, and on Linux).
+fn run(sandbox_info: *mut u8) {
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
 
     let args = args::Args::new();
@@ -49,6 +80,9 @@ fn main() {
     // Rimba Vault Local's certificate exists before the engine reads its command line (in
     // `execute_process`): the pin to it is passed only then.
     if is_browser {
+        // Not in the others: a sandboxed renderer may not touch user32.dll.
+        #[cfg(windows)]
+        platform::start_process();
         vault_server::ensure_identity();
         // Which launcher entry started Rimba, read before Chromium moves the process into a
         // systemd unit of its own (see `platform::app_id`).
@@ -56,11 +90,7 @@ fn main() {
         let _ = platform::app_id();
     }
     let mut app = app::RimbaApp::new();
-    let ret = execute_process(
-        Some(args.as_main_args()),
-        Some(&mut app),
-        std::ptr::null_mut(),
-    );
+    let ret = execute_process(Some(args.as_main_args()), Some(&mut app), sandbox_info);
     if !is_browser {
         // Renderer, GPU or utility process: CEF ran it to completion.
         std::process::exit(ret.max(0));
@@ -81,6 +111,9 @@ fn main() {
         // Renderers run in Chromium's sandbox. Without a usable one (no user namespaces and no
         // setuid helper) the engine refuses to start, rather than running pages unprotected.
         no_sandbox: 0,
+        // Beside the data, not CEF's default (a debug.log in the program's folder).
+        #[cfg(windows)]
+        log_file: CefString::from(data_dir.join("cef.log").to_string_lossy().as_ref()),
         root_cache_path: CefString::from(cache.to_string_lossy().as_ref()),
         cache_path: CefString::from(cache.to_string_lossy().as_ref()),
         log_severity: LogSeverity::WARNING,
@@ -97,7 +130,7 @@ fn main() {
         Some(args.as_main_args()),
         Some(&settings),
         Some(&mut app),
-        std::ptr::null_mut(),
+        sandbox_info,
     ) != 1
     {
         eprintln!("rimba: the engine did not start (another Rimba may already be running)");
@@ -115,7 +148,30 @@ fn main() {
 /// The file a quitting Rimba writes its pid to (in the data directory).
 pub const QUITTING: &str = "quitting.pid";
 
+/// Whether process `pid` holds the profile and is still there. Windows has no lock file to read: a
+/// Rimba with that pid is the one that said it is quitting.
+#[cfg(windows)]
+fn holds(pid: u32, _profile: &std::path::Path) -> bool {
+    platform::is_rimba(pid)
+}
+
+#[cfg(target_os = "linux")]
+fn holds(pid: u32, profile: &std::path::Path) -> bool {
+    lock_pid(profile) == Some(pid) && alive(pid)
+}
+
+#[cfg(windows)]
+fn alive(pid: u32) -> bool {
+    platform::is_rimba(pid)
+}
+
+#[cfg(target_os = "linux")]
+fn alive(pid: u32) -> bool {
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
+}
+
 /// The pid holding the profile's lock (`SingletonLock` points to `<host>-<pid>`).
+#[cfg(target_os = "linux")]
 fn lock_pid(profile: &std::path::Path) -> Option<u32> {
     let target = std::fs::read_link(profile.join("SingletonLock")).ok()?;
     target.to_string_lossy().rsplit('-').next()?.parse().ok()
@@ -131,16 +187,15 @@ fn wait_for_quit(data_dir: &std::path::Path, profile: &std::path::Path) {
         .ok()
         .and_then(|s| s.trim().parse().ok());
     let Some(pid) = quitting else { return };
-    let alive = || std::path::Path::new(&format!("/proc/{pid}")).exists();
-    if lock_pid(profile) == Some(pid) && alive() {
+    if holds(pid, profile) {
         eprintln!("[profile] the last Rimba (pid {pid}) is still closing: waiting for it");
         let start = std::time::Instant::now();
-        while alive() && start.elapsed() < std::time::Duration::from_secs(10) {
+        while alive(pid) && start.elapsed() < std::time::Duration::from_secs(10) {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         eprintln!("[profile] waited {} ms", start.elapsed().as_millis());
     }
-    if !alive() {
+    if !alive(pid) {
         let _ = std::fs::remove_file(&marker);
     }
 }
@@ -170,8 +225,25 @@ fn clear_stale_lock(profile: &std::path::Path) {
     }
 }
 
+/// Started from Explorer, Rimba's messages went nowhere: keep them in `rimba.log` in the data
+/// folder (a new one at every start). A caller that chose where they go keeps them.
+#[cfg(windows)]
+fn log_to_file() {
+    use std::os::windows::io::{AsRawHandle, IntoRawHandle};
+    use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
+    if !std::io::stderr().as_raw_handle().is_null() {
+        return;
+    }
+    let dir = app::data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(f) = std::fs::File::create(dir.join("rimba.log")) {
+        unsafe { SetStdHandle(STD_ERROR_HANDLE, f.into_raw_handle()) };
+    }
+}
+
 /// Started from a launcher, Rimba's messages went nowhere: keep them in
 /// `~/.local/state/rimba/rimba.log`.
+#[cfg(unix)]
 fn log_to_file() {
     // Only when they would be lost (a launcher gives /dev/null): a terminal, a pipe or a file
     // the caller chose (the tests' logs) keeps them.

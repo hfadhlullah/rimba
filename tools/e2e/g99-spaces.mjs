@@ -11,7 +11,7 @@
 import { mkdtempSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { sleep, sh, move, click, cdp, bridge, mainWin, geometry, named, until, startRimba, stopRimba, sidebarTabs, check, results, TMP, wmQuit, dbRows } from './lib.mjs';
+import { WIN, skipWin, sleep, sh, move, click, cdp, bridge, mainWin, geometry, named, until, startRimba, stopRimba, sidebarTabs, check, results, TMP, wmQuit, dbRows } from './lib.mjs';
 
 const PORT = +(process.env.G99_PORT || 8499);
 const srv = createServer((q, r) => {
@@ -75,12 +75,14 @@ try {
   const cardX = g.x + 8 + (await sb(`document.querySelector('.side').getBoundingClientRect().width`)) + 8;
   const [r, b] = [g.x + g.w - 9, g.y + g.h - 9];
   const frame = px(g.x + g.w - 5, g.y + 300);
+  // Windows' desktop composition rounds a colour one step up or down.
+  const same = (a, b) => [0, 2, 4].every((i) => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) <= (WIN ? 1 : 0));
   const arc = { 'top left': [cardX, g.y + 8, 1, 1], 'top right': [r, g.y + 8, -1, 1], 'bottom right': [r, b, -1, -1], 'bottom left': [cardX, b, 1, -1] };
   for (const [k, [x, y, dx, dy]] of Object.entries(arc)) {
     const sq = sh(`magick ${png} -crop 10x10+${Math.min(x, x + dx * 9)}+${Math.min(y, y + dy * 9)} +repage -depth 8 txt:-`).match(/#[0-9A-F]{6}/g).map((c) => c.slice(1).toLowerCase());
-    const n = { frame: sq.filter((c) => c === frame).length, page: sq.filter((c) => c === 'ff00ff').length };
+    const n = { frame: sq.filter((c) => same(c, frame)).length, page: sq.filter((c) => same(c, 'ff00ff')).length };
     const mixed = 100 - n.frame - n.page;
-    check(`the page's ${k} corner is round and smooth`, px(x, y) === frame && px(x + dx * 5, y + dy * 5) === 'ff00ff' && n.frame > 8 && n.page > 60 && mixed >= 8, `${n.frame} px frame, ${n.page} page, ${mixed} mixed`);
+    check(`the page's ${k} corner is round and smooth`, same(px(x, y), frame) && same(px(x + dx * 5, y + dy * 5), 'ff00ff') && n.frame > 8 && n.page > 60 && mixed >= 8, `${n.frame} px frame, ${n.page} page, ${mixed} mixed`);
   }
 
   // ---- names
@@ -174,8 +176,16 @@ try {
   await is(names, 'Page C', '...with Personal\'s tabs'); await sleep(400);
   sh('xdotool keydown ctrl keydown shift key Tab'); await sleep(700);
   check('the list comes up again', !!named('Rimba switcher'));
-  sh('xdotool key Escape'); await sleep(300); sh('xdotool keyup shift keyup ctrl'); await sleep(300);
-  await is(spaces, '*Personal,Work', 'Esc leaves it where it was');
+  const leave = async (what) => {
+    if (!skipWin(what, 'Esc with Ctrl held is the Start menu there, with Shift too the Task Manager')) {
+      sh('xdotool key Escape'); await sleep(300); sh('xdotool keyup shift keyup ctrl'); await sleep(300);
+      return is(spaces, '*Personal,Work', what);
+    }
+    sh('xdotool keyup shift keyup ctrl'); await sleep(600);
+    await clickAt(byText('[data-space]', 'Personal')); await sleep(300);
+    await clickAt(row('Page C')); await sleep(400);
+  };
+  await leave('Esc leaves it where it was');
 
   // ---- the cabinet
   const away = async () => { const g = geometry(mainWin()); move(g.x + g.w / 2, g.y + g.h / 2); await sleep(2200); };
@@ -215,8 +225,7 @@ try {
   sh('xdotool keydown ctrl key Tab'); await until(() => named('Rimba switcher'), 'the plain list', 5000).catch(() => {}); await sleep(400); shot('simple');
   const plain = await sw(`(() => { const l = document.querySelector('.sw__list'), r = [...document.querySelectorAll('.sw__row')]; return [r.length, document.querySelectorAll('.sw__pic').length, r[0].offsetHeight, l.scrollHeight - l.clientHeight, document.querySelectorAll('.sw__this').length].join(); })()`);
   check('Simple: rows with no pictures, all in the window, this tab marked', plain === '6,0,40,0,1', plain);
-  sh('xdotool key Escape'); await sleep(200); sh('xdotool keyup ctrl'); await sleep(300);
-  await is(spaces, '*Personal,Work', 'Esc leaves the plain list too');
+  await leave('Esc leaves the plain list too');
 
   // ---- deleting a space
   await rightClick(byText('[data-space]', 'Work')); await clickAt(byText('.menu button', 'Delete space'));

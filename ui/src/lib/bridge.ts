@@ -3,6 +3,9 @@
 
 import type { Events } from './messages';
 
+/** Some of Rimba is not in the Windows version yet, and some has another name there. */
+export const WINDOWS = navigator.userAgent.includes('Windows');
+
 type Handler = (data: any) => void;
 const handlers = new Map<string, Set<Handler>>();
 

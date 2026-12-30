@@ -15,7 +15,24 @@ toolbox run -c rimba-dev just run           # build and start
 toolbox run -c rimba-dev just check         # format, lints, tests, interface check
 ```
 
-The Windows version and the Linux AppImage are built on their own branches, `feat/windows` and `feat/appimage`.
+### Windows
+
+GitHub's `windows` workflow builds and tests Rimba for Windows on each push to `main` and keeps the folder as
+`Rimba-windows-x64`. The Windows side of the window code is in `crates/rimba/src/windows/`.
+
+```sh
+tools\windows\build.ps1                      # on Windows, with MSVC, Rust, Node and Python (see the workflow)
+toolbox run -c rimba-dev just check-windows  # from Linux: type check and lints only
+```
+
+### One file for any Linux
+
+```sh
+toolbox run -c rimba-dev just appimage       # target/dist/Rimba-x86_64.AppImage
+tools/appimage/check.sh fedora               # tests it in a clean container: fedora, arch, ubuntu24, ubuntu22, debian12
+```
+
+It needs `squashfs-tools zstd desktop-file-utils` in the toolbox, and runs on x86-64 systems with glibc 2.35 or newer.
 
 ## Send a change
 

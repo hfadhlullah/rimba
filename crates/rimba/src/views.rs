@@ -15,6 +15,8 @@ use std::sync::{Arc, OnceLock};
 
 use rimba_adblock::Blocker;
 
+use crate::platform::WindowId;
+
 /// How far in from the window's left edge the pointer reveals the hidden sidebar (after the
 /// "Sidebar reveal" delay). 6 px was too hard to hit (user, 2026-11-27).
 pub const HOTSPOT: i32 = 16;
@@ -29,6 +31,32 @@ const TOAST_H: i32 = 48;
 const TOAST_BOTTOM: i32 = 24;
 pub const HINT_W: i32 = 52;
 pub const HINT_H: i32 = 96;
+
+/// Several windows, a tab dragged out of its window and split view: a page moves to another place
+/// among the windows. Not on Windows yet (part 2 of the port): these do nothing there.
+pub const MANY_WINDOWS: bool = cfg!(target_os = "linux");
+/// The Save zone takes what is dragged out of a page or in from another program. Not on Windows
+/// yet (part 2 of the port): the zone stays away for those drags. A tab dragged onto it works.
+pub const OUTSIDE_DRAGS: bool = cfg!(target_os = "linux");
+
+/// `n` units of the interface in pixels: `n` itself, except on a scaled screen on Windows
+/// (`platform::ui_scale`).
+pub fn px(n: i32) -> i32 {
+    scaled(n, crate::platform::ui_scale())
+}
+
+fn scaled(n: i32, scale: f32) -> i32 {
+    if scale == 1.0 {
+        n
+    } else {
+        (n as f32 * scale).round() as i32
+    }
+}
+
+/// `n` pixels in units of the interface, for what a page is told: the other way round.
+pub fn css(n: i32) -> i32 {
+    scaled(n, 1.0 / crate::platform::ui_scale())
+}
 
 /// Gap between a pinned sidebar and the page (DESIGN.md: sidebar + 24px gutter).
 
@@ -196,7 +224,7 @@ pub fn window_by_xid(xid: u64) -> Option<u32> {
         }
         ui.others
             .iter()
-            .find(|w| w.window.as_ref().is_some_and(|x| x.window_handle() == xid))
+            .find(|w| w.window.as_ref().is_some_and(|x| x.xid() == xid))
             .map(|w| w.id)
     })
 }
@@ -474,7 +502,7 @@ fn build_from_lists() -> Blocker {
 // ---------------------------------------------------------------- geometry
 
 pub fn sidebar_width(window_w: i32) -> i32 {
-    (window_w / 5).clamp(240, 320)
+    (window_w / 5).clamp(px(240), px(320))
 }
 
 /// Screen bounds of the window's client area (inside the window manager's frame).
@@ -510,13 +538,13 @@ fn overlays_allowed(ui: &Ui) -> bool {
 /// The tab window is mapped and so is its frame (a desktop switch unmaps it without any
 /// minimised state).
 fn tab_on_screen(w: &Window) -> bool {
-    let h = w.window_handle();
+    let h = w.xid();
     h == 0 || crate::xsurface::viewable(h)
 }
 
 /// The window's X id: the parent of the pages and the embedded panels.
 fn host_xid(ui: &Ui) -> u64 {
-    ui.window.as_ref().map_or(0, |w| w.window_handle())
+    ui.window.as_ref().map_or(0, |w| w.xid())
 }
 
 /// Where the page menu goes: the window's X id (its parent) and the window's bounds, while
@@ -660,11 +688,11 @@ fn show_overlay(w: &Window, active: Option<&Window>) {
 
 /// The drop zone: 120 px wide, 8 px in from the right edge, `min(360 px, 64%)` tall, centred.
 pub fn zone_rect(b: &Rect) -> Rect {
-    let h = DROP_MAX_H.min(b.height * 64 / 100);
+    let h = px(DROP_MAX_H).min(b.height * 64 / 100);
     Rect {
-        x: b.x + b.width - DROP_W - DROP_INSET,
+        x: b.x + b.width - px(DROP_W) - px(DROP_INSET),
         y: b.y + (b.height - h) / 2,
-        width: DROP_W,
+        width: px(DROP_W),
         height: h,
     }
 }
@@ -693,12 +721,13 @@ pub fn card_rect(ui: &Ui) -> Rect {
     if !card_active(ui) {
         return b;
     }
-    let left = CARD_INSET + sidebar_width(b.width) + CARD_INSET;
+    let inset = px(CARD_INSET);
+    let left = inset + sidebar_width(b.width) + inset;
     Rect {
         x: b.x + left,
-        y: b.y + CARD_INSET,
-        width: (b.width - left - CARD_INSET).max(1),
-        height: (b.height - 2 * CARD_INSET).max(1),
+        y: b.y + inset,
+        width: (b.width - left - inset).max(1),
+        height: (b.height - 2 * inset).max(1),
     }
 }
 
@@ -901,12 +930,8 @@ pub fn forget_page_place() {
 /// The corners of the page card follow it (or go away when it is not a card).
 fn sync_corners() {
     let st = with_ui(|ui| {
-        (card_active(ui) && overlays_allowed(ui)).then(|| {
-            (
-                card_rect(ui),
-                ui.window.as_ref().map_or(0, |w| w.window_handle()),
-            )
-        })
+        (card_active(ui) && overlays_allowed(ui))
+            .then(|| (card_rect(ui), ui.window.as_ref().map_or(0, |w| w.xid())))
     });
     match st {
         Some((r, parent)) => {
@@ -1030,11 +1055,12 @@ fn place_sidebar_panel(ui: &Ui) {
         let (pages, area) = shown_pages(ui);
         crate::tabs::thumbs::take(&pages, area);
     }
+    let inset = px(SIDE_INSET);
     let rect = (
-        b.x + SIDE_INSET - hidden_px,
-        b.y + SIDE_INSET,
+        b.x + inset - hidden_px,
+        b.y + inset,
         sw,
-        (b.height - 2 * SIDE_INSET).max(1),
+        (b.height - 2 * inset).max(1),
     );
     let parent = host_xid(ui);
     panel::present(Kind::Sidebar, rect, parent, (b.x, b.y, b.width, b.height));
@@ -1048,8 +1074,8 @@ fn place_sidebar_panel(ui: &Ui) {
 /// a narrow window), as tall as its content up to 60% of the window.
 pub fn cmd_rect(ui: &Ui) -> Rect {
     let b = card_rect(ui);
-    let width = CMD_W.min(b.width - 2 * CMD_MARGIN).max(320);
-    let most = (b.height * 60 / 100).max(CMD_MIN_H);
+    let width = px(CMD_W).min(b.width - 2 * px(CMD_MARGIN)).max(px(320));
+    let most = (b.height * 60 / 100).max(px(CMD_MIN_H));
     // Drawn off-screen, the window keeps its greatest height while it is open and its shape
     // follows the content (`panel`): typing never resizes it, so no frame shows the page or an
     // old frame in a part that was just added.
@@ -1112,8 +1138,9 @@ pub fn show_switcher(width: i32, height: i32) {
     let at =
         with_ui(|ui| overlays_allowed(ui).then(|| (card_rect(ui), host_xid(ui), win_bounds(ui))));
     let Some((c, parent, b)) = at else { return };
-    let w = width.min(c.width - 2 * CMD_MARGIN).max(240);
-    let h = height.min(c.height - 2 * CMD_MARGIN).max(56);
+    let margin = 2 * px(CMD_MARGIN);
+    let w = px(width).min(c.width - margin).max(px(240));
+    let h = px(height).min(c.height - margin).max(px(56));
     crate::panel::show(
         crate::panel::Kind::Switcher,
         (c.x + (c.width - w) / 2, c.y + (c.height - h) / 2, w, h),
@@ -1123,9 +1150,9 @@ pub fn show_switcher(width: i32, height: i32) {
     crate::panel::raise(crate::panel::Kind::Switcher);
 }
 
-/// The width the Ctrl+Tab list may take.
+/// The width the Ctrl+Tab list may take, in units of the interface.
 pub fn switcher_room() -> i32 {
-    with_ui(|ui| card_rect(ui).width - 2 * CMD_MARGIN)
+    with_ui(|ui| css(card_rect(ui).width) - 2 * CMD_MARGIN)
 }
 
 /// Place the command bar now (its content changed height).
@@ -1207,21 +1234,19 @@ pub fn hide_cmd() {
 /// above its bottom.
 fn toast_rect(ui: &Ui) -> Rect {
     let b = card_rect(ui);
-    let width = ui
-        .toast_w
-        .clamp(160, TOAST_MAX_W)
-        .min(b.width - 2 * CMD_MARGIN)
-        .max(160);
+    let width = px(ui.toast_w.clamp(160, TOAST_MAX_W))
+        .min(b.width - 2 * px(CMD_MARGIN))
+        .max(px(160));
     let x = if ui.toast_right {
-        b.x + b.width - width - TOAST_BOTTOM
+        b.x + b.width - width - px(TOAST_BOTTOM)
     } else {
         b.x + (b.width - width) / 2
     };
     Rect {
         x,
-        y: b.y + b.height - TOAST_H - TOAST_BOTTOM,
+        y: b.y + b.height - px(TOAST_H) - px(TOAST_BOTTOM),
         width,
-        height: TOAST_H,
+        height: px(TOAST_H),
     }
 }
 
@@ -1293,7 +1318,7 @@ pub fn show_toast_window() -> bool {
         let Some((r, win, b)) = shown else {
             return false;
         };
-        let parent = win.map_or(0, |w| w.window_handle());
+        let parent = win.map_or(0, |w| w.xid());
         if !crate::panel::show(
             crate::panel::Kind::Toast,
             (r.x, r.y, r.width, r.height),
@@ -1365,12 +1390,12 @@ pub fn hide_toast_window() {
 /// (fixed: it does not follow the pointer).
 fn hint_rect(ui: &Ui) -> Rect {
     let b = card_rect(ui);
-    let top = ((b.height - HINT_H) / 2).max(0);
+    let top = ((b.height - px(HINT_H)) / 2).max(0);
     Rect {
-        x: b.x + b.width - HINT_W,
+        x: b.x + b.width - px(HINT_W),
         y: b.y + top,
-        width: HINT_W,
-        height: HINT_H,
+        width: px(HINT_W),
+        height: px(HINT_H),
     }
 }
 
@@ -1439,7 +1464,7 @@ pub fn show_hint_window() -> bool {
         let Some((r, win, b, newly)) = shown else {
             return false;
         };
-        let parent = win.map_or(0, |w| w.window_handle());
+        let parent = win.map_or(0, |w| w.xid());
         if !crate::panel::show(
             crate::panel::Kind::Hint,
             (r.x, r.y, r.width, r.height),
@@ -1768,7 +1793,7 @@ pub fn layout() {
         if osr(crate::panel::Kind::Zone) {
             let rect = zone_rect(&card_rect(ui));
             if ui.drop_visible && overlays_allowed(ui) {
-                let parent = ui.window.as_ref().map_or(0, |w| w.window_handle());
+                let parent = ui.window.as_ref().map_or(0, |w| w.xid());
                 crate::panel::present(
                     crate::panel::Kind::Zone,
                     (rect.x, rect.y, rect.width, rect.height),
@@ -1807,7 +1832,7 @@ pub fn layout() {
         place_settings(ui);
         crate::bridge::post_ui(raise_flyer);
         let json = crate::messages::to_json(&crate::messages::Layout {
-            sidebar_width: sw,
+            sidebar_width: css(sw),
             pinned: ui.pinned,
             expanded: ui.expanded,
             flat: card_active(ui),
@@ -2077,7 +2102,7 @@ wrap_task! {
             if let (Some((x, y)), Some(b)) = (crate::platform::pointer_position(), bounds) {
                 let in_rows = y >= b.y && y < b.y + b.height;
                 // Another application has the focus (it may cover this window): no reveal.
-                if state == 1 && in_rows && x >= b.x && x < b.x + HOTSPOT && !crate::platform::foreign_active() {
+                if state == 1 && in_rows && x >= b.x && x < b.x + px(HOTSPOT) && !crate::platform::foreign_active() {
                     // "Sidebar reveal" (Settings): the pointer rests at the edge this long first.
                     let since = HOT_SINCE.with(|c| match c.get() {
                         Some(t) => t,
@@ -2096,7 +2121,7 @@ wrap_task! {
                     HOT_SINCE.with(|c| c.set(None));
                     // Open: collapse once the pointer has been outside the panel for ~300 ms.
                     let held = with_ui(|ui| ui.hold);
-                    let inside = held || with_ui(|ui| ui.peeking) || (in_rows && x >= b.x && x < b.x + sw + SIDE_INSET);
+                    let inside = held || with_ui(|ui| ui.peeking) || (in_rows && x >= b.x && x < b.x + sw + px(SIDE_INSET));
                     let n = OUTSIDE_POLLS.with(|c| {
                         c.set(if inside { 0 } else { c.get() + 1 });
                         c.get()
@@ -2297,7 +2322,7 @@ fn sync_window_frame() {
         })
     });
     let Some((w, b, full, min)) = st else { return };
-    let xid = w.window_handle();
+    let xid = w.xid();
     let round = !full && crate::xsurface::composited();
     let r = if round {
         crate::panel::WINDOW_RADIUS
@@ -2329,7 +2354,7 @@ pub fn shown_tab() -> Option<u32> {
 /// passed on to the shown page.
 pub fn set_window(window: &Window) {
     with_ui(|ui| ui.window = Some(window.clone()));
-    let xid = window.window_handle();
+    let xid = window.xid();
     if crate::xsurface::open() {
         crate::xsurface::start_relay(xid);
     }
@@ -2403,7 +2428,7 @@ pub fn attach_overlays() {
         )
     });
     if let Some(p) = parent {
-        crate::panel::set_parent(p.window_handle());
+        crate::panel::set_parent(p.xid());
         for w in overlays.iter().flatten() {
             crate::platform::set_transient_for(w, &p);
             if w.is_visible() == 1 && !crate::platform::is_mapped(w) {
@@ -2608,7 +2633,7 @@ wrap_load_handler! {
         fn on_load_start(&self, _b: Option<&mut Browser>, frame: Option<&mut Frame>, transition: TransitionType) {
             if let Some(f) = frame {
                 if f.is_main() == 1 {
-                    crate::tabs::on_load_start(self.tab, transition.get_raw());
+                    crate::tabs::on_load_start(self.tab, transition.get_raw() as _);
                 }
                 f.execute_java_script(Some(&CefString::from(crate::drop::DRAG_SCRIPT)), None, 0);
                 f.execute_java_script(Some(&CefString::from(crate::tabs::AUDIO_SCRIPT)), None, 0);
@@ -2967,7 +2992,7 @@ wrap_keyboard_handler! {
             &self,
             browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
-            _os_event: Option<&mut sys::XEvent>,
+            _os_event: Option<&mut crate::platform::OsEvent>,
             _is_keyboard_shortcut: Option<&mut i32>,
         ) -> i32 {
             let Some(event) = event else { return 0 };
@@ -3023,7 +3048,7 @@ wrap_keyboard_handler! {
             &self,
             browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
-            _os_event: Option<&mut sys::XEvent>,
+            _os_event: Option<&mut crate::platform::OsEvent>,
             _is_keyboard_shortcut: Option<&mut i32>,
         ) -> i32 {
             let Some(event) = event else { return 0 };
@@ -3288,8 +3313,10 @@ wrap_permission_handler! {
             requested_permissions: u32,
             callback: Option<&mut PermissionPromptCallback>,
         ) -> i32 {
+            // CEF's flags are signed on Windows.
+            let mic: u32 = PermissionRequestTypes::MIC_STREAM.get_raw() as _;
             match callback {
-                Some(cb) if requested_permissions == PermissionRequestTypes::MIC_STREAM.get_raw() => {
+                Some(cb) if requested_permissions == mic => {
                     cb.cont(PermissionRequestResult::ACCEPT);
                     1
                 }
@@ -3346,7 +3373,7 @@ wrap_keyboard_handler! {
             &self,
             _browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
-            _os_event: Option<&mut sys::XEvent>,
+            _os_event: Option<&mut crate::platform::OsEvent>,
             _is_keyboard_shortcut: Option<&mut i32>,
         ) -> i32 {
             let Some(event) = event else { return 0 };
@@ -3376,7 +3403,7 @@ wrap_keyboard_handler! {
             &self,
             _browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
-            _os_event: Option<&mut sys::XEvent>,
+            _os_event: Option<&mut crate::platform::OsEvent>,
             _is_keyboard_shortcut: Option<&mut i32>,
         ) -> i32 {
             let Some(event) = event else { return 0 };
@@ -3418,7 +3445,7 @@ wrap_keyboard_handler! {
             &self,
             _browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
-            _os_event: Option<&mut sys::XEvent>,
+            _os_event: Option<&mut crate::platform::OsEvent>,
             _is_keyboard_shortcut: Option<&mut i32>,
         ) -> i32 {
             let Some(event) = event else { return 0 };
@@ -3527,6 +3554,10 @@ fn resource_type_name(rt: ResourceType) -> &'static str {
         .unwrap_or("OTHER")
 }
 
+/// WS_EX_NOACTIVATE: CEF makes such a child window without giving it the keyboard.
+#[cfg(windows)]
+const NO_ACTIVATE: u32 = 0x0800_0000;
+
 /// Create a tab's page: a Chrome-style browser whose window is a child of Rimba's window (see
 /// `window.rs`). `show` puts it at the card; a background page is made outside the window, so CEF
 /// mapping it as it is made does not cover the shown page, and is hidden once it exists.
@@ -3542,7 +3573,10 @@ pub fn create_page_browser(url: &str, tab: u32, show: bool) -> bool {
     }
     let info = WindowInfo {
         runtime_style: RuntimeStyle::CHROME,
-        ..WindowInfo::default().set_as_child(parent, &r)
+        // A page nobody asked to see does not take the keyboard as it is made.
+        #[cfg(windows)]
+        ex_style: if show { 0 } else { NO_ACTIVATE },
+        ..WindowInfo::default().set_as_child(crate::platform::os_window(parent), &r)
     };
     let mut client = PageClient::new(tab);
     browser_host_create_browser(
@@ -3571,7 +3605,9 @@ pub fn create_hidden_child(url: &str, client: &mut Client) -> bool {
     };
     let info = WindowInfo {
         runtime_style: RuntimeStyle::CHROME,
-        ..WindowInfo::default().set_as_child(parent, &r)
+        #[cfg(windows)]
+        ex_style: NO_ACTIVATE,
+        ..WindowInfo::default().set_as_child(crate::platform::os_window(parent), &r)
     };
     browser_host_create_browser(
         Some(&info),
@@ -3751,6 +3787,8 @@ pub fn follow_event() {
 
 /// Lay out the overlays if the shown tab window changed since the last look.
 pub fn follow_now() {
+    let window = with_ui(|ui| ui.window.clone());
+    let rescaled = window.is_some_and(|w| crate::platform::update_scale(&w));
     let now = with_ui(|ui| {
         let b = win_bounds(ui);
         (
@@ -3763,7 +3801,22 @@ pub fn follow_now() {
         )
     });
     let changed = FOLLOW.with(|f| f.replace(Some(now)) != Some(now));
-    if changed {
+    if changed || rescaled {
         layout();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn interface_units_are_pixels_unless_the_screen_is_scaled() {
+        for n in [-7, 0, 1, 8, 240, 333, 1919] {
+            assert_eq!(super::scaled(n, 1.0), n);
+            #[cfg(target_os = "linux")]
+            assert_eq!((super::px(n), super::css(n)), (n, n));
+        }
+        assert_eq!(super::scaled(8, 1.5), 12);
+        assert_eq!(super::scaled(640, 1.25), 800);
+        assert_eq!(super::scaled(800, 1.0 / 1.25), 640);
     }
 }

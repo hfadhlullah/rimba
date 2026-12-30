@@ -1,11 +1,52 @@
 // Shared helpers for the scripted checks. They drive a running Rimba on an X display with
 // xdotool, and read state through Chrome DevTools (Rimba is started with
 // --remote-debugging-port=9222). Run inside the rimba-dev toolbox.
-import { execSync } from 'node:child_process';
+// On Windows (tools/windows/e2e.ps1, on GitHub's runner) tools/windows/xdotool.cs answers the
+// xdotool, xprop and xwininfo commands.
+import { execSync, execFileSync as execFile } from 'node:child_process';
+
+export const WIN = process.platform === 'win32';
 
 export const DISPLAY = process.env.E2E_DISPLAY || ':99';
 export const PORT = process.env.CDP_PORT || '9222';
-export const sh = (cmd) => execSync(cmd, { env: { ...process.env, DISPLAY }, encoding: 'utf8' }).trim();
+export const sh = (cmd) => (WIN ? winSh(cmd) : execSync(cmd, { env: { ...process.env, DISPLAY }, encoding: 'utf8' }).trim());
+
+/** `sh` on Windows: Git's bash; a plain xdotool, xprop or xwininfo command runs without it (a shell
+ * takes a tenth of a second to start). */
+function winSh(cmd) {
+  const opts = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
+  // The X scripts beside this file that the tool answers too, and a screenshot of the desktop.
+  cmd = cmd.replace(/^python3 -I \S*?wmclose\.py /, 'xdotool close ').replace(/^python3 -I \S*?menutime\.py /, 'xdotool menutime ');
+  cmd = cmd.replace(/^identify /, 'magick identify ').replace(/^xclip -o -selection clipboard\b/, 'xdotool clip');
+  if (/^magick import -window root \S+$/.test(cmd)) return execFile('xdotool', ['shot', cmd.split(' ')[4]], opts).trim();
+  const m = /^(xdotool|xprop|xwininfo) ([^|&;`$<>\n']*?)( 2>(&1|\/dev\/null))?( \|\| true)?$/.exec(cmd);
+  if (m) {
+    const args = [...m[2].matchAll(/"((?:\\.|[^"\\])*)"|(\S+)/g)].map((a) => a[1]?.replace(/\\(.)/g, '$1') ?? a[2]);
+    try {
+      return execFile(m[1], args, opts).trim();
+    } catch (e) {
+      if (m[5]) return (e.stdout || '').trim();
+      throw e;
+    }
+  }
+  // Paths go in with forward slashes: bash takes a backslash for itself.
+  const c = cmd.replace(/\b[A-Za-z]:\\[^\s"']*/g, (p) => p.replaceAll('\\', '/'));
+  return execSync(c, { ...opts, shell: 'C:\\Program Files\\Git\\bin\\bash.exe' }).trim();
+}
+
+/** Give the keyboard to a panel's window. Windows: with a click on an empty part of it at `x`, `y`
+ * (it has no focus a program from outside could set). */
+export async function focusPanel(id, x, y) {
+  if (!WIN) return void sh(`xdotool windowfocus ${id} 2>&1 || true`);
+  const g = geometry(id);
+  await click(g.x + x, g.y + y);
+}
+
+/** Say what a check leaves out on Windows, and why. True there, so `if (skipWin(...)) ...`. */
+export function skipWin(name, why) {
+  if (WIN) console.log(`SKIP ${name} — ${why}`);
+  return WIN;
+}
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function targets() {
@@ -38,6 +79,7 @@ export async function cdp(match, expression) {
 
 /** Main window id: the big window of class "rimba". */
 export function windowId() {
+  if (WIN) return mainWin(); // the resize edges are windows of their own there
   const ids = sh('xdotool search --name .').split('\n').filter(Boolean);
   for (const id of ids) {
     const m = /Geometry: (\d+)x(\d+)/.exec(sh(`xdotool getwindowgeometry ${id}`));
@@ -80,7 +122,7 @@ export async function hoverEdge(wid, y = 400) {
   }
 }
 
-export const shot = (path) => sh(`magick import -window root ${path}`);
+export const shot = (path) => (WIN ? execFile('xdotool', ['shot', path]) : sh(`magick import -window root ${path}`));
 export const results = [];
 export function check(name, ok, detail = '') {
   results.push({ name, ok, detail });
@@ -118,6 +160,8 @@ export const TMP = process.env.E2E_TMP || tmpdir();
 /** Whether this process's cgroup, or one above it, has a memory limit of at most 8 GiB (run.sh's
  * systemd-run scope, E2E_MEM, default 4G). */
 export function memoryCapped() {
+  // GitHub's Windows machine is thrown away after the run; nowhere else on Windows.
+  if (WIN) return process.env.GITHUB_ACTIONS === 'true';
   let path;
   try {
     path = readFileSync('/proc/self/cgroup', 'utf8').split('\n').find((l) => l.startsWith('0::'))?.slice(3);
@@ -136,7 +180,7 @@ export function memoryCapped() {
 /** Start Rimba from target/bundle on the private display, in its own process group. Refuses outside
  * a memory limit: run the check through run.sh (an uncapped test once took the desktop's apps down
  * with it). */
-export function startRimba({ data, args = [], env = {}, extension = false, log } = {}) {
+export function startRimba({ data, args = [], env = {}, extension = false, log, background = false } = {}) {
   if (!memoryCapped()) {
     throw new Error('refusing to start Rimba without a memory limit: run the check through tools/e2e/run.sh (systemd-run scope, E2E_MEM)');
   }
@@ -151,6 +195,15 @@ export function startRimba({ data, args = [], env = {}, extension = false, log }
   // The hover Save hint is off by default; the checks of the hint window turn it on (g51 checks it is off).
   const e = { RIMBA_HOVER_HINT: '1', RIMBA_START_URL: 'https://en.wikipedia.org/wiki/Main_Page', ...process.env, ...env, DISPLAY, XDG_DATA_HOME: data, RIMBA_DEBUG: '1' };
   delete e.WAYLAND_DISPLAY;
+  if (WIN) {
+    const dir = join(ROOT, 'target/Rimba-windows-x64');
+    const proc = spawn(join(dir, 'rimba.exe'), [`--remote-debugging-port=${PORT}`, ...args], {
+      cwd: dir, env: { ...e, RIMBA_DATA_DIR: join(data, 'rimba') }, stdio: ['ignore', fd, fd],
+    });
+    // In front, as when a person starts it.
+    if (!background) spawn('xdotool', ['front', String(proc.pid)], { stdio: 'ignore' });
+    return { proc, data, log };
+  }
   // Chromium keeps its one-instance socket under TMPDIR, and a socket path must stay short (about
   // 100 bytes): from a deep checkout (a kaizen worktree) its temporary files go to /tmp instead.
   // The profile itself stays in `data`.
@@ -166,6 +219,15 @@ export function startRimba({ data, args = [], env = {}, extension = false, log }
 
 /** Stop a Rimba started with startRimba and wait for its group to end. */
 export async function stopRimba(h, signal = 'SIGTERM') {
+  if (WIN) {
+    // No signals: ask its window to close, then end what is left.
+    const id = signal === 'SIGTERM' && h.proc.exitCode === null && sh(`xdotool mainof ${h.proc.pid} || true`);
+    if (id) sh(`xdotool close ${id} || true`);
+    for (let i = 0; id && i < 100 && h.proc.exitCode === null; i++) await sleep(100);
+    try { execFile('taskkill', ['/F', '/T', '/PID', String(h.proc.pid)], { stdio: 'ignore' }); } catch {}
+    await sleep(300);
+    return;
+  }
   try { process.kill(-h.proc.pid, signal); } catch {}
   for (let i = 0; i < 100; i++) {
     try { process.kill(h.proc.pid, 0); } catch { return; }
@@ -371,11 +433,13 @@ export function rootStack() {
 
 /** Quit Rimba the way the title bar's close button does: the window manager's close request. */
 export function wmQuit() {
+  if (WIN) return void sh(`xdotool close ${mainWin()}`);
   sh(`python3 -I ${join(ROOT, 'tools/e2e/wmclose.py')} ${mainWin()}`);
 }
 
 /** Maximise the window, or restore it when it is maximised, through the window manager. */
 export function wmToggleMax() {
+  if (WIN) return void sh(`xdotool zoom ${mainWin()}`);
   const id = mainWin();
   const on = /MAXIMIZED_HORZ/.test(sh(`xprop -id ${id} _NET_WM_STATE`)) ? 0 : 1;
   sh(`python3 -I -c "

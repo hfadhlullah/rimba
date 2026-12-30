@@ -16,6 +16,7 @@
 use cef::*;
 use std::cell::RefCell;
 
+use crate::platform::WindowId;
 use crate::views;
 
 // A Rimba window: `id` 0 is the first, the others are opened by Ctrl+N, a tab torn out or the
@@ -103,6 +104,11 @@ wrap_window_delegate! {
         }
 
         fn on_window_bounds_changed(&self, _window: Option<&mut Window>, _bounds: Option<&Rect>) {
+            // Windows calls this from inside anything that moves the window, perhaps while the
+            // interface's state is borrowed; there `platform::watch_window` has the layout follow.
+            if cfg!(windows) {
+                return;
+            }
             // Only the active window holds the panels and a layout; another lays out when it is.
             if views::active_window() == self.id {
                 views::layout();
@@ -117,19 +123,28 @@ wrap_window_delegate! {
             if std::env::var_os("RIMBA_DEBUG").is_some() {
                 eprintln!("[window] CEF: window {} activation {active}", self.id);
             }
-            if active == 1 {
-                crate::tabs::on_cef_activation(self.id);
-            }
-            views::activation_changed();
-            // The window manager gives the keyboard to the window; the page is a child of it.
-            if active == 1 {
-                crate::tabs::refocus();
+            let id = self.id;
+            let told = move || {
+                if active == 1 {
+                    crate::tabs::on_cef_activation(id);
+                }
+                views::activation_changed();
+                // The window manager gives the keyboard to the window; the page is a child of it.
+                if active == 1 {
+                    crate::tabs::refocus();
+                }
+            };
+            // Later on Windows, for the reason above.
+            if cfg!(windows) {
+                crate::bridge::post_ui(told);
+            } else {
+                told();
             }
         }
 
         fn on_window_destroyed(&self, window: Option<&mut Window>) {
             if let Some(w) = window {
-                crate::platform::forget_window(w.window_handle());
+                crate::platform::forget_window(w.xid());
             }
             crate::tabs::on_window_destroyed(self.id);
         }
@@ -267,7 +282,7 @@ wrap_window_delegate! {
 
         fn on_window_destroyed(&self, window: Option<&mut Window>) {
             if let Some(w) = window {
-                crate::platform::forget_window(w.window_handle());
+                crate::platform::forget_window(w.xid());
             }
             *self.view.borrow_mut() = None;
         }

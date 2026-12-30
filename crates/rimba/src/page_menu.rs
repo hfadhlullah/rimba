@@ -17,6 +17,7 @@ use cef::*;
 
 use crate::messages::{self, Empty, MenuItem, MenuOpen};
 use crate::panel::{self, Kind};
+use crate::platform::WindowId;
 use crate::{box_store, flyer, tabs, views};
 
 // Chromium's command ids (cef_command_ids.h, CEF 156).
@@ -264,7 +265,7 @@ pub fn run(
     .unwrap_or(1.0);
     let page_at = (params.xcoord(), params.ycoord());
     // In split view the click is in one pane's page: its own place, not the first pane's.
-    let (ox, oy) = views::pane_offset(browser.host().map_or(0, |h| h.window_handle()));
+    let (ox, oy) = views::pane_offset(browser.host().map_or(0, |h| h.xid()));
     let at = (
         card.x + ox + (page_at.0 as f32 * scale).round() as i32,
         card.y + oy + (page_at.1 as f32 * scale).round() as i32,
@@ -370,17 +371,18 @@ fn show(seq: u32, size: Option<(i32, i32)>) {
 /// The menu's rectangle for a click at `at` in window bounds `b` (all screen pixels).
 fn place(at: (i32, i32), (w, h): (i32, i32), b: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
     let (bx, by, bw, bh) = b;
-    let (w, h) = (w.min(bw - 2 * EDGE).max(1), h.min(bh - 2 * EDGE).max(1));
-    let mut x = at.0 + 2;
-    if x + w > bx + bw - EDGE {
-        x = at.0 - 2 - w;
+    let (edge, gap) = (views::px(EDGE), views::px(2));
+    let (w, h) = (w.min(bw - 2 * edge).max(1), h.min(bh - 2 * edge).max(1));
+    let mut x = at.0 + gap;
+    if x + w > bx + bw - edge {
+        x = at.0 - gap - w;
     }
-    let mut y = at.1 + 2;
-    if y + h > by + bh - EDGE {
-        y = at.1 - 2 - h;
+    let mut y = at.1 + gap;
+    if y + h > by + bh - edge {
+        y = at.1 - gap - h;
     }
-    let x = x.clamp(bx + EDGE, bx + bw - EDGE - w);
-    let y = y.clamp(by + EDGE, by + bh - EDGE - h);
+    let x = x.clamp(bx + edge, bx + bw - edge - w);
+    let y = y.clamp(by + edge, by + bh - edge - h);
     (x, y, w, h)
 }
 

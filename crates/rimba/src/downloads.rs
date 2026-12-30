@@ -62,9 +62,7 @@ thread_local! {
 
 /// `XDG_DOWNLOAD_DIR` (environment, then `~/.config/user-dirs.dirs`), else `~/Downloads`.
 pub fn download_dir() -> PathBuf {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
+    let home = crate::app::home_dir().unwrap_or_default();
     if let Some(dir) = std::env::var_os("XDG_DOWNLOAD_DIR") {
         return PathBuf::from(dir);
     }
@@ -368,8 +366,7 @@ pub fn seen() {
 
 /// Hand a path to the desktop's opener.
 fn launch(path: &Path) {
-    let _ = std::process::Command::new("xdg-open")
-        .arg(path)
+    let _ = crate::platform::open_command(path)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -412,8 +409,20 @@ fn may_run(path: &Path) -> bool {
     if RISKY.contains(&ext.as_str()) {
         return true;
     }
+    executable(path)
+}
+
+#[cfg(unix)]
+fn executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+}
+
+/// Windows has no such bit; the file is only ever shown in its folder there
+/// (`platform::open_command`).
+#[cfg(not(unix))]
+fn executable(_path: &Path) -> bool {
+    false
 }
 
 fn path_of(id: u32, done_only: bool) -> Option<PathBuf> {
@@ -501,21 +510,19 @@ pub fn trash(id: u32) {
         .unwrap_or_default();
     // On a thread: a slow disk must not hold the interface.
     std::thread::spawn(move || {
-        let ok = std::process::Command::new("gio")
-            .args(["trash", "--"])
-            .arg(&path)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
+        let ok = crate::platform::move_to_trash(&path);
         crate::bridge::post_ui(move || {
+            let bin = if cfg!(windows) {
+                "Recycle Bin"
+            } else {
+                "trash"
+            };
             eprintln!("[download] trash {}: {ok}", path.display());
             if ok {
                 forget(id);
-                crate::toast::show(&format!("Moved {name} to the trash"), None);
+                crate::toast::show(&format!("Moved {name} to the {bin}"), None);
             } else {
-                crate::toast::show(&format!("Could not move {name} to the trash"), None);
+                crate::toast::show(&format!("Could not move {name} to the {bin}"), None);
             }
         });
     });
@@ -591,11 +598,14 @@ mod tests {
             std::fs::write(&p, b"x").unwrap();
             assert_eq!(may_run(&p), risky, "{name}");
         }
-        use std::os::unix::fs::PermissionsExt;
-        let p = dir.join("tool");
-        std::fs::write(&p, b"x").unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(may_run(&p));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.join("tool");
+            std::fs::write(&p, b"x").unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(may_run(&p));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
