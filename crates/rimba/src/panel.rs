@@ -168,8 +168,12 @@ impl Kind {
     /// Not managed by the window manager: it cannot move, resize, frame or restack the panel, so
     /// the panel is always exactly where Rimba puts it (the sidebar sticks to its window; the
     /// flyer is above everything; a drag started in a page finds only such windows as targets).
+    /// The toast and the link hint too: as managed windows transient for Rimba's window they
+    /// stuck KDE's dock (a click minimised Rimba, it came straight back and the dock could no
+    /// longer minimise or restore it), as the window's corner pieces did. Both hide when another
+    /// application is active (`views::activation_changed`).
     fn unmanaged(self) -> bool {
-        matches!(self, Kind::Flyer | Kind::Zone)
+        matches!(self, Kind::Flyer | Kind::Zone | Kind::Toast | Kind::Hint)
     }
 
     /// A child window of the tab window it belongs to (`xsurface::Spec::embed`): it can never be
