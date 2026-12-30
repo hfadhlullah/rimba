@@ -1,0 +1,56 @@
+#!/bin/sh
+# Rimba's AppImage entry point.
+here=$(dirname "$(readlink -f "$0")")
+app=$here/usr/lib/rimba
+. "$app/libs.sh"
+
+# Say it where it is seen: a launcher throws stderr away.
+fail() {
+  printf 'Rimba cannot start.\n\n%s\n' "$1" >&2
+  if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    if command -v kdialog >/dev/null; then kdialog --title Rimba --error "$1"
+    elif command -v zenity >/dev/null; then zenity --error --no-markup --title=Rimba --text="$1"
+    elif command -v xmessage >/dev/null; then xmessage -center "$1"
+    elif command -v notify-send >/dev/null; then notify-send -u critical "Rimba cannot start" "$1"
+    fi >/dev/null 2>&1
+  fi
+  exit 1
+}
+
+setting() { v=; [ -r "$1" ] && read -r v <"$1"; [ "$v" = "$2" ]; }
+
+# Chromium's sandbox needs unprivileged user namespaces (its other way, a setuid helper, cannot
+# work from an AppImage). Where the system forbids them the engine would stop with a bare "No usable
+# sandbox!"; say what to do instead. Rimba never turns the sandbox off by itself.
+file=${APPIMAGE:-$app/rimba}
+if setting /proc/sys/kernel/apparmor_restrict_unprivileged_userns 1 && setting /proc/self/attr/current unconfined; then
+  fail "This system (Ubuntu 23.10 or newer, or one like it) lets only programs with an AppArmor profile build a sandbox, and Rimba does not run without its sandbox.
+
+Allow it once, in a terminal:
+
+sudo tee /etc/apparmor.d/rimba <<'END'
+abi <abi/4.0>,
+include <tunables/global>
+profile rimba \"$file\" flags=(unconfined) {
+  userns,
+}
+END
+sudo apparmor_parser -r /etc/apparmor.d/rimba
+
+Then start Rimba again. If you move the file, change its path in the profile."
+elif setting /proc/sys/user/max_user_namespaces 0 || setting /proc/sys/kernel/unprivileged_userns_clone 0; then
+  fail "User namespaces are switched off on this system (sysctl user.max_user_namespaces or kernel.unprivileged_userns_clone), and Rimba needs them for its sandbox. It does not run without one."
+fi
+
+use_fallback_libs "$app/fallback" "$app/rimba"
+[ -z "$MISSING" ] || fail "These system libraries are missing:$MISSING"
+
+# The launcher entry the windows belong to. A launcher that started Rimba in a systemd unit named
+# after its own entry (AppImageLauncher, Gear Lever) is recognised by Rimba itself.
+if [ -z "${RIMBA_APP_ID:-}" ]; then
+  unit=
+  while read -r line; do unit=${line##*/}; done </proc/self/cgroup
+  case $unit in app-*[Rr]imba*) ;; *) export RIMBA_APP_ID=Rimba ;; esac
+fi
+
+exec "$app/rimba" --ozone-platform=x11 "$@"
