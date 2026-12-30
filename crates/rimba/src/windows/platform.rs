@@ -8,14 +8,19 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use cef::*;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_TIMEOUT, WPARAM,
+};
 use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
-use windows_sys::Win32::System::Threading::{ExitProcess, GetCurrentProcessId};
+use windows_sys::Win32::System::Threading::{
+    ExitProcess, GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject,
+};
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
@@ -159,6 +164,27 @@ pub fn screen_pixels(x: i32, y: i32) -> (i32, i32) {
     (p.x, p.y)
 }
 
+/// Whether process `pid` is a running Rimba.
+pub fn is_rimba(pid: u32) -> bool {
+    unsafe {
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+        let process = OpenProcess(access, 0, pid);
+        if process.is_null() {
+            return false;
+        }
+        let mut name = [0u16; 1024];
+        let mut len = name.len() as u32;
+        let named = QueryFullProcessImageNameW(process, 0, name.as_mut_ptr(), &mut len) != 0
+            && String::from_utf16_lossy(&name[..len as usize])
+                .to_lowercase()
+                .ends_with("rimba.exe");
+        // An ended process stays nameable while anybody holds it; waiting tells.
+        let running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+        CloseHandle(process);
+        named && running
+    }
+}
+
 /// End the process at once, with no clean-up.
 pub fn exit_now() -> ! {
     unsafe { ExitProcess(0) }
@@ -190,12 +216,13 @@ pub fn watch_window(window: &Window) {
         SetWindowLongPtrW(w, GWL_STYLE, style | wanted as isize);
         // Windows 10 refuses this one and stays square.
         let round = DWMWCP_ROUND;
-        DwmSetWindowAttribute(
+        let refused = DwmSetWindowAttribute(
             w,
             DWMWA_WINDOW_CORNER_PREFERENCE as u32,
             (&raw const round).cast(),
             size_of_val(&round) as u32,
         );
+        crate::xsurface::set_round(refused == 0);
         SetWindowPos(
             w,
             std::ptr::null_mut(),
@@ -252,6 +279,9 @@ unsafe extern "system" fn main_procedure(
         }
         WM_WINDOWPOSCHANGED | WM_SHOWWINDOW | WM_SIZE | WM_DPICHANGED => {
             let r = next();
+            // The panels are windows of their own: they go with it at once, and Rimba lays them out
+            // again after.
+            crate::xsurface::follow(hwnd);
             moved();
             r
         }

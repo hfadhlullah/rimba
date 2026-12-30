@@ -116,7 +116,9 @@ static class XDoTool {
     uint pid; var fg = GetForegroundWindow();
     uint t = GetWindowThreadProcessId(fg, out pid);
     var i = new GUITHREADINFO(); i.size = Marshal.SizeOf(typeof(GUITHREADINFO));
-    if (t != 0 && GetGUIThreadInfo(t, ref i) && i.focus != IntPtr.Zero) return i.focus;
+    if (t != 0 && GetGUIThreadInfo(t, ref i) && i.focus != IntPtr.Zero)
+      // What takes the keyboard for a panel says which.
+      return Class(i.focus) == "RimbaKeys" ? GetWindowLongPtrW(i.focus, -21) : i.focus;
     return fg;
   }
 

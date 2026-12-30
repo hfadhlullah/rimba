@@ -2,9 +2,15 @@
 //! corners, the resize edges) and what it does to the pages' child windows.
 //!
 //! A panel is a layered window: it has a picture of its own, blended by Windows over what is
-//! behind it, so it shows above a page whatever Chromium draws that page with. The panels inside
-//! Rimba's window are its children; the toast, the hint, the Save zone and the flyer are windows
-//! it owns, which Windows keeps above it and hides with it.
+//! behind it, so it shows above a page whatever Chromium draws that page with. Each is a window
+//! of its own that Rimba's window owns: Windows keeps it above the window and hides it with it.
+//! (As a child of the window it would be simpler, but Windows shows no layered child in a window
+//! like Chromium's.) The panels inside Rimba's window ("embedded") are placed in its coordinates,
+//! move with it (`follow`) and are cut to it here, as a child would be.
+//!
+//! A panel never becomes the active window: Alt+F4, Alt+Tab and Windows' own window keys would act
+//! on it instead of Rimba's window. What takes the keyboard for it is a tiny child of Rimba's
+//! window (`key_procedure`).
 //!
 //! The window procedures here never call the panels or the views. Windows calls a procedure from
 //! inside `SetWindowPos`, `ShowWindow` or `SetFocus`, so possibly while Rimba's interface state
@@ -22,7 +28,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use cef::{KeyEvent, KeyEventType};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
+    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, ClientToScreen,
     CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC,
     HALFTONE, HBITMAP, HDC, ReleaseDC, SRCCOPY, ScreenToClient, SelectObject, SetStretchBltMode,
     StretchBlt,
@@ -118,8 +124,15 @@ impl Drop for Bitmap {
 /// A window of Rimba's own.
 struct Win {
     hwnd: HWND,
+    /// The window it belongs to, and whether it is placed in and cut to that one.
+    host: Cell<HWND>,
     embed: bool,
-    keys: bool,
+    /// Where it is in the host, and the part of it (left, top, right, bottom) inside the host.
+    at: Cell<(i32, i32)>,
+    part: Cell<(i32, i32, i32, i32)>,
+    shown: Cell<bool>,
+    /// The child of the host that takes the keyboard for it, if it takes the keyboard.
+    keys: HWND,
     /// The way a press on it resizes the main window, for a resize edge (`wm_move_resize`).
     edge: Option<i32>,
     size: Cell<(i32, i32)>,
@@ -141,6 +154,9 @@ thread_local! {
     static WINS: RefCell<HashMap<u64, Rc<Win>>> = RefCell::new(HashMap::new());
     /// The resize edges of the main window, and that window.
     static EDGES: RefCell<(u64, Vec<u64>)> = const { RefCell::new((0, Vec::new())) };
+    /// Windows rounds the main window's corners (Windows 11): a panel that reaches them is cut
+    /// the same way.
+    static ROUND: Cell<bool> = const { Cell::new(false) };
 }
 
 fn h(xid: u64) -> HWND {
@@ -171,6 +187,8 @@ fn send(ev: Ev) {
 }
 
 const CLASS: &str = "RimbaPanel";
+/// The windows that take the keyboard for the panels. The panel is in the window's user data.
+const KEYS_CLASS: &str = "RimbaKeys";
 
 /// The module this code is in (`rimba.dll`).
 fn module() -> *mut std::ffi::c_void {
@@ -191,15 +209,18 @@ fn module() -> *mut std::ffi::c_void {
 pub fn open() -> bool {
     static MADE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *MADE.get_or_init(|| {
-        let name = wide(CLASS);
-        let class = WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(procedure),
-            hInstance: module(),
-            lpszClassName: name.as_ptr(),
-            ..unsafe { std::mem::zeroed() }
+        let register = |name: &str, procedure: WNDPROC| {
+            let name = wide(name);
+            let class = WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: procedure,
+                hInstance: module(),
+                lpszClassName: name.as_ptr(),
+                ..unsafe { std::mem::zeroed() }
+            };
+            unsafe { RegisterClassExW(&class) != 0 }
         };
-        let ok = unsafe { RegisterClassExW(&class) } != 0;
+        let ok = register(CLASS, Some(procedure)) && register(KEYS_CLASS, Some(key_procedure));
         if !ok {
             eprintln!("[panel] Windows refused the panels' window class");
         }
@@ -220,29 +241,20 @@ pub fn create(spec: &Spec) -> Option<u64> {
 }
 
 fn make(spec: &Spec, edge: Option<i32>) -> Option<u64> {
-    let (style, ex) = if spec.embed {
-        (
-            WS_CHILD | WS_CLIPSIBLINGS,
-            WS_EX_LAYERED | WS_EX_NOPARENTNOTIFY,
-        )
-    } else {
-        (
-            WS_POPUP,
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-        )
-    };
+    let host = h(spec.parent);
+    let (x0, y0) = if spec.embed { origin(host) } else { (0, 0) };
     let (class, title) = (wide(CLASS), wide(spec.title));
     let hwnd = unsafe {
         CreateWindowExW(
-            ex,
+            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class.as_ptr(),
             title.as_ptr(),
-            style,
-            spec.x,
-            spec.y,
+            WS_POPUP,
+            x0 + spec.x,
+            y0 + spec.y,
             spec.w.max(1),
             spec.h.max(1),
-            h(spec.parent),
+            host,
             std::ptr::null_mut(),
             module(),
             std::ptr::null(),
@@ -255,10 +267,19 @@ fn make(spec: &Spec, edge: Option<i32>) -> Option<u64> {
         );
         return None;
     }
+    let keys = if spec.keys {
+        make_keys(host, hwnd)
+    } else {
+        std::ptr::null_mut()
+    };
     let made = Rc::new(Win {
         hwnd,
+        host: Cell::new(host),
         embed: spec.embed,
-        keys: spec.keys,
+        at: Cell::new((spec.x, spec.y)),
+        part: Cell::new((0, 0, 0, 0)),
+        shown: Cell::new(false),
+        keys,
         edge,
         size: Cell::new((0, 0)),
         frame: RefCell::new(Vec::new()),
@@ -273,6 +294,117 @@ fn make(spec: &Spec, edge: Option<i32>) -> Option<u64> {
     WINS.with(|w| w.borrow_mut().insert(id(hwnd), made.clone()));
     resize(&made, spec.w.max(1), spec.h.max(1));
     Some(id(hwnd))
+}
+
+/// The window in `host` that takes the keyboard for `panel`: nothing to see, and under the pages.
+fn make_keys(host: HWND, panel: HWND) -> HWND {
+    let class = wide(KEYS_CLASS);
+    unsafe {
+        let keys = CreateWindowExW(
+            WS_EX_NOPARENTNOTIFY,
+            class.as_ptr(),
+            std::ptr::null(),
+            WS_CHILD | WS_VISIBLE,
+            0,
+            0,
+            1,
+            1,
+            host,
+            std::ptr::null_mut(),
+            module(),
+            std::ptr::null(),
+        );
+        SetWindowLongPtrW(keys, GWLP_USERDATA, panel as isize);
+        stack(id(keys), HWND_BOTTOM, 0);
+        keys
+    }
+}
+
+/// The panel a `KEYS_CLASS` window takes the keyboard for.
+fn panel_of(keys: HWND) -> Option<Rc<Win>> {
+    win(unsafe { GetWindowLongPtrW(keys, GWLP_USERDATA) } as usize as u64)
+        .filter(|w| w.keys == keys)
+}
+
+/// Where a window's client area starts on screen.
+fn origin(host: HWND) -> (i32, i32) {
+    let mut p = POINT { x: 0, y: 0 };
+    unsafe { ClientToScreen(host, &mut p) };
+    (p.x, p.y)
+}
+
+fn client_size(host: HWND) -> (i32, i32) {
+    let mut r = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    unsafe { GetClientRect(host, &mut r) };
+    (r.right, r.bottom)
+}
+
+/// The part of the window inside its host may have changed: show that part only.
+fn cut(win: &Win) {
+    let (w, h) = win.size.get();
+    let part = if win.embed {
+        let ((x, y), (hw, hh)) = (win.at.get(), client_size(win.host.get()));
+        ((-x).max(0), (-y).max(0), (hw - x).min(w), (hh - y).min(h))
+    } else {
+        (0, 0, w, h)
+    };
+    if win.part.replace(part) != part {
+        show_frame(win, None);
+    }
+}
+
+/// The main window rounds its corners now (`platform::watch_window`).
+pub fn set_round(on: bool) {
+    ROUND.with(|r| r.set(on));
+}
+
+/// The radius of the host's corners as Windows draws them: none maximised, snapped or fullscreen.
+fn host_radius(win: &Win) -> i32 {
+    let host = win.host.get();
+    let (w, h) = client_size(host);
+    let square = !win.embed
+        || !ROUND.with(|r| r.get())
+        || unsafe { IsZoomed(host) != 0 || IsWindowArranged(host) != 0 }
+        || unsafe { (w, h) == (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    if square { 0 } else { crate::views::px(8) }
+}
+
+/// The host moved, changed size, was minimised or came back: its panels go with it, at once. Called
+/// from the main window's procedure; it touches nothing but these windows.
+pub fn follow(host: HWND) {
+    if unsafe { IsIconic(host) } != 0 {
+        return;
+    }
+    let of_host = |w: &&Rc<Win>| w.embed && w.host.get() == host;
+    let wins: Vec<Rc<Win>> = WINS.with(|w| w.borrow().values().filter(of_host).cloned().collect());
+    let (x0, y0) = origin(host);
+    unsafe {
+        let mut all = BeginDeferWindowPos(wins.len() as i32);
+        for w in &wins {
+            let (x, y) = w.at.get();
+            let to = (x0 + x, y0 + y);
+            if !all.is_null() && origin(w.hwnd) != to {
+                let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+                let none = std::ptr::null_mut();
+                all = DeferWindowPos(all, w.hwnd, none, to.0, to.1, 0, 0, flags);
+            }
+        }
+        if !all.is_null() {
+            EndDeferWindowPos(all);
+        }
+    }
+    for w in &wins {
+        cut(w);
+        // Windows shows again what it hid when the window was minimised: not what Rimba hid since.
+        if !w.shown.get() && unsafe { IsWindowVisible(w.hwnd) } != 0 {
+            unmap(id(w.hwnd));
+        }
+    }
 }
 
 /// The window has a new size: its frame keeps what it had, the rest is see-through until the
@@ -293,7 +425,8 @@ fn resize(win: &Win, w: i32, h: i32) {
     }
     *win.frame.borrow_mut() = new;
     *win.bitmap.borrow_mut() = Bitmap::new(w, h);
-    show_frame(win, None);
+    win.part.set((0, 0, 0, 0));
+    cut(win);
 }
 
 /// Give Windows the window's picture: the frame inside the shape, nothing outside it. `dirty`
@@ -314,27 +447,28 @@ fn show_frame(win: &Win, dirty: Option<(i32, i32, i32, i32)>) {
         unsafe { GdiFlush() };
         let out = bitmap.pixels();
         let row = |y: i32, a: i32, b: i32| (y * w + a) as usize..(y * w + b) as usize;
-        match shape.as_ref() {
-            None => {
-                for y in y0..y1 {
-                    out[row(y, x0, x1)].copy_from_slice(&frame[row(y, x0, x1)]);
+        for y in y0..y1 {
+            out[row(y, x0, x1)].fill(0);
+        }
+        let part = win.part.get();
+        let mut copy = |x: i32, y: i32, w: i32, h: i32| {
+            let (a, b) = (x0.max(part.0).max(x), x1.min(part.2).min(x + w));
+            let (t, u) = (y0.max(part.1).max(y), y1.min(part.3).min(y + h));
+            for y in t..u.max(t) {
+                if b > a {
+                    out[row(y, a, b)].copy_from_slice(&frame[row(y, a, b)]);
                 }
             }
+        };
+        match shape.as_ref() {
+            None => copy(0, 0, w, h),
             Some(shape) => {
-                for y in y0..y1 {
-                    out[row(y, x0, x1)].fill(0);
-                }
                 for r in shape {
-                    let (a, b) = (x0.max(r.x as i32), x1.min(r.x as i32 + r.width as i32));
-                    let (t, u) = (y0.max(r.y as i32), y1.min(r.y as i32 + r.height as i32));
-                    for y in t..u.max(t) {
-                        if b > a {
-                            out[row(y, a, b)].copy_from_slice(&frame[row(y, a, b)]);
-                        }
-                    }
+                    copy(r.x as i32, r.y as i32, r.width as i32, r.height as i32);
                 }
             }
         }
+        round(win, out);
         bitmap.dc
     };
     let size = SIZE { cx: w, cy: h };
@@ -375,9 +509,30 @@ fn show_frame(win: &Win, dirty: Option<(i32, i32, i32, i32)>) {
     }
 }
 
+/// Take the host's round corners off a picture that reaches them.
+fn round(win: &Win, out: &mut [u32]) {
+    let ((w, h), (x0, y0)) = (win.size.get(), win.at.get());
+    let ((hw, hh), r) = (client_size(win.host.get()), host_radius(win));
+    if r == 0 || (x0 >= r && y0 >= r && x0 + w <= hw - r && y0 + h <= hh - r) {
+        return;
+    }
+    for (cx, cy) in [(0, 0), (hw - r, 0), (0, hh - r), (hw - r, hh - r)] {
+        for y in cy.max(y0)..(cy + r).min(y0 + h) {
+            for x in cx.max(x0)..(cx + r).min(x0 + w) {
+                // From the arc's middle, the corner's inner end.
+                let dx = (if cx == 0 { r - x } else { x + 1 - cx }) as f32 - 0.5;
+                let dy = (if cy == 0 { r - y } else { y + 1 - cy }) as f32 - 0.5;
+                let keep = (r as f32 - dx.hypot(dy) + 0.5).clamp(0.0, 1.0);
+                let p = &mut out[((y - y0) * w + x - x0) as usize];
+                *p = u32::from_le_bytes(p.to_le_bytes().map(|b| (b as f32 * keep).round() as u8));
+            }
+        }
+    }
+}
+
 /// The window and every window above it are shown.
 pub fn viewable(xid: u64) -> bool {
-    unsafe { IsWindowVisible(h(xid)) != 0 && IsIconic(GetAncestor(h(xid), GA_ROOT)) == 0 }
+    unsafe { IsWindowVisible(h(xid)) != 0 && IsIconic(GetAncestor(h(xid), GA_ROOTOWNER)) == 0 }
 }
 
 /// Never: Windows keeps an owned window above its owner.
@@ -390,6 +545,11 @@ pub fn focus_chain() -> Vec<u64> {
     let mut out = Vec::new();
     let mut w = unsafe { GetFocus() };
     let desktop = unsafe { GetDesktopWindow() };
+    // A panel, and the window it is in.
+    if let Some(panel) = panel_of(w) {
+        out.push(id(panel.hwnd));
+        w = panel.host.get();
+    }
     while !w.is_null() && w != desktop {
         out.push(id(w));
         w = unsafe { GetAncestor(w, GA_PARENT) };
@@ -538,19 +698,16 @@ fn children(host: u64) -> Vec<HWND> {
     out
 }
 
-/// Show a page's window above the other pages: right under the lowest panel, so the panels are
-/// never covered on the way.
+/// Show a page's window above the other pages (the panels are above the whole window).
 pub fn show_child(xid: u64) {
-    let host = id(unsafe { GetAncestor(h(xid), GA_PARENT) });
-    let lowest = children(host).into_iter().rfind(|c| is_ours(id(*c)));
-    stack(xid, lowest.unwrap_or(HWND_TOP), SWP_SHOWWINDOW);
+    stack(xid, HWND_TOP, SWP_SHOWWINDOW);
 }
 
-/// Any child of `host` that is neither a page (`ours`) nor a panel goes below them all: Chromium
-/// makes one to draw the window's own contents in.
+/// Any child of `host` that is not a page (`ours`) goes below them all: Chromium makes one to draw
+/// the window's own contents in.
 pub fn sink_foreign(host: u64, ours: &[u64]) {
     let all = children(host);
-    let known = |c: &HWND| ours.contains(&id(*c)) || is_ours(id(*c));
+    let known = |c: &HWND| ours.contains(&id(*c));
     let Some(last) = all.iter().rposition(known) else {
         return;
     };
@@ -567,25 +724,36 @@ pub fn destroy(xid: u64) {
 /// Drop what is kept for the window (it is gone, or going).
 pub fn forget(xid: u64) {
     let gone = WINS.with(|w| w.borrow_mut().remove(&xid));
-    drop(gone);
+    if let Some(keys) = gone.map(|w| w.keys).filter(|k| !k.is_null()) {
+        unsafe { DestroyWindow(keys) };
+    }
 }
 
 /// Move and resize a window, in its parent's coordinates (the screen's for one with none).
 pub fn place(xid: u64, x: i32, y: i32, w: i32, hh: i32, _hints: bool) {
     let (w, hh) = (w.max(1), hh.max(1));
+    let win = win(xid);
+    let (x0, y0) = match win.as_ref().filter(|w| w.embed) {
+        Some(win) => {
+            win.at.set((x, y));
+            origin(win.host.get())
+        }
+        None => (0, 0),
+    };
     unsafe {
         SetWindowPos(
             h(xid),
             std::ptr::null_mut(),
-            x,
-            y,
+            x0 + x,
+            y0 + y,
             w,
             hh,
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
         )
     };
-    if let Some(win) = win(xid) {
+    if let Some(win) = win {
         resize(&win, w, hh);
+        cut(&win);
     }
 }
 
@@ -596,6 +764,17 @@ pub fn reparent_page(xid: u64, parent: u64) {
 }
 
 pub fn reparent(xid: u64, parent: u64, x: i32, y: i32) {
+    if let Some(win) = win(xid) {
+        win.host.set(h(parent));
+        win.at.set((x, y));
+        unsafe {
+            SetWindowLongPtrW(win.hwnd, GWLP_HWNDPARENT, parent as isize);
+            if !win.keys.is_null() {
+                SetParent(win.keys, h(parent));
+            }
+        }
+        return follow(h(parent));
+    }
     unsafe {
         SetParent(h(xid), h(parent));
         SetWindowPos(
@@ -622,6 +801,9 @@ pub fn set_transient(xid: u64, parent: u64) {
 }
 
 pub fn map(xid: u64) {
+    if let Some(win) = win(xid) {
+        win.shown.set(true);
+    }
     stack(xid, std::ptr::null_mut(), SWP_NOZORDER | SWP_SHOWWINDOW);
 }
 
@@ -629,14 +811,38 @@ pub fn map(xid: u64) {
 /// stays where it is until Rimba moves it (`panel::hide`): `ShowWindow` would hand it to the
 /// main window at once, in the middle of whatever Rimba is doing.
 pub fn unmap(xid: u64) {
+    if let Some(win) = win(xid) {
+        win.shown.set(false);
+    }
     stack(xid, std::ptr::null_mut(), SWP_NOZORDER | SWP_HIDEWINDOW);
 }
 
 /// Linux needs a mark besides `unmap`; Windows does not.
 pub fn set_net_hidden(_xid: u64, _hidden: bool) {}
 
+/// Above the other panels, and no higher: another program's window over Rimba stays there.
 pub fn raise(xid: u64) {
-    stack(xid, HWND_TOP, 0);
+    if !is_ours(xid) {
+        return stack(xid, HWND_TOP, 0);
+    }
+    let above = |w: HWND| unsafe { GetWindow(w, GW_HWNDPREV) };
+    let (mut w, mut top) = (above(h(xid)), None);
+    while !w.is_null() {
+        if is_ours(id(w)) {
+            top = Some(w);
+        }
+        w = above(w);
+    }
+    let Some(top) = top else { return };
+    let after = above(top);
+    // Placed after an always-on-top window it could become one.
+    let ex = unsafe { GetWindowLongPtrW(after, GWL_EXSTYLE) } as u32;
+    let after = if after.is_null() || ex & WS_EX_TOPMOST != 0 {
+        HWND_TOP
+    } else {
+        after
+    };
+    stack(xid, after, 0);
 }
 
 /// Windows already keeps it above `parent`, its owner; this puts it above the others it owns.
@@ -651,18 +857,16 @@ pub fn set_shape(xid: u64, bounding: bool, rects: &mut [XRectangle]) {
     if !bounding {
         *win.input.borrow_mut() = to;
         // A window no part of which takes the pointer lets it through to any window behind.
-        if !win.embed {
-            unsafe {
-                let ex = GetWindowLongPtrW(win.hwnd, GWL_EXSTYLE);
-                let through = WS_EX_TRANSPARENT as isize;
-                let new = if rects.is_empty() {
-                    ex | through
-                } else {
-                    ex & !through
-                };
-                if new != ex {
-                    SetWindowLongPtrW(win.hwnd, GWL_EXSTYLE, new);
-                }
+        unsafe {
+            let ex = GetWindowLongPtrW(win.hwnd, GWL_EXSTYLE);
+            let through = WS_EX_TRANSPARENT as isize;
+            let new = if rects.is_empty() {
+                ex | through
+            } else {
+                ex & !through
+            };
+            if new != ex {
+                SetWindowLongPtrW(win.hwnd, GWL_EXSTYLE, new);
             }
         }
         return;
@@ -683,7 +887,9 @@ fn takes(win: &Win, x: i32, y: i32) -> bool {
             })
         })
     };
-    on(&win.shape.borrow()) && on(&win.input.borrow())
+    let (x0, y0, x1, y1) = win.part.get();
+    let inside = x >= x0 && y >= y0 && x < x1 && y < y1;
+    inside && on(&win.shape.borrow()) && on(&win.input.borrow())
 }
 
 /// The system's cursor for an X cursor theme name.
@@ -709,7 +915,8 @@ pub fn set_cursor(xid: u64, name: &str) {
 }
 
 pub fn focus(xid: u64) {
-    unsafe { SetFocus(h(xid)) };
+    let keys = win(xid).map(|w| w.keys).filter(|k| !k.is_null());
+    unsafe { SetFocus(keys.unwrap_or(h(xid))) };
 }
 
 pub fn activate(xid: u64) {
@@ -720,15 +927,17 @@ pub fn activate(xid: u64) {
 /// What was being composed is dropped with the keyboard; it needs nothing when it comes.
 pub fn ime_focus(xid: u64, on: bool) {
     if let Some(win) = win(xid).filter(|w| !on && w.composing.get()) {
-        ime::cancel(win.hwnd);
+        ime::cancel(win.keys);
     }
 }
 
 pub fn set_ime_spot(xid: u64, x: i32, y: i32) {
     let Some(win) = win(xid) else { return };
-    win.spot.set((x, y));
+    // From the panel's corner to that of the window its keyboard is in (the host's).
+    let (px, py) = win.at.get();
+    win.spot.set((x + px, y + py));
     if win.composing.get() {
-        ime::place(win.hwnd, (x, y));
+        ime::place(win.keys, win.spot.get());
     }
 }
 
@@ -964,13 +1173,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             unsafe { SetCursor(win.cursor.get()) };
             1
         }
-        // A panel in the window brings the window to the front; the others never take the keyboard.
+        // A press on a panel in the window brings the window to the front, never the panel alone.
         WM_MOUSEACTIVATE => {
-            if win.embed {
-                MA_ACTIVATE as LRESULT
-            } else {
-                MA_NOACTIVATE as LRESULT
+            let host = id(win.host.get());
+            if win.embed && unsafe { GetForegroundWindow() } != h(host) {
+                bridge::post_ui(move || {
+                    unsafe { SetForegroundWindow(h(host)) };
+                });
             }
+            MA_NOACTIVATE as LRESULT
         }
         WM_MOUSEMOVE => {
             let (x, y) = at(lp);
@@ -1016,7 +1227,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let press = matches!(msg, WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN);
             if let Some(direction) = win.edge {
                 if msg == WM_LBUTTONDOWN {
-                    let top = id(unsafe { GetAncestor(hwnd, GA_ROOT) });
+                    let top = id(win.host.get());
                     bridge::post_ui(move || wm_move_resize(top, direction));
                 }
                 return 0;
@@ -1071,10 +1282,39 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             });
             0
         }
+        // Nobody closes a panel alone.
+        WM_CLOSE => 0,
+        WM_NCDESTROY => {
+            // Its owner went, and it with it (`destroy` has forgotten the window before this).
+            forget(xid);
+            send(Ev::Destroyed { xid });
+            default()
+        }
+        _ => default(),
+    }
+}
+
+/// The procedure of the windows that take the keyboard for the panels: keys, the input method and
+/// the focus itself, told as the panel's.
+unsafe extern "system" fn key_procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let default = || unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+    let Some(win) = panel_of(hwnd) else {
+        return default();
+    };
+    let xid = id(win.hwnd);
+    match msg {
         // Alt+F4 and Alt+Space are the window's.
-        WM_SYSKEYDOWN if wp == VK_F4 as WPARAM => default(),
-        WM_SYSCHAR if wp == 0x20 => default(),
-        WM_KEYDOWN | WM_KEYUP | WM_CHAR | WM_SYSKEYDOWN | WM_SYSKEYUP | WM_SYSCHAR if win.keys => {
+        WM_SYSKEYDOWN if wp == VK_F4 as WPARAM => {
+            let host = win.host.get();
+            unsafe { PostMessageW(host, WM_SYSCOMMAND, SC_CLOSE as WPARAM, 0) };
+            0
+        }
+        WM_SYSCHAR if wp == 0x20 => {
+            let host = win.host.get();
+            unsafe { PostMessageW(host, WM_SYSCOMMAND, SC_KEYMENU as WPARAM, 0x20) };
+            0
+        }
+        WM_KEYDOWN | WM_KEYUP | WM_CHAR | WM_SYSKEYDOWN | WM_SYSKEYUP | WM_SYSCHAR => {
             if let Some(event) = key_event(msg, wp, lp) {
                 send(Ev::NativeKey { xid, event });
             }
@@ -1092,32 +1332,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             0
         }
         WM_IME_COMPOSITION => {
-            ime::composition(hwnd, lp).into_iter().for_each(send);
+            ime::composition(hwnd, xid, lp).into_iter().for_each(send);
             0
         }
         WM_IME_ENDCOMPOSITION => {
             win.composing.set(false);
             ime::end();
             send(Ev::Compose { xid, text: None });
-            default()
-        }
-        WM_WINDOWPOSCHANGED => {
-            let p = unsafe { &*(lp as *const WINDOWPOS) };
-            if p.flags & (SWP_NOMOVE | SWP_NOSIZE) != SWP_NOMOVE | SWP_NOSIZE {
-                send(Ev::Configured {
-                    xid,
-                    x: p.x,
-                    y: p.y,
-                    w: p.cx,
-                    h: p.cy,
-                });
-            }
-            0
-        }
-        WM_NCDESTROY => {
-            // Its parent went, and it with it (`destroy` has forgotten the window before this).
-            forget(xid);
-            send(Ev::Destroyed { xid });
             default()
         }
         _ => default(),

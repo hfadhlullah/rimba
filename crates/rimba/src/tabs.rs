@@ -608,7 +608,7 @@ fn restore_windows(t: &mut Tabs, tab_windows: &str, windows: &str, ids: &[u32]) 
         .filter(|s| !s.is_empty())
         .map(|s| s.parse().unwrap_or(0))
         .collect();
-    if wins.is_empty() || wins.len() != ids.len() {
+    if wins.is_empty() || wins.len() != ids.len() || !views::MANY_WINDOWS {
         return;
     }
     let mut known: Vec<(u32, Rect, bool, i64)> = Vec::new();
@@ -2479,6 +2479,9 @@ fn follow_wm_active() {
 /// Open a new window: at `at` (screen pixels, top left), or where windows open; with tab `tab`
 /// moved into it, or the new-tab state. Returns its id.
 pub fn new_window(at: Option<(i32, i32)>, tab: Option<u32>) -> u32 {
+    if !views::MANY_WINDOWS {
+        return views::active_window();
+    }
     let id = with_tabs(|t| {
         t.next_win = t
             .next_win

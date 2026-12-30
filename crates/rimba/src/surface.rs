@@ -2,6 +2,8 @@
 //! `xsurface` (X11, and `windows/xsurface.rs`) share.
 
 /// What the pointer, the keyboard or a drag did in a window of ours (window coordinates in pixels).
+// Some events are the X server's alone, or are for drags Windows does not take yet.
+#[cfg_attr(windows, allow(dead_code))]
 #[derive(Clone, Debug)]
 pub enum Ev {
     Button {
@@ -130,6 +132,7 @@ pub struct DndData {
 }
 
 /// How a panel window is made.
+#[cfg_attr(windows, allow(dead_code))]
 pub struct Spec<'a> {
     pub title: &'a str,
     /// The window it stacks with (WM_TRANSIENT_FOR); 0 for none.

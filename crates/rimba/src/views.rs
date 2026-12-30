@@ -32,6 +32,13 @@ const TOAST_BOTTOM: i32 = 24;
 pub const HINT_W: i32 = 52;
 pub const HINT_H: i32 = 96;
 
+/// Several windows, a tab dragged out of its window and split view: a page moves to another place
+/// among the windows. Not on Windows yet (part 2 of the port): these do nothing there.
+pub const MANY_WINDOWS: bool = cfg!(target_os = "linux");
+/// The Save zone takes what is dragged out of a page or in from another program. Not on Windows
+/// yet (part 2 of the port): the zone stays away for those drags. A tab dragged onto it works.
+pub const OUTSIDE_DRAGS: bool = cfg!(target_os = "linux");
+
 /// `n` units of the interface in pixels: `n` itself, except on a scaled screen on Windows
 /// (`platform::ui_scale`).
 pub fn px(n: i32) -> i32 {

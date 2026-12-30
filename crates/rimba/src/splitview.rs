@@ -403,7 +403,11 @@ pub fn target_at(tab: u32, x: i32, y: i32) -> Option<(Target, R)> {
 /// `zone` is whether the pointer is over the Save zone (which wins). Returns whether there is a
 /// target.
 pub fn track(tab: u32, x: i32, y: i32, zone: bool) -> bool {
-    let t = if zone { None } else { target_at(tab, x, y) };
+    let t = if zone || !views::MANY_WINDOWS {
+        None
+    } else {
+        target_at(tab, x, y)
+    };
     let b = views::window_rect();
     let color = moss();
     ST.with(|st| {

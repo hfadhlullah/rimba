@@ -2,9 +2,6 @@
 //! utility processes, so `execute_process` runs first in every process.
 
 #![allow(clippy::collapsible_if, clippy::type_complexity)]
-// Until Rimba's own windows are ported (`windows/xsurface.rs`) nothing sends their events there,
-// so the code that handles them has no caller.
-#![cfg_attr(windows, allow(dead_code))]
 
 mod app;
 mod box_store;
@@ -17,9 +14,6 @@ mod essentials;
 mod extensions;
 mod favorites;
 mod file_chooser;
-#[cfg(windows)]
-#[path = "windows/first_window.rs"]
-mod first_window;
 mod flyer;
 mod hint;
 #[cfg(windows)]
@@ -154,7 +148,30 @@ fn run(sandbox_info: *mut u8) {
 /// The file a quitting Rimba writes its pid to (in the data directory).
 pub const QUITTING: &str = "quitting.pid";
 
+/// Whether process `pid` holds the profile and is still there. Windows has no lock file to read: a
+/// Rimba with that pid is the one that said it is quitting.
+#[cfg(windows)]
+fn holds(pid: u32, _profile: &std::path::Path) -> bool {
+    platform::is_rimba(pid)
+}
+
+#[cfg(target_os = "linux")]
+fn holds(pid: u32, profile: &std::path::Path) -> bool {
+    lock_pid(profile) == Some(pid) && alive(pid)
+}
+
+#[cfg(windows)]
+fn alive(pid: u32) -> bool {
+    platform::is_rimba(pid)
+}
+
+#[cfg(target_os = "linux")]
+fn alive(pid: u32) -> bool {
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
+}
+
 /// The pid holding the profile's lock (`SingletonLock` points to `<host>-<pid>`).
+#[cfg(target_os = "linux")]
 fn lock_pid(profile: &std::path::Path) -> Option<u32> {
     let target = std::fs::read_link(profile.join("SingletonLock")).ok()?;
     target.to_string_lossy().rsplit('-').next()?.parse().ok()
@@ -170,16 +187,15 @@ fn wait_for_quit(data_dir: &std::path::Path, profile: &std::path::Path) {
         .ok()
         .and_then(|s| s.trim().parse().ok());
     let Some(pid) = quitting else { return };
-    let alive = || std::path::Path::new(&format!("/proc/{pid}")).exists();
-    if lock_pid(profile) == Some(pid) && alive() {
+    if holds(pid, profile) {
         eprintln!("[profile] the last Rimba (pid {pid}) is still closing: waiting for it");
         let start = std::time::Instant::now();
-        while alive() && start.elapsed() < std::time::Duration::from_secs(10) {
+        while alive(pid) && start.elapsed() < std::time::Duration::from_secs(10) {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         eprintln!("[profile] waited {} ms", start.elapsed().as_millis());
     }
-    if !alive() {
+    if !alive(pid) {
         let _ = std::fs::remove_file(&marker);
     }
 }

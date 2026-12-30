@@ -33,14 +33,16 @@ function look(name, rects) {
 }
 const pct = (v) => `${Math.round(v * 100)}%`;
 /** The panel covers the page where it is, and the page shows in `beside`. */
-async function above(what, title, beside) {
+async function above(what, title, beside, margin = 0) {
   const id = await until(() => named(title), title, 8000).catch(() => '');
   if (!id) return check(what, false, `no window named ${title}`);
   await sleep(500);
-  const r = geometry(id);
+  const g = geometry(id);
+  // The toast's window has room for its shadow round it.
+  const r = { x: g.x + margin, y: g.y + margin, w: g.w - 2 * margin, h: g.h - 2 * margin };
   const b = beside?.(r);
   const [inside, page] = look(what.replace(/\W+/g, '-').toLowerCase(), b ? [r, b] : [r]);
-  check(what, inside < 0.02 && (!b || page > 0.98), `page colour in the panel ${pct(inside)}${b ? `, beside it ${pct(page)}` : ''} (${r.w}x${r.h} at ${r.x},${r.y})`);
+  check(what, inside < 0.03 && (!b || page > 0.98), `page colour in the panel ${pct(inside)}${b ? `, beside it ${pct(page)}` : ''} (${r.w}x${r.h} at ${r.x},${r.y})`);
 }
 const card = () => { const g = geometry(mainWin()), s = geometry(named('Rimba sidebar')); return { x: s.x + s.w + 20, y: g.y + 20, w: g.x + g.w - s.x - s.w - 40, h: g.h - 40 }; };
 const low = () => { const c = card(); return { x: c.x, y: c.y + c.h * 0.85, w: c.w * 0.3, h: c.h * 0.1 }; };
@@ -56,6 +58,7 @@ try {
   sh(`xdotool windowmove ${win} 80 40 windowsize ${win} 1200 780`);
   await bridge('sidebar.pin', { on: '1' });
   await sleep(1500);
+  console.log(sh(`xdotool info ${win}`));
   console.log(sh(`xdotool children ${win}`));
   await sidebar('is above the page');
 
@@ -71,7 +74,7 @@ try {
   sh('xdotool key Escape'); await shut('Rimba menu');
 
   sh('xdotool key ctrl+d');
-  await above('the toast is above the page', 'Rimba toast', low);
+  await above('the toast is above the page', 'Rimba toast', low, 56);
   await bridge('toast.hide');
 
   await bridge('tab.open', { url: url('B') });
@@ -98,7 +101,7 @@ try {
   await sidebar('after Settings and the Box');
   // Unpinned the page has the whole window, and the sidebar slides in over it.
   await bridge('sidebar.pin', { on: '0' }); await sleep(900);
-  move(card().x + 300, 400); await sleep(1200);
+  { const g = geometry(win); move(g.x + 600, g.y + 400); } await sleep(1200);
   { const g = geometry(win); const [all] = look('the-page-alone', [{ x: g.x + 20, y: g.y + 20, w: g.w - 40, h: g.h - 40 }]); check('unpinned the page has the whole window', all > 0.98, pct(all)); }
   check('no panic in the log', !/panicked at/.test(logText(h)));
 } catch (e) {

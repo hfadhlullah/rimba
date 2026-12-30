@@ -21,6 +21,23 @@ toolbox run -c rimba-dev just run https://example.com
 toolbox run -c rimba-dev just check         # fmt, clippy, tests, ui check
 ```
 
+### Windows
+
+Rimba also builds for Windows 10 and 11 (64-bit); for now this is an unsigned test build with one
+window: dragging out of pages, split view, several windows, Rimba Vault and an installer come later.
+GitHub's `windows` workflow builds it on each push to `feat/windows` and keeps the folder as
+`Rimba-windows-x64`: unpack it and start `rimba.exe` (`README-TEST.txt` in it says what works and
+what to try). Its data is in `%LOCALAPPDATA%\Rimba`.
+
+```sh
+tools\windows\build.ps1                      # on Windows, with MSVC, Rust, Node and Python (see the workflow)
+tools\windows\smoke.ps1                      # start it, look at it, close it
+toolbox run -c rimba-dev just check-windows  # from Linux: type check and lints only
+```
+
+The Windows side of the window code is in `crates/rimba/src/windows/`. `tools/windows/e2e.ps1` runs
+the checks of `tools/e2e` on GitHub's Windows machine.
+
 Optional pieces:
 
 - Ad blocking: `tools/fetch-filterlists.sh` downloads EasyList and EasyPrivacy into

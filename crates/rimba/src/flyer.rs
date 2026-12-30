@@ -92,6 +92,10 @@ fn bounds() -> Rect {
 
 /// Whether screen point `x`, `y` is in one of Rimba's windows: its id.
 fn window_at(x: i32, y: i32) -> Option<u32> {
+    // With one window a tab let go anywhere is still in it, and flies back.
+    if !views::MANY_WINDOWS {
+        return Some(views::active_window());
+    }
     // Where windows overlap, the one on top (the window manager's stacking order; the active
     // window first when it gives none).
     let stack = crate::platform::stacking();

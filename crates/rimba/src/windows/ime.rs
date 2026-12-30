@@ -47,7 +47,7 @@ pub fn end() {
     unsafe { DestroyCaret() };
 }
 
-/// The list of candidates opens at `spot` (window pixels: the end of the text, at its bottom).
+/// The list of candidates opens at `spot` (in the window: the end of the text, at its bottom).
 pub fn place(hwnd: HWND, spot: (i32, i32)) {
     let (x, y) = spot;
     with(hwnd, |imc| unsafe {
@@ -93,9 +93,8 @@ fn text(imc: HIMC, lp: LPARAM, what: IME_COMPOSITION_STRING) -> Option<String> {
     }
 }
 
-/// WM_IME_COMPOSITION: text that is final, text still being composed, or both.
-pub fn composition(hwnd: HWND, lp: LPARAM) -> Vec<Ev> {
-    let xid = hwnd as usize as u64;
+/// WM_IME_COMPOSITION for panel `xid`: text that is final, text still being composed, or both.
+pub fn composition(hwnd: HWND, xid: u64, lp: LPARAM) -> Vec<Ev> {
     with(hwnd, |imc| {
         let mut out = Vec::new();
         if let Some(text) = text(imc, lp, GCS_RESULTSTR) {
