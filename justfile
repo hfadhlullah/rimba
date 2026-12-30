@@ -130,6 +130,10 @@ bench *args:
 types:
     UPDATE_TYPES=1 CEF_PATH="{{cef_dir}}" cargo test -p rimba types_are_current
 
+# Type check the Windows port from Linux (no Microsoft SDK, nothing linked or run).
+check-windows:
+    tools/windows/check.sh clippy
+
 # Everything CI runs.
 check:
     cargo fmt --all --check
