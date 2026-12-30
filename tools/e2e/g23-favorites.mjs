@@ -136,14 +136,13 @@ try {
   const reqBefore = reqs('FA');
   const ticksBefore = await cdp('name=FA', 'window.__ticks()');
   const faRow = await at(rowSel(await rowId('FA')));
-  // Pulling a row to the middle of the list shows no grid: dragging to reorder never lands on it.
+  // With no favorites their place shows empty slots (g107). Pulling a row to the middle of the list
+  // or just above it lands in none of them: dragging to reorder is safe.
   const listTop = (await at('.tabs', 0.5, 0)).y;
   await drag(faRow, [{ x: faRow.x + 4, y: listTop + 20 }]);
-  check('G-01 with no favorites, dragging a row inside the list shows no grid (reordering is safe)', (await sb(`document.querySelector('.favs')`)) === null);
-  // Phase 8 (the concept): with no favorites there is no grid to drop on, even above the list. The
-  // first favorite comes from the tab's right-click menu.
+  check('G-01 with no favorites, dragging a row inside the list lands in no slot (reordering is safe)', (await sb(`!!document.querySelector('.favs.is-empty') && !document.querySelector('.favs .is-over, .favs [data-fav]')`)) === true);
   await drag({ x: faRow.x + 4, y: listTop + 20 }, [{ x: faRow.x + 4, y: listTop - 6 }]);
-  check('G-01 above the top of the list there is still no grid or slot with no favorites (phase 8)', (await sb(`document.querySelector('.favs')`)) === null);
+  check('G-01 just above the top of the list it still lands in no slot', (await sb(`!!document.querySelector('.favs.is-empty') && !document.querySelector('.favs .is-over, .favs [data-fav]')`)) === true);
   release(); await sleep(900);
   check('G-01 letting go above the list promotes nothing (the tab stays a tab)', favRows().length === 0 && (await rowsNow()).some((t) => t.title === 'Tab FA') && (await rowsNow()).length === 6, `${JSON.stringify(favRows())} rows ${(await rowsNow()).map((t) => t.title)}`);
   const faRow2 = await at(rowSel(await rowId('FA')));
@@ -397,7 +396,7 @@ c.execute('pragma user_version = 2'); c.commit()
   await until(async () => (await sidebarTabs()).length === 2, 'restored tabs', 20000);
   await sleep(2000);
   check('G-08 schema 2 upgrades: both saved tabs come back, the active one loads', (await sidebarTabs()).map((t) => t.title).length === 2 && (await sidebarTabs())[0].active, JSON.stringify((await sidebarTabs()).map((t) => t.title)));
-  check('G-08 ...the schema is now 5 with the favorites table, empty, and no grid is drawn', JSON.stringify(py(db2, 'pragma user_version')) === '[[5]]' && py(db2, "select count(*) from sqlite_master where name = 'favorites'")[0][0] === 1 && py(db2, 'select count(*) from favorites')[0][0] === 0 && (await sb(`document.querySelector('.favs')`)) === null);
+  check('G-08 ...the schema is now 5 with the favorites table, empty, and only empty slots are drawn', JSON.stringify(py(db2, 'pragma user_version')) === '[[5]]' && py(db2, "select count(*) from sqlite_master where name = 'favorites'")[0][0] === 1 && py(db2, 'select count(*) from favorites')[0][0] === 0 && (await sb(`!!document.querySelector('.favs.is-empty') && !document.querySelector('.favs [data-fav]')`)) === true);
   check('G-08 ...history is intact (the old row, and the page just visited)', py(db2, "select title from history where url = 'http://old.test/x'")[0]?.[0] === 'Old page' && py(db2, 'select count(*) from history')[0][0] >= 1, JSON.stringify(py(db2, 'select url from history')));
   // Phase 8: the sidebar starts pinned only when Settings says so; the pin it was left with is not restored.
   {

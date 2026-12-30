@@ -81,6 +81,8 @@ Rules: max two faces in chrome; no Instrument Serif on controls; tabular numbers
 - **Windows and tear-out**: Ctrl+N opens a new window; a tab's menu has Move to new window. A tab dragged out of the list and let go outside every Rimba window opens alone in a new window there (1000 × 700, kept on screen); while it is outside, the flyer chip shows a small `--moss-tint` / `--moss-ink` "New window" pill. Let go on another Rimba window, the tab moves there (its page keeps running, it is not reloaded). A window whose last tab leaves closes. Each window has its own tabs and split; the sidebar and every panel live in the window you are in and move with you (an inactive window shows its page and frame, no sidebar). Closing one of several windows closes only its tabs (Ctrl+Shift+T reopens them in the window you are in); closing the last quits. Every window, its place and size come back after a restart.
 - Every control: default, hover, focus-visible, active (scale .97), disabled, loading, error, success.
 
+- **Updates** (2026-12-30, Settings, About; not in the concept): a row like the others between Version and Engine. Left: "Updates" and one line on how far it is (`role="status"`). Right: one button at a time: Check for updates, Update now, Cancel, Restart and update, Try again, Open the download page. While it downloads a 4 px bar (`--control-line`, filled `--moss`) sits under the line. Errors use `.set__warn`. Nothing is asked of the network until the button is pressed.
+
 ## Motion
 - Curves: `--ease-out` cubic-bezier(.23,1,.32,1) for enter/exit and hover; `--ease-move` (.77,0,.175,1) for things travelling.
 - Durations: hover 140ms, press 120ms, theme 200ms, zone 220ms, reveal 320/240ms, throw arc 640ms, toast 400ms.

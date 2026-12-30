@@ -18,12 +18,15 @@ toolbox run -c rimba-dev just check         # format, lints, tests, interface ch
 ### Windows
 
 GitHub's `windows` workflow builds and tests Rimba for Windows on each push to `main` and keeps the folder as
-`Rimba-windows-x64`. The Windows side of the window code is in `crates/rimba/src/windows/`.
+`Rimba-windows-x64`, and the installer as `Rimba-Setup-x64`. The Windows side of the window code is in `crates/rimba/src/windows/`.
 
 ```sh
 tools\windows\build.ps1                      # on Windows, with MSVC, Rust, Node and Python (see the workflow)
 toolbox run -c rimba-dev just check-windows  # from Linux: type check and lints only
 ```
+
+`build.ps1 -Installer` also makes the installer (Inno Setup 6). `tools/windows/checks.json` lists the interface checks
+the workflow runs; started by hand it takes the names of a few (`-f checks="w08-icon.mjs"`).
 
 ### One file for any Linux
 
@@ -33,6 +36,18 @@ tools/appimage/check.sh fedora               # tests it in a clean container: fe
 ```
 
 It needs `squashfs-tools zstd desktop-file-utils` in the toolbox, and runs on x86-64 systems with glibc 2.35 or newer.
+
+### A release
+
+"Check for updates" in Settings, About reads `update.json` and `update.json.sig` of the newest GitHub release, and takes
+only what is signed with the key whose public half is in `crates/rimba/src/update.rs`.
+
+```sh
+tools/release.sh target/dist/Rimba-x86_64.AppImage Rimba-Setup-x64.exe   # checks both, writes and signs the list
+toolbox run -c rimba-dev just build-update-test                          # an older Rimba, for g111-update.mjs only
+```
+
+Raise the version in `Cargo.toml` first. The private key stays outside the repository.
 
 ## Send a change
 
