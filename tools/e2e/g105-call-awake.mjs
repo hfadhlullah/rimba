@@ -14,15 +14,17 @@ const hits = (n) => srv.log.filter((u) => u.includes(`name=${n}`)).length;
 const on = (n, js) => cdp(`name=${n}`, js);
 let h;
 try {
-  h = startRimba({ data, env: { RIMBA_SLEEP_SECS: String(DELAY) }, args: ['--use-fake-device-for-media-stream', page('Plain').replace('localhost', '127.0.0.1')] });
+  h = startRimba({ data, env: { RIMBA_SLEEP_SECS: String(DELAY) }, args: ['--host-resolver-rules=MAP *.zoom.us 127.0.0.1', '--use-fake-device-for-media-stream', page('Plain').replace('localhost', '127.0.0.1')] });
   await until(() => tab('Plain'), 'first page');
   for (const n of ['Mic', 'Stream', 'Shown']) { await bridge('tab.open', { url: page(n) }); await until(() => tab(n), n); }
-  await sleep(500);
+  await bridge('tab.open', { url: page('Meeting').replace('localhost', 'us05web.zoom.us') }); await until(() => tab('Meeting'), 'Meeting');
+  await bridge('tab.activate', { id: String((await tab('Shown')).id) }); await sleep(500);
   check('the call has the microphone', (await on('Mic', `navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => { window.call = 1; s.getTracks().forEach((t) => setTimeout(() => t.stop(), 500)); return 'ok'; }, (e) => e.name)`)) === 'ok');
   await on('Stream', `(() => { const c = document.createElement('canvas'); c.getContext('2d').fillRect(0, 0, 9, 9); const v = document.createElement('video'); v.muted = true; v.srcObject = c.captureStream(5); document.body.append(v); window.call = 1; })()`);
   await until(async () => (await tab('Plain')).loaded === false, 'the plain tab to sleep', 30000);
   await sleep((DELAY + 3) * 1000);
   check('a muted call stays awake', (await tab('Mic')).loaded === true);
+  check('a meeting site stays awake without microphone or stream', (await tab('Meeting')).loaded === true && hits('Meeting') === 1);
   check('a page with a live stream stays awake', (await tab('Stream')).loaded === true);
   const ids = { Mic: (await tab('Mic')).id, Stream: (await tab('Stream')).id };
   for (const n of ['Mic', 'Stream']) {
