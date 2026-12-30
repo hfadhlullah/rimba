@@ -54,11 +54,15 @@ pub const AUDIO_SCRIPT: &str = r#"(()=>{
 
 /// Run in a background tab before it sleeps: says `1` for a page with edited form fields, a
 /// beforeunload handler that wants a prompt, or a media element playing, which stays awake. (Sound from Web Audio
-/// alone is not seen: CEF's audio handler would have to be on every page to hear it.)
+/// alone is not seen: CEF's audio handler would have to be on every page to hear it.) A call stays
+/// awake too: a live stream on the page, or a site allowed to use the microphone or the camera. The
+/// permission is what tells a muted call with the camera off, which holds neither device; CEF's
+/// `on_media_access_change` is not called for these browsers.
 const SLEEP_PROBE: &str = r#"(()=>{
   let busy = false;
   try {
     for (const m of document.querySelectorAll('video,audio')) if (!m.paused && !m.ended && !m.muted && m.volume > 0 && m.readyState > 2) busy = true;
+    for (const m of document.querySelectorAll('video,audio')) if (m.srcObject && m.srcObject.active) busy = true;
     if (typeof window.onbeforeunload === 'function') busy = true;
     // Unsaved form input stays awake.
     for (const el of document.querySelectorAll('input,textarea,select')) {
@@ -78,7 +82,9 @@ const SLEEP_PROBE: &str = r#"(()=>{
       if (e.defaultPrevented) busy = true;
     }
   } catch (_) {}
-  console.debug('__rimba:sleepprobe__' + (busy ? '1' : '0'));
+  const say = () => console.debug('__rimba:sleepprobe__' + (busy ? '1' : '0'));
+  if (busy || !navigator.permissions) return say();
+  Promise.all(['microphone', 'camera'].map((name) => navigator.permissions.query({ name }).then((p) => { if (p.state === 'granted') busy = true; }, () => {}))).then(say);
 })();"#;
 
 pub struct Tab {
@@ -1967,6 +1973,39 @@ pub fn activate(id: u32) {
 
 // ------------------------------------------------------------------ sleeping
 
+/// Sites for meetings and calls, with everything below them. Their tabs never sleep, whatever the
+/// page is doing: waiting for the host or listening without a microphone is being in a meeting too.
+const MEETING_SITES: &[&str] = &[
+    "meet.google.com",
+    "zoom.us",
+    "zoom.com",
+    "teams.microsoft.com",
+    "teams.live.com",
+    "teams.cloud.microsoft",
+    "webex.com",
+    "app.goto.com",
+    "gotomeeting.com",
+    "whereby.com",
+    "meet.jit.si",
+    "8x8.vc",
+    "app.gather.town",
+    "app.livestorm.co",
+    "streamyard.com",
+    "riverside.fm",
+    "app.slack.com",
+    "discord.com",
+    "web.whatsapp.com",
+    "messenger.com",
+];
+
+fn is_meeting(url: &str) -> bool {
+    let host = rimba_store::host_of(url).to_ascii_lowercase();
+    MEETING_SITES.iter().any(|s| {
+        host.strip_suffix(s)
+            .is_some_and(|sub| sub.is_empty() || sub.ends_with('.'))
+    })
+}
+
 /// How long a tab may stay in the background before it sleeps: `RIMBA_SLEEP_SECS` (tests) or
 /// the setting; None for Never.
 fn sleep_delay() -> Option<std::time::Duration> {
@@ -2014,6 +2053,7 @@ fn check_sleepers() {
                     && !x.sleeping
                     && !x.probing
                     && !x.loading
+                    && !is_meeting(&x.url)
                     && !x
                         .browser_id
                         .is_some_and(crate::downloads::browser_downloading)
@@ -3283,6 +3323,27 @@ pub fn fetch_favicon(tab: u32, browser: &mut Browser, urls: &mut CefStringList) 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn meeting_sites_are_told_by_their_whole_host() {
+        for u in [
+            "https://meet.google.com/abc-defg-hij",
+            "https://us05web.zoom.us/wc/1/join",
+            "https://teams.microsoft.com/v2/",
+            "https://acme.webex.com/meet/a",
+        ] {
+            assert!(super::is_meeting(u), "{u}");
+        }
+        for u in [
+            "https://www.google.com/search?q=meet.google.com",
+            "https://notzoom.us/",
+            "https://zoom.us.example.com/",
+            "about:blank",
+            "",
+        ] {
+            assert!(!super::is_meeting(u), "{u}");
+        }
+    }
+
     use super::{
         CloseRequest, OpenLimiter, Tabs, base64, classify_close, counts_as_visit, decode_splits,
         encode_splits, encode_tab_windows, linkable, restore_windows,

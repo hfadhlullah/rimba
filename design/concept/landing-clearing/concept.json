@@ -1,0 +1,72 @@
+{
+  "name": "landing-clearing",
+  "title": "Clearing",
+  "kind": "app",
+  "lock": {
+    "kit": "plain HTML and CSS",
+    "platform": "web"
+  },
+  "scope": "landing page",
+  "status": "approved",
+  "approved_by": "project owner",
+  "approved_at": "2026-12-30",
+  "theme": "src/style.css",
+  "screens": [
+    {
+      "id": "hero",
+      "file": "src/index.html",
+      "shots": [
+        "screens/hero-1440.png",
+        "screens/hero-390.png"
+      ]
+    },
+    {
+      "id": "cleared",
+      "file": "src/index.html",
+      "shots": [
+        "screens/cleared-1440.png",
+        "screens/cleared-390.png"
+      ]
+    },
+    {
+      "id": "spaces",
+      "file": "src/index.html",
+      "shots": [
+        "screens/spaces-1440.png",
+        "screens/spaces-390.png"
+      ]
+    },
+    {
+      "id": "switcher",
+      "file": "src/index.html",
+      "shots": [
+        "screens/switcher-1440.png",
+        "screens/switcher-390.png"
+      ]
+    },
+    {
+      "id": "box",
+      "file": "src/index.html",
+      "shots": [
+        "screens/box-1440.png",
+        "screens/box-390.png"
+      ]
+    },
+    {
+      "id": "more",
+      "file": "src/index.html",
+      "shots": [
+        "screens/more-1440.png",
+        "screens/more-390.png"
+      ]
+    },
+    {
+      "id": "downloads",
+      "file": "src/index.html",
+      "shots": [
+        "screens/downloads-1440.png",
+        "screens/downloads-390.png"
+      ]
+    }
+  ]
+}

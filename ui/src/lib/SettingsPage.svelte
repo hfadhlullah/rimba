@@ -382,7 +382,7 @@
         <div class="set__row"><div class="set__l"><span class="set__label">Version</span></div><div class="set__c"><span class="set__num" data-version>{__RIMBA_VERSION__}</span></div></div>
         <div class="set__row"><div class="set__l"><span class="set__label">Engine</span></div><div class="set__c"><span class="set__num">Chromium {ENGINE}</span></div></div>
       {:else}
-        <div class="set__row set__row--col"><div class="set__l"><span class="set__label" id="lSleep">Put inactive tabs to sleep</span><span class="set__hint">A tab you have not looked at for this long frees its memory and reloads when you open it.</span></div><div class="set__c">{@render segment('Put inactive tabs to sleep', 'lSleep', SLEEPS, String(sleepMin), 'data-sleep', 'sleep_min')}</div></div>
+        <div class="set__row set__row--col"><div class="set__l"><span class="set__label" id="lSleep">Put inactive tabs to sleep</span><span class="set__hint">A tab you have not looked at for this long frees its memory and reloads when you open it. Meetings and calls stay awake.</span></div><div class="set__c">{@render segment('Put inactive tabs to sleep', 'lSleep', SLEEPS, String(sleepMin), 'data-sleep', 'sleep_min')}</div></div>
       {/if}
     </section>
   </div>
