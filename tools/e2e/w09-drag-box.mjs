@@ -98,10 +98,12 @@ try {
       if (!ok) { shot(join(OUT, `${name}-not-there.png`)); console.log(`SKIPPED ${name}: ${await cdp(host, 'location.href + " | " + document.body.innerText.slice(0, 200)').catch((e) => e.message)}`); }
       return ok;
     };
-    const G = `[...document.querySelectorAll('a[href^="http"] h3')].find(e => e.getBoundingClientRect().height)`;
+    const G = `[...document.querySelectorAll('a h3')].find(e => e.getBoundingClientRect().height && /^https?:/.test(e.closest('a').href))`;
     if (await open('google', 'https://www.google.com/search?q=rainforest&hl=en', 'google.', G)) {
+      await cdp('google.', `${G}.scrollIntoView({ block: 'center' })`); await sleep(1200);
       one('Google: a result is kept as a link', await carry(await spot('google.', G), 'google-result'), (i) => i[0] === 'link' && /^https?:/.test(i[2]));
-      const T = `document.querySelector('.VwiC3b')`;
+      // Some text of a result or of the overview, in view.
+      const T = `[...document.querySelectorAll('#search span, #search div, #rso div')].find(e => { const r = e.getBoundingClientRect(); return !e.children.length && e.innerText?.length > 40 && r.height && r.y > 120 && r.y < 550 && r.x < 600; })`;
       if (await cdp('google.', `!!${T}`)) { await select('google.', T); one('Google: selected text is kept as a quote', await carry(await spot('google.', T), 'google-text'), (i) => i.join('').length > 10); }
     }
     const I = `[...document.querySelectorAll('img')].find(e => { const r = e.getBoundingClientRect(); return r.width > 90 && r.height > 90 && r.y > 150 && r.y < 500 && r.x < 700; })`;

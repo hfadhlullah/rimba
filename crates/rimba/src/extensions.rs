@@ -372,6 +372,7 @@ wrap_window_delegate! {
                 window.add_child_view(Some(&mut View::from(view)));
             }
             window.set_title(Some(&CefString::from("Rimba Vault")));
+            crate::platform::set_window_icon(window);
             POPUP.with(|p| p.borrow_mut().window = Some(window.clone()));
             window.show();
             window.center_window(Some(&Size { width: 400, height: 620 }));

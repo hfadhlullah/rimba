@@ -79,12 +79,26 @@ jobs:
       - name: Build
         run: |
           $env:CEF_PATH = "$env:GITHUB_WORKSPACE\third_party\cef"
-          tools\windows\build.ps1
+          tools\windows\build.ps1 -Installer -UpdateTest
       - uses: actions/upload-artifact@v4
         with:
           name: Rimba-windows-x64
           path: target/Rimba-windows-x64
           retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rimba-Setup-x64
+          path: target/setup/Rimba-Setup-x64.exe
+          retention-days: 14
+          if-no-files-found: error
+          compression-level: 0
+      # An older Rimba for the update check: never in what people get.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rimba-update-test
+          path: target/update-test
+          retention-days: 3
           if-no-files-found: error
       - name: Start it, look at it, close it
         timeout-minutes: 5
@@ -94,6 +108,37 @@ jobs:
         with:
           name: Rimba-windows-smoke
           path: target/smoke
+          retention-days: 14
+
+  # The installer: install, install again, update from an older Rimba, remove.
+  installer:
+    name: installer and update
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: Rimba-Setup-x64
+          path: target/setup
+      - uses: actions/download-artifact@v4
+        with:
+          name: Rimba-update-test
+          path: target/update-test
+      - run: tools\windows\install-test.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Rimba-windows-installer-test
+          path: |
+            target/install-test
+            target/e2e
           retention-days: 14
 
   # The interface, by its own checks on the desktop of a Windows machine (tools/windows/e2e.ps1).

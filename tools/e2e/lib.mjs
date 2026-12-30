@@ -196,7 +196,7 @@ export function startRimba({ data, args = [], env = {}, extension = false, log, 
   const e = { RIMBA_HOVER_HINT: '1', RIMBA_START_URL: 'https://en.wikipedia.org/wiki/Main_Page', ...process.env, ...env, DISPLAY, XDG_DATA_HOME: data, RIMBA_DEBUG: '1' };
   delete e.WAYLAND_DISPLAY;
   if (WIN) {
-    const dir = join(ROOT, 'target/Rimba-windows-x64');
+    const dir = process.env.E2E_APP || join(ROOT, 'target/Rimba-windows-x64');
     const proc = spawn(join(dir, 'rimba.exe'), [`--remote-debugging-port=${PORT}`, ...args], {
       cwd: dir, env: { ...e, RIMBA_DATA_DIR: join(data, 'rimba') }, stdio: ['ignore', fd, fd],
     });

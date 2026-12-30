@@ -2,6 +2,7 @@
 # Pack a finished release bundle (`just build release`) as one file:
 # target/dist/Rimba-x86_64.AppImage. Run inside the rimba-dev toolbox, or `just appimage`.
 #   BUNDLE=<dir>   the bundle to pack (default target/bundle; it is only read)
+#   OUT=<file>     the file to make (default target/dist/Rimba-x86_64.AppImage)
 #   JOBS=<n>       compression threads (default 6)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -11,7 +12,7 @@ work=target/appimage
 dl=$work/downloads
 appdir=$work/Rimba.AppDir
 app=$appdir/usr/lib/rimba
-out=target/dist/Rimba-x86_64.AppImage
+out="${OUT:-target/dist/Rimba-x86_64.AppImage}"
 
 for t in curl ar tar zstd xz strip sha256sum desktop-file-validate; do
   command -v $t >/dev/null || { echo "missing: $t (sudo dnf install binutils zstd desktop-file-utils)" >&2; exit 1; }
@@ -95,4 +96,4 @@ ARCH=x86_64 nice -n 15 "$dl/appimagetool-1.9.1" --appimage-extract-and-run --no-
   --mksquashfs-opt -processors --mksquashfs-opt "${JOBS:-6}" \
   --mksquashfs-opt -Xcompression-level --mksquashfs-opt 19 "$appdir" "$out"
 ls -l "$out"
-(cd target/dist && sha256sum Rimba-x86_64.AppImage | tee Rimba-x86_64.AppImage.sha256)
+(cd "$(dirname "$out")" && f=$(basename "$out") && sha256sum "$f" | tee "$f.sha256")

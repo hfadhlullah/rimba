@@ -3258,6 +3258,18 @@ wrap_client! {
     }
 }
 
+wrap_display_handler! {
+    struct PopupDisplayHandler;
+
+    impl DisplayHandler {
+        fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
+            if let (Some(b), Some(t)) = (browser, title) {
+                crate::tabs::dress_popup(b, Some(&t.to_string()));
+            }
+        }
+    }
+}
+
 wrap_life_span_handler! {
     struct DevToolsLifeSpan;
 
@@ -3286,6 +3298,7 @@ wrap_client! {
 
     impl Client {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(PopupLifeSpanHandler::new(self.tab)) }
+        fn display_handler(&self) -> Option<DisplayHandler> { Some(PopupDisplayHandler::new()) }
         fn request_handler(&self) -> Option<RequestHandler> { Some(PageRequestHandler::new(self.tab)) }
         fn download_handler(&self) -> Option<DownloadHandler> { Some(crate::downloads::PageDownloadHandler::new()) }
         fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(PopupKeyboardHandler::new()) }

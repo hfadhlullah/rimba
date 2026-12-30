@@ -156,10 +156,11 @@ fn pass(mut from: impl Read, mut to: impl Write, file: &File) -> Result<(), Stri
     is_file(size, hash, file)
 }
 
+const DAMAGED: &str = "The download is damaged or was changed. It was deleted.";
+
 fn is_file(size: u64, hash: Sha256, file: &File) -> Result<(), String> {
     let same = size == file.size && Some(hash.finalize().to_vec()) == unhex(&file.sha256);
-    same.then_some(())
-        .ok_or_else(|| "The download is damaged or was changed. It was deleted.".into())
+    same.then_some(()).ok_or_else(|| DAMAGED.into())
 }
 
 // ------------------------------------------------------------------ what About shows
@@ -394,6 +395,8 @@ pub fn download() {
     let last = std::rc::Rc::new(std::cell::Cell::new(Instant::now()));
     LAST_PIECE.with(|l| *l.borrow_mut() = Some(last.clone()));
     let (mut got, size) = (0u64, o.file.size);
+    let over = std::rc::Rc::new(std::cell::Cell::new(false));
+    let too_long = over.clone();
     watch(run);
     fetch(
         &format!(
@@ -404,6 +407,7 @@ pub fn download() {
         ),
         Box::new(move |bytes| {
             got += bytes.len() as u64;
+            over.set(got > size);
             last.set(Instant::now());
             let percent = (got * 100 / size).min(100) as u32;
             if is_now(run) && with(|u| std::mem::replace(&mut u.percent, percent) != percent) {
@@ -413,9 +417,17 @@ pub fn download() {
             is_now(run) && got <= size && to.send(bytes.to_vec()).is_ok()
         }),
         Box::new(move |result| {
+            let got_some = || with(|u| u.percent > 0);
             match result {
                 Ok(()) => drop(end.send(())),
                 Err(e) => {
+                    let e = if too_long.get() {
+                        DAMAGED.to_string()
+                    } else if got_some() {
+                        "The download broke off. Check your connection.".to_string()
+                    } else {
+                        e
+                    };
                     // The writer may have said why it stopped (a full disk).
                     crate::bridge::post_ui_delayed(300, move || {
                         if is_now(run) && with(|u| u.state == "downloading") {
@@ -651,6 +663,20 @@ fn put(file: &Path, o: &Offer) -> Result<Ready, String> {
         command.env_remove(name);
     }
     command.process_group(0);
+    // Chromium's files and sockets are not marked to stay behind: the new Rimba would hold this
+    // one's open.
+    // SAFETY: one system call, which is allowed between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            libc::syscall(
+                libc::SYS_close_range,
+                3u32,
+                u32::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            );
+            Ok(())
+        });
+    }
     Ok(Ready {
         command,
         _held: None,

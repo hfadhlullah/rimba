@@ -1,6 +1,10 @@
 # Builds Rimba for Windows and lays out a folder that runs: target\Rimba-windows-x64.
 # Needs MSVC's environment (cl, link), the pinned Rust, Python, CEF_PATH (export-cef-dir) and a built
-# ui\dist. A test build: unsigned, and part 1 of the port only.
+# ui\dist. Unsigned.
+#   -Installer   also makes target\setup\Rimba-Setup-x64.exe (Inno Setup 6)
+#   -UpdateTest  also makes target\update-test\rimba.dll: an older Rimba that takes its updates from
+#                tools\e2e\g111-update.mjs, for that check only
+param([switch]$Installer, [switch]$UpdateTest)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location (Join-Path $PSScriptRoot '..\..')
@@ -20,15 +24,24 @@ $env:RUSTFLAGS = '-C target-feature=+crt-static'
 $link = @('-C', 'link-arg=delayimp.lib')
 foreach ($d in 'user32', 'gdi32', 'shell32', 'shlwapi', 'shcore', 'comctl32', 'ole32', 'oleaut32',
   'winmm', 'propsys', 'setupapi', 'powrprof', 'version', 'imm32', 'dwmapi') { $link += '-C', "link-arg=/DELAYLOAD:$d.dll" }
+# The DLL cargo made last.
+function Newest {
+  Get-ChildItem "target\$target\release" -Recurse -Filter rimba.dll | Sort-Object LastWriteTime | Select-Object -Last 1
+}
 try {
   [IO.File]::WriteAllText("$PWD\$manifest",
     $original + "`n[lib]`nname = `"rimba`"`ncrate-type = [`"cdylib`"]`npath = `"src/main.rs`"`n")
+  if ($UpdateTest) {
+    Get-Content tools\e2e\update-test.env | ForEach-Object { $n, $v = $_ -split '=', 2; Set-Item "env:$n" $v }
+    cargo rustc --release --locked -p rimba --lib --target $target --features update-test -- @link
+    New-Item -ItemType Directory target\update-test -Force | Out-Null
+    Copy-Item (Newest) target\update-test\rimba.dll
+  }
   cargo rustc --release --locked -p rimba --lib --target $target -- @link
 } finally {
   [IO.File]::WriteAllText("$PWD\$manifest", $original)
 }
-$dll = Get-ChildItem "target\$target\release" -Recurse -Filter rimba.dll |
-  Sort-Object LastWriteTime | Select-Object -Last 1
+$dll = Newest
 if (-not $dll) { throw 'cargo made no rimba DLL' }
 
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
@@ -57,7 +70,7 @@ Invoke-WebRequest 'https://raw.githubusercontent.com/chromiumembedded/cef/e603d9
   -OutFile "$out\licenses\CEF-LICENSE.txt"
 python -I tools\windows\notices.py $target "$out\licenses\third-party.txt"
 @'
-Rimba for Windows: a test build, for Windows 10 and 11 (64-bit).
+Rimba for Windows 10 and 11 (64-bit).
 Not signed, so Windows may warn before it runs: More info, then Run anyway.
 
 Start:  rimba.exe  (or: rimba.exe https://example.com)
@@ -69,7 +82,8 @@ WORKS
   menu, the Box (Ctrl+D or the page menu saves the page), ad blocking, bookmarks from Chrome and Firefox (Settings,
   Search and Box), downloads that can be stopped or moved to the Recycle Bin, and all of it again
   after a restart. Dragging inside the sidebar, and a tab onto the Save zone. Dragging text,
-  pictures and links from a page, and files from Explorer, onto the Save zone.
+  pictures and links from a page, and files from Explorer, onto the Save zone. Settings, About looks
+  for a new version and installs it, in a Rimba that came with the installer.
 
 NOT YET
   - Several windows (Ctrl+N), a tab dragged out of the window, split view: these do nothing for now.
@@ -78,7 +92,6 @@ NOT YET
   - Rimba Vault (passwords), and H.264, AAC and protected video.
   - Esc does not close the Ctrl+Tab list: Windows opens the Start menu for Ctrl+Esc.
   - The window layouts Windows 11 offers when the pointer rests on the maximise button.
-  - An installer.
 
 PLEASE TRY ON YOUR PC (the test machine cannot show these)
   1. The window's corners are round and it has a shadow (Windows 11; Windows 10 stays square).
@@ -95,3 +108,9 @@ PLEASE TRY ON YOUR PC (the test machine cannot show these)
 $mb = (Get-ChildItem $out -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
 Write-Host ('laid out {0}: {1:N0} MB' -f $out, $mb)
 Get-ChildItem $out | Format-Table Name, Length
+
+if ($Installer) {
+  $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+  & $iscc /Qp "/DVersion=$version" tools\windows\installer.iss
+  Get-Item target\setup\Rimba-Setup-x64.exe | Format-Table Name, Length
+}

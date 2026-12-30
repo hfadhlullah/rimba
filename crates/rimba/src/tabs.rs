@@ -1590,7 +1590,6 @@ pub fn on_popup_destroyed(window: &Window) {
     after_browser_gone();
 }
 
-/// A popup browser exists (a page's `window.open` with features, in a window CEF made).
 /// Whether the window manager's active window is a popup's or DevTools' window (Rimba's process,
 /// but not one of Rimba's own windows).
 fn popup_active() -> bool {
@@ -1609,7 +1608,34 @@ fn popup_active() -> bool {
     })
 }
 
+/// The window CEF made for a popup or DevTools gets Rimba's icon, and `title` when there is one.
+pub fn dress_popup(browser: &Browser, title: Option<&str>) {
+    let mut browser = browser.clone();
+    let Some(window) = browser_view_get_for_browser(Some(&mut browser)).and_then(|v| v.window())
+    else {
+        return;
+    };
+    match title {
+        Some(t) => window.set_title(Some(&CefString::from(t))),
+        None => crate::platform::set_window_icon(&window),
+    }
+}
+
+/// A popup browser exists (a page's `window.open` with features, in a window CEF made).
 pub fn on_popup_browser_created(browser: &Browser) {
+    // Its window is there once CEF is done with this call.
+    let id = browser.identifier();
+    crate::bridge::post_ui(move || {
+        let made = with_tabs(|t| {
+            t.popup_browsers
+                .iter()
+                .find(|b| b.identifier() == id)
+                .cloned()
+        });
+        if let Some(b) = made {
+            dress_popup(&b, None);
+        }
+    });
     let quitting = with_tabs(|t| {
         t.alive += 1;
         t.popup_browsers.push(browser.clone());

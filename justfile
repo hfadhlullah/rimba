@@ -123,6 +123,21 @@ install-dev: (build "release")
 appimage: (build "release")
     tools/appimage/build.sh
 
+# The bundle as an older Rimba that takes its updates from tools/e2e/g111-update.mjs, for that check
+# only: target/bundle-update-test beside target/bundle (build that first, with the same profile).
+build-update-test profile="debug":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export CEF_PATH="{{cef_dir}}"
+    eval "$(sed 's/^/export /' tools/e2e/update-test.env)"
+    flag=""; [ "{{profile}}" = "release" ] && flag="--release"
+    cp -f target/bundle/rimba target/rimba-real
+    cargo build $flag -p rimba --features update-test
+    rm -rf target/bundle-update-test && cp -al target/bundle target/bundle-update-test
+    rm target/bundle-update-test/rimba && cp target/{{profile}}/rimba target/bundle-update-test/rimba
+    # What `just build` made stays the one in target/<profile>.
+    mv -f target/rimba-real target/{{profile}}/rimba
+
 # Run Rimba (X11 through XWayland). Extra args go to the app, e.g. `just run https://example.com`.
 run *args: build
     cd target/bundle && ./rimba --ozone-platform=x11 {{args}}
