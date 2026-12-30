@@ -81,6 +81,9 @@
   $effect(() => {
     if (!grid) return;
     const measure = () => {
+      // The sidebar slid away is a few pixels wide: one column then would fold the favorites into
+      // "+N", still there for a moment when it slides back in.
+      if (grid!.clientWidth < 100) return;
       const c = getComputedStyle(grid!).gridTemplateColumns;
       if (c && c !== 'none') cols = c.split(' ').length;
     };
