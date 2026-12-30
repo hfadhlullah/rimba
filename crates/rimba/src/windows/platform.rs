@@ -43,7 +43,7 @@ fn hwnd(window: &Window) -> HWND {
 }
 
 /// Pages are drawn at the screen's own resolution, not scaled up by Windows. Called before CEF
-/// starts, in every process.
+/// starts, in the browser process.
 pub fn start_process() {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
 }

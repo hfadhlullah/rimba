@@ -49,8 +49,28 @@ mod youtube_ads;
 use cef::*;
 
 fn main() {
-    #[cfg(windows)]
-    platform::start_process();
+    run(std::ptr::null_mut());
+}
+
+/// The way in on Windows with Chromium's sandbox: `rimba.exe` is CEF's `bootstrap.exe`, which
+/// sets the sandbox up, loads Rimba as `rimba.dll` and calls this (tools/windows/build.ps1).
+/// Rimba built as a plain `.exe` starts in `main` and has no sandbox.
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+#[allow(non_snake_case)]
+pub extern "C" fn RunWinMain(
+    _instance: sys::HINSTANCE,
+    _command_line: *mut u16,
+    _show: i32,
+    sandbox_info: *mut std::ffi::c_void,
+    _version: *mut std::ffi::c_void,
+) -> i32 {
+    run(sandbox_info.cast());
+    0
+}
+
+/// `sandbox_info` is what CEF's Windows sandbox needs (null without it, and on Linux).
+fn run(sandbox_info: *mut u8) {
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
 
     let args = args::Args::new();
@@ -63,6 +83,9 @@ fn main() {
     // Rimba Vault Local's certificate exists before the engine reads its command line (in
     // `execute_process`): the pin to it is passed only then.
     if is_browser {
+        // Not in the others: a sandboxed renderer may not touch user32.dll.
+        #[cfg(windows)]
+        platform::start_process();
         vault_server::ensure_identity();
         // Which launcher entry started Rimba, read before Chromium moves the process into a
         // systemd unit of its own (see `platform::app_id`).
@@ -70,11 +93,7 @@ fn main() {
         let _ = platform::app_id();
     }
     let mut app = app::RimbaApp::new();
-    let ret = execute_process(
-        Some(args.as_main_args()),
-        Some(&mut app),
-        std::ptr::null_mut(),
-    );
+    let ret = execute_process(Some(args.as_main_args()), Some(&mut app), sandbox_info);
     if !is_browser {
         // Renderer, GPU or utility process: CEF ran it to completion.
         std::process::exit(ret.max(0));
@@ -92,7 +111,10 @@ fn main() {
     wait_for_quit(&data_dir, &cache);
     clear_stale_lock(&cache);
     let settings = Settings {
-        no_sandbox: 1,
+        no_sandbox: (!cfg!(windows) || sandbox_info.is_null()) as i32,
+        // Beside the data, not CEF's default (a debug.log in the program's folder).
+        #[cfg(windows)]
+        log_file: CefString::from(data_dir.join("cef.log").to_string_lossy().as_ref()),
         root_cache_path: CefString::from(cache.to_string_lossy().as_ref()),
         cache_path: CefString::from(cache.to_string_lossy().as_ref()),
         log_severity: LogSeverity::WARNING,
@@ -109,7 +131,7 @@ fn main() {
         Some(args.as_main_args()),
         Some(&settings),
         Some(&mut app),
-        std::ptr::null_mut(),
+        sandbox_info,
     ) != 1
     {
         eprintln!("rimba: the engine did not start (another Rimba may already be running)");
@@ -182,9 +204,21 @@ fn clear_stale_lock(profile: &std::path::Path) {
     }
 }
 
-/// Windows keeps no log yet: messages go to the console Rimba was started from.
-#[cfg(not(unix))]
-fn log_to_file() {}
+/// Started from Explorer, Rimba's messages went nowhere: keep them in `rimba.log` in the data
+/// folder (a new one at every start). A caller that chose where they go keeps them.
+#[cfg(windows)]
+fn log_to_file() {
+    use std::os::windows::io::{AsRawHandle, IntoRawHandle};
+    use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
+    if !std::io::stderr().as_raw_handle().is_null() {
+        return;
+    }
+    let dir = app::data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(f) = std::fs::File::create(dir.join("rimba.log")) {
+        unsafe { SetStdHandle(STD_ERROR_HANDLE, f.into_raw_handle()) };
+    }
+}
 
 /// Started from a launcher, Rimba's messages went nowhere: keep them in
 /// `~/.local/state/rimba/rimba.log`.
