@@ -3218,31 +3218,15 @@ wrap_client! {
 }
 
 // The microphone is allowed for every page, without asking (voice chat on chatgpt.com and the
-// like). Rimba has no Chrome toolbar for Chrome's own permission bubble to hang from, so without
-// this the request was silently denied. Everything else (camera, screen, other permissions) keeps
-// CEF's default handling. Stopgap until a per-site prompt exists.
+// like). Answered at Chrome's permission prompt, not in `on_request_media_access_permission`: a
+// grant there bypasses Chrome's permission store, so the page got its stream but
+// `permissions.query` still said "prompt" and the device names stayed blank, which a site can take
+// for "no permission" (Teams). Everything else (camera, camera with microphone, other
+// permissions) shows Chrome's own prompt. Stopgap until a per-site prompt exists.
 wrap_permission_handler! {
     struct MicPermissionHandler;
 
     impl PermissionHandler {
-        fn on_request_media_access_permission(
-            &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            _requesting_origin: Option<&CefString>,
-            requested_permissions: u32,
-            callback: Option<&mut MediaAccessCallback>,
-        ) -> i32 {
-            let mic = MediaAccessPermissionTypes::DEVICE_AUDIO_CAPTURE.get_raw();
-            match callback {
-                Some(cb) if requested_permissions == mic => {
-                    cb.cont(mic);
-                    1
-                }
-                _ => 0,
-            }
-        }
-
         fn on_show_permission_prompt(
             &self,
             _browser: Option<&mut Browser>,

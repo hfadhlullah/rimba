@@ -19,6 +19,11 @@ try {
   const mic = await cdp('localhost:8140', ask('{ audio: true }'));
   console.log('   audio:', mic);
   check('mic is granted without a prompt', mic === 'ok:1', mic);
+  // The grant must be on record: sites (Teams) check the state and the device names, not only the stream.
+  const state = await cdp('localhost:8140', `navigator.permissions.query({ name: 'microphone' }).then((s) => s.state)`);
+  check('the page sees the mic as granted', state === 'granted', state);
+  const label = await cdp('localhost:8140', `navigator.mediaDevices.enumerateDevices().then((d) => d.find((x) => x.kind === 'audioinput')?.label ?? '')`);
+  check('the page sees the mic names', label !== '', label);
   const cam = await cdp('localhost:8140', ask('{ video: true }'));
   console.log('   video:', cam);
   check('camera is not silently granted', cam !== 'ok:1', cam);
