@@ -82,8 +82,8 @@ fn control_line() -> u32 {
 
 // ---------------------------------------------------------------- shapes
 
-fn rect(x: i32, y: i32, w: i32, h: i32) -> x11_dl::xlib::XRectangle {
-    x11_dl::xlib::XRectangle {
+fn rect(x: i32, y: i32, w: i32, h: i32) -> crate::xsurface::XRectangle {
+    crate::xsurface::XRectangle {
         x: x as i16,
         y: y as i16,
         width: w.max(0) as u16,
@@ -107,7 +107,7 @@ fn inset(h: i32, r: i32, y: i32) -> i32 {
 
 /// The pixels of a `t` wide ring round a `w` x `h` rounded rectangle (radius `r`), one or two
 /// runs per row: the 1-bit shape the outline and the active ring are cut to.
-pub fn ring_rects(w: i32, h: i32, r: i32, t: i32) -> Vec<x11_dl::xlib::XRectangle> {
+pub fn ring_rects(w: i32, h: i32, r: i32, t: i32) -> Vec<crate::xsurface::XRectangle> {
     let mut out = Vec::new();
     let (iw, ih, ir) = (w - 2 * t, h - 2 * t, (r - t).max(0));
     for y in 0..h {
@@ -122,7 +122,7 @@ pub fn ring_rects(w: i32, h: i32, r: i32, t: i32) -> Vec<x11_dl::xlib::XRectangl
         out.push(rect(w - i, y, (i - o).max(1), 1));
     }
     // Rows that are the same are one rectangle.
-    let mut merged: Vec<x11_dl::xlib::XRectangle> = Vec::new();
+    let mut merged: Vec<crate::xsurface::XRectangle> = Vec::new();
     for r in out {
         if let Some(m) = merged.iter_mut().rev().take(2).find(|m| {
             m.x == r.x && m.width == r.width && m.y as i32 + m.height as i32 == r.y as i32

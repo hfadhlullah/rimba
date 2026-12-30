@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use crate::messages::{self, TabInfo, TabsList};
+use crate::platform::WindowId;
 use crate::views;
 
 pub mod spaces;
@@ -1276,7 +1277,7 @@ pub fn on_favicon(tab: u32, data_url: String) {
 /// A tab's page browser exists now (`on_after_created`): its window is a child of Rimba's
 /// window. The active tab's is shown; any other one is hidden.
 pub fn on_browser_created(tab: u32, browser: &Browser) {
-    let xid = browser.host().map_or(0, |h| h.window_handle());
+    let xid = browser.host().map_or(0, |h| h.xid());
     let id = browser.identifier();
     // A browser made with the page's client while the tab already has its page: an extra one
     // (DevTools, should `on_before_dev_tools_popup` not have given it a client of its own), kept
@@ -1484,7 +1485,7 @@ pub fn on_main_window_destroyed() {
         .spawn(|| {
             std::thread::sleep(std::time::Duration::from_secs(8));
             eprintln!("[tabs] still running 8 s after the window closed: exiting");
-            unsafe { libc::_exit(0) }
+            crate::platform::exit_now()
         });
     with_tabs(|t| t.window = None);
     views::close_overlays();
@@ -1505,10 +1506,7 @@ pub fn on_popup_created(window: Window) {
 }
 
 pub fn on_popup_destroyed(window: &Window) {
-    with_tabs(|t| {
-        t.popups
-            .retain(|p| p.window_handle() != window.window_handle())
-    });
+    with_tabs(|t| t.popups.retain(|p| p.xid() != window.xid()));
     after_browser_gone();
 }
 
@@ -1524,10 +1522,10 @@ fn popup_active() -> bool {
         return true;
     }
     with_tabs(|t| {
-        t.popups.iter().any(|w| w.window_handle() == xid)
+        t.popups.iter().any(|w| w.xid() == xid)
             || t.popup_browsers
                 .iter()
-                .any(|b| b.host().is_some_and(|h| h.window_handle() == xid))
+                .any(|b| b.host().is_some_and(|h| h.xid() == xid))
     })
 }
 
@@ -2597,7 +2595,7 @@ pub fn move_to_window(tab: u32, win: u32) {
         !t.list.iter().any(|x| x.window == from)
     });
     // Into the other window: its page window changes parent, then it is shown there.
-    let host = views::window_of(win).map_or(0, |w| w.window_handle());
+    let host = views::window_of(win).map_or(0, |w| w.xid());
     if xid != 0 && host != 0 {
         crate::xsurface::reparent_page(xid, host);
         views::mark_moved(xid);
@@ -2635,7 +2633,7 @@ fn adopt_tab(tab: u32, win: u32) {
         }
     });
     views::release_tab(tab);
-    let host = views::window_of(win).map_or(0, |w| w.window_handle());
+    let host = views::window_of(win).map_or(0, |w| w.xid());
     if xid != 0 && host != 0 {
         crate::xsurface::set_net_hidden(xid, true);
         crate::xsurface::unmap(xid);
@@ -2771,7 +2769,7 @@ pub fn on_window_destroyed(id: u32) {
         }
         if t.window
             .as_ref()
-            .is_some_and(|w| views::window_by_xid(w.window_handle()).is_none())
+            .is_some_and(|w| views::window_by_xid(w.xid()).is_none())
         {
             t.window = views::window_of(win);
         }

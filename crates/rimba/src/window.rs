@@ -16,6 +16,7 @@
 use cef::*;
 use std::cell::RefCell;
 
+use crate::platform::WindowId;
 use crate::views;
 
 // A Rimba window: `id` 0 is the first, the others are opened by Ctrl+N, a tab torn out or the
@@ -129,7 +130,7 @@ wrap_window_delegate! {
 
         fn on_window_destroyed(&self, window: Option<&mut Window>) {
             if let Some(w) = window {
-                crate::platform::forget_window(w.window_handle());
+                crate::platform::forget_window(w.xid());
             }
             crate::tabs::on_window_destroyed(self.id);
         }
@@ -267,7 +268,7 @@ wrap_window_delegate! {
 
         fn on_window_destroyed(&self, window: Option<&mut Window>) {
             if let Some(w) = window {
-                crate::platform::forget_window(w.window_handle());
+                crate::platform::forget_window(w.xid());
             }
             *self.view.borrow_mut() = None;
         }

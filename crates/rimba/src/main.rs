@@ -2,6 +2,9 @@
 //! utility processes, so `execute_process` runs first in every process.
 
 #![allow(clippy::collapsible_if, clippy::type_complexity)]
+// Until Rimba's own windows are ported (`windows/xsurface.rs`) nothing sends their events there,
+// so the code that handles them has no caller.
+#![cfg_attr(windows, allow(dead_code))]
 
 mod app;
 mod box_store;
@@ -14,6 +17,9 @@ mod essentials;
 mod extensions;
 mod favorites;
 mod file_chooser;
+#[cfg(windows)]
+#[path = "windows/first_window.rs"]
+mod first_window;
 mod flyer;
 mod hint;
 mod import;
@@ -24,19 +30,27 @@ mod panel;
 mod platform;
 mod scheme;
 mod settingsview;
+mod shape;
 mod split;
 mod splitview;
+mod surface;
 mod tabs;
 mod toast;
 mod vault_server;
 mod views;
 mod window;
+#[cfg(windows)]
+#[path = "windows/xsurface.rs"]
+mod xsurface;
+#[cfg(not(windows))]
 mod xsurface;
 mod youtube_ads;
 
 use cef::*;
 
 fn main() {
+    #[cfg(windows)]
+    platform::start_process();
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
 
     let args = args::Args::new();
@@ -168,8 +182,13 @@ fn clear_stale_lock(profile: &std::path::Path) {
     }
 }
 
+/// Windows keeps no log yet: messages go to the console Rimba was started from.
+#[cfg(not(unix))]
+fn log_to_file() {}
+
 /// Started from a launcher, Rimba's messages went nowhere: keep them in
 /// `~/.local/state/rimba/rimba.log`.
+#[cfg(unix)]
 fn log_to_file() {
     // Only when they would be lost (a launcher gives /dev/null): a terminal, a pipe or a file
     // the caller chose (the tests' logs) keeps them.

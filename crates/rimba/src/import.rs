@@ -52,8 +52,8 @@ pub struct Source {
 /// The home folder the search starts from.
 pub fn home() -> PathBuf {
     std::env::var_os("RIMBA_IMPORT_HOME")
-        .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
+        .or_else(crate::app::home_dir)
         .unwrap_or_default()
 }
 

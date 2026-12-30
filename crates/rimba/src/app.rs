@@ -5,11 +5,31 @@ use cef::*;
 use std::cell::RefCell;
 use std::path::PathBuf;
 
+/// The home folder.
+pub fn home_dir() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(name).map(PathBuf::from)
+}
+
+/// `%LOCALAPPDATA%\Rimba` (`RIMBA_DATA_DIR` names another folder, for checks).
+#[cfg(windows)]
+pub fn data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("RIMBA_DATA_DIR") {
+        return PathBuf::from(dir);
+    }
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join("AppData").join("Local")))
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("Rimba")
+}
+
 /// `~/.local/share/rimba` (honours `XDG_DATA_HOME`).
+#[cfg(not(windows))]
 pub fn data_dir() -> PathBuf {
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .or_else(|| home_dir().map(|h| h.join(".local/share")))
         .unwrap_or_else(|| PathBuf::from("."));
     base.join("rimba")
 }
@@ -38,7 +58,7 @@ wrap_app! {
                 | SchemeOptions::SECURE.get_raw()
                 | SchemeOptions::CORS_ENABLED.get_raw()
                 | SchemeOptions::FETCH_ENABLED.get_raw();
-            registrar.add_custom_scheme(Some(&name), options as i32);
+            registrar.add_custom_scheme(Some(&name), options as _);
         }
 
         fn on_before_command_line_processing(
@@ -130,6 +150,11 @@ wrap_browser_process_handler! {
             // Only the Rimba that owns the profile gets here (see extensions::prune_slim).
             crate::extensions::prune_slim();
             crate::extensions::allow_reload();
+            #[cfg(windows)]
+            if !crate::first_window::full() {
+                crate::first_window::open();
+                return;
+            }
             crate::window::open_main_window();
             crate::tabs::start_sleep_timer();
         }

@@ -244,10 +244,10 @@ struct Inner {
     click: Cell<(u64, i32, i32, i32)>,
     generation: Cell<u32>,
     /// The shape that takes the pointer, to put on the window manager's frame once there is one.
-    input: RefCell<Vec<x11_dl::xlib::XRectangle>>,
+    input: RefCell<Vec<crate::xsurface::XRectangle>>,
     /// What was last sent to the X server and the page, so a panel that only moves (the flyer,
     /// every 8 ms) costs one move request.
-    last_bounding: RefCell<Vec<x11_dl::xlib::XRectangle>>,
+    last_bounding: RefCell<Vec<crate::xsurface::XRectangle>>,
     css: Cell<(bool, i32)>,
     cm: Cell<(bool, Option<Instant>)>,
     /// Flat on the window colour (the pinned sidebar): square, no shadow.
@@ -382,7 +382,7 @@ fn start_browser(kind: Kind) {
     i.creating.set(true);
     i.loaded.set(false);
     let mut client = PanelClient::new(kind);
-    let info = WindowInfo::default().set_as_windowless(0);
+    let info = WindowInfo::default().set_as_windowless(crate::platform::os_window(0));
     let settings = BrowserSettings {
         // Transparent: what the page does not paint is see-through.
         background_color: 0,
@@ -622,9 +622,9 @@ fn composited_now(i: &Rc<Inner>) -> bool {
 
 /// `rects` cut to the box `vis` (x0, y0, x1, y1): what is left of each, none for what is outside.
 fn clip_rects(
-    rects: &[x11_dl::xlib::XRectangle],
+    rects: &[crate::xsurface::XRectangle],
     vis: (i32, i32, i32, i32),
-) -> Vec<x11_dl::xlib::XRectangle> {
+) -> Vec<crate::xsurface::XRectangle> {
     rects
         .iter()
         .filter_map(|r| {
@@ -633,7 +633,7 @@ fn clip_rects(
                 (r.x as i32 + r.width as i32).min(vis.2),
                 (r.y as i32 + r.height as i32).min(vis.3),
             );
-            (x1 > x0 && y1 > y0).then_some(x11_dl::xlib::XRectangle {
+            (x1 > x0 && y1 > y0).then_some(crate::xsurface::XRectangle {
                 x: x0 as i16,
                 y: y0 as i16,
                 width: (x1 - x0) as u16,
@@ -781,7 +781,7 @@ fn layout(i: &Rc<Inner>, rect: (i32, i32, i32, i32), clip: (i32, i32, i32, i32))
             *i.input.borrow_mut() = input.clone();
             xsurface::set_shape(xid, false, &mut input);
         }
-        let mut visible = vec![x11_dl::xlib::XRectangle {
+        let mut visible = vec![crate::xsurface::XRectangle {
             x: vis.0 as i16,
             y: vis.1 as i16,
             width: (vis.2 - vis.0).max(1) as u16,
@@ -1840,7 +1840,7 @@ wrap_display_handler! {
         fn on_cursor_change(
             &self,
             _browser: Option<&mut Browser>,
-            _cursor: std::os::raw::c_ulong,
+            _cursor: crate::platform::OsCursor,
             type_: CursorType,
             _info: Option<&CursorInfo>,
         ) -> i32 {
@@ -1933,7 +1933,7 @@ fn draw_corners(c: &Corners) {
 
 /// The shape of piece `corner`: every pixel the arc cuts, one run per row. The page shows in the
 /// rest.
-fn corner_shape(r: i32, corner: usize) -> Vec<x11_dl::xlib::XRectangle> {
+fn corner_shape(r: i32, corner: usize) -> Vec<crate::xsurface::XRectangle> {
     let mut rects = Vec::new();
     for y in 0..r {
         let n = (0..r).filter(|x| outside(r, corner, *x, y) > 0.0).count() as i32;
@@ -1941,7 +1941,7 @@ fn corner_shape(r: i32, corner: usize) -> Vec<x11_dl::xlib::XRectangle> {
             continue;
         }
         let x0 = if corner == 0 || corner == 3 { 0 } else { r - n };
-        rects.push(x11_dl::xlib::XRectangle {
+        rects.push(crate::xsurface::XRectangle {
             x: x0 as i16,
             y: y as i16,
             width: n as u16,

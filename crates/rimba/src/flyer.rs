@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
 use crate::messages::{self, DropNear, DropOver, DropTarget, Empty, FlyerShow};
+use crate::platform::WindowId;
 use crate::views::{self, with_ui};
 
 /// A tab chip: icon and title.
@@ -36,7 +37,7 @@ pub fn show(what: &FlyerShow, rect: &Rect) {
             &messages::to_json(what),
         );
         let newly = with_ui(|ui| !std::mem::replace(&mut ui.flyer_open, true));
-        let parent = with_ui(|ui| ui.window.clone()).map_or(0, |w| w.window_handle());
+        let parent = with_ui(|ui| ui.window.clone()).map_or(0, |w| w.xid());
         let (r, b) = (clamped(rect), bounds());
         crate::panel::show(
             crate::panel::Kind::Flyer,
@@ -96,7 +97,7 @@ fn window_at(x: i32, y: i32) -> Option<u32> {
     let stack = crate::platform::stacking();
     let rank = |id: u32| {
         views::window_of(id)
-            .and_then(|w| stack.iter().position(|s| *s == w.window_handle()))
+            .and_then(|w| stack.iter().position(|s| *s == w.xid()))
             .map_or(-1, |p| p as i64)
     };
     let mut under: Vec<(u32, i64)> = views::window_rects()

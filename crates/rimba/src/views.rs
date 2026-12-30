@@ -15,6 +15,8 @@ use std::sync::{Arc, OnceLock};
 
 use rimba_adblock::Blocker;
 
+use crate::platform::WindowId;
+
 /// How far in from the window's left edge the pointer reveals the hidden sidebar (after the
 /// "Sidebar reveal" delay). 6 px was too hard to hit (user, 2026-11-27).
 pub const HOTSPOT: i32 = 16;
@@ -196,7 +198,7 @@ pub fn window_by_xid(xid: u64) -> Option<u32> {
         }
         ui.others
             .iter()
-            .find(|w| w.window.as_ref().is_some_and(|x| x.window_handle() == xid))
+            .find(|w| w.window.as_ref().is_some_and(|x| x.xid() == xid))
             .map(|w| w.id)
     })
 }
@@ -510,13 +512,13 @@ fn overlays_allowed(ui: &Ui) -> bool {
 /// The tab window is mapped and so is its frame (a desktop switch unmaps it without any
 /// minimised state).
 fn tab_on_screen(w: &Window) -> bool {
-    let h = w.window_handle();
+    let h = w.xid();
     h == 0 || crate::xsurface::viewable(h)
 }
 
 /// The window's X id: the parent of the pages and the embedded panels.
 fn host_xid(ui: &Ui) -> u64 {
-    ui.window.as_ref().map_or(0, |w| w.window_handle())
+    ui.window.as_ref().map_or(0, |w| w.xid())
 }
 
 /// Where the page menu goes: the window's X id (its parent) and the window's bounds, while
@@ -901,12 +903,8 @@ pub fn forget_page_place() {
 /// The corners of the page card follow it (or go away when it is not a card).
 fn sync_corners() {
     let st = with_ui(|ui| {
-        (card_active(ui) && overlays_allowed(ui)).then(|| {
-            (
-                card_rect(ui),
-                ui.window.as_ref().map_or(0, |w| w.window_handle()),
-            )
-        })
+        (card_active(ui) && overlays_allowed(ui))
+            .then(|| (card_rect(ui), ui.window.as_ref().map_or(0, |w| w.xid())))
     });
     match st {
         Some((r, parent)) => {
@@ -1293,7 +1291,7 @@ pub fn show_toast_window() -> bool {
         let Some((r, win, b)) = shown else {
             return false;
         };
-        let parent = win.map_or(0, |w| w.window_handle());
+        let parent = win.map_or(0, |w| w.xid());
         if !crate::panel::show(
             crate::panel::Kind::Toast,
             (r.x, r.y, r.width, r.height),
@@ -1439,7 +1437,7 @@ pub fn show_hint_window() -> bool {
         let Some((r, win, b, newly)) = shown else {
             return false;
         };
-        let parent = win.map_or(0, |w| w.window_handle());
+        let parent = win.map_or(0, |w| w.xid());
         if !crate::panel::show(
             crate::panel::Kind::Hint,
             (r.x, r.y, r.width, r.height),
@@ -1768,7 +1766,7 @@ pub fn layout() {
         if osr(crate::panel::Kind::Zone) {
             let rect = zone_rect(&card_rect(ui));
             if ui.drop_visible && overlays_allowed(ui) {
-                let parent = ui.window.as_ref().map_or(0, |w| w.window_handle());
+                let parent = ui.window.as_ref().map_or(0, |w| w.xid());
                 crate::panel::present(
                     crate::panel::Kind::Zone,
                     (rect.x, rect.y, rect.width, rect.height),
@@ -2297,7 +2295,7 @@ fn sync_window_frame() {
         })
     });
     let Some((w, b, full, min)) = st else { return };
-    let xid = w.window_handle();
+    let xid = w.xid();
     let round = !full && crate::xsurface::composited();
     let r = if round {
         crate::panel::WINDOW_RADIUS
@@ -2329,7 +2327,7 @@ pub fn shown_tab() -> Option<u32> {
 /// passed on to the shown page.
 pub fn set_window(window: &Window) {
     with_ui(|ui| ui.window = Some(window.clone()));
-    let xid = window.window_handle();
+    let xid = window.xid();
     if crate::xsurface::open() {
         crate::xsurface::start_relay(xid);
     }
@@ -2403,7 +2401,7 @@ pub fn attach_overlays() {
         )
     });
     if let Some(p) = parent {
-        crate::panel::set_parent(p.window_handle());
+        crate::panel::set_parent(p.xid());
         for w in overlays.iter().flatten() {
             crate::platform::set_transient_for(w, &p);
             if w.is_visible() == 1 && !crate::platform::is_mapped(w) {
@@ -2608,7 +2606,7 @@ wrap_load_handler! {
         fn on_load_start(&self, _b: Option<&mut Browser>, frame: Option<&mut Frame>, transition: TransitionType) {
             if let Some(f) = frame {
                 if f.is_main() == 1 {
-                    crate::tabs::on_load_start(self.tab, transition.get_raw());
+                    crate::tabs::on_load_start(self.tab, transition.get_raw() as _);
                 }
                 f.execute_java_script(Some(&CefString::from(crate::drop::DRAG_SCRIPT)), None, 0);
                 f.execute_java_script(Some(&CefString::from(crate::tabs::AUDIO_SCRIPT)), None, 0);
@@ -2967,7 +2965,7 @@ wrap_keyboard_handler! {
             &self,
             browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
-            _os_event: Option<&mut sys::XEvent>,
+            _os_event: Option<&mut crate::platform::OsEvent>,
             _is_keyboard_shortcut: Option<&mut i32>,
         ) -> i32 {
             let Some(event) = event else { return 0 };
@@ -3023,7 +3021,7 @@ wrap_keyboard_handler! {
             &self,
             browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
-            _os_event: Option<&mut sys::XEvent>,
+            _os_event: Option<&mut crate::platform::OsEvent>,
             _is_keyboard_shortcut: Option<&mut i32>,
         ) -> i32 {
             let Some(event) = event else { return 0 };
@@ -3288,8 +3286,10 @@ wrap_permission_handler! {
             requested_permissions: u32,
             callback: Option<&mut PermissionPromptCallback>,
         ) -> i32 {
+            // CEF's flags are signed on Windows.
+            let mic: u32 = PermissionRequestTypes::MIC_STREAM.get_raw() as _;
             match callback {
-                Some(cb) if requested_permissions == PermissionRequestTypes::MIC_STREAM.get_raw() => {
+                Some(cb) if requested_permissions == mic => {
                     cb.cont(PermissionRequestResult::ACCEPT);
                     1
                 }
@@ -3346,7 +3346,7 @@ wrap_keyboard_handler! {
             &self,
             _browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
-            _os_event: Option<&mut sys::XEvent>,
+            _os_event: Option<&mut crate::platform::OsEvent>,
             _is_keyboard_shortcut: Option<&mut i32>,
         ) -> i32 {
             let Some(event) = event else { return 0 };
@@ -3376,7 +3376,7 @@ wrap_keyboard_handler! {
             &self,
             _browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
-            _os_event: Option<&mut sys::XEvent>,
+            _os_event: Option<&mut crate::platform::OsEvent>,
             _is_keyboard_shortcut: Option<&mut i32>,
         ) -> i32 {
             let Some(event) = event else { return 0 };
@@ -3418,7 +3418,7 @@ wrap_keyboard_handler! {
             &self,
             _browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
-            _os_event: Option<&mut sys::XEvent>,
+            _os_event: Option<&mut crate::platform::OsEvent>,
             _is_keyboard_shortcut: Option<&mut i32>,
         ) -> i32 {
             let Some(event) = event else { return 0 };
@@ -3542,7 +3542,7 @@ pub fn create_page_browser(url: &str, tab: u32, show: bool) -> bool {
     }
     let info = WindowInfo {
         runtime_style: RuntimeStyle::CHROME,
-        ..WindowInfo::default().set_as_child(parent, &r)
+        ..WindowInfo::default().set_as_child(crate::platform::os_window(parent), &r)
     };
     let mut client = PageClient::new(tab);
     browser_host_create_browser(
@@ -3571,7 +3571,7 @@ pub fn create_hidden_child(url: &str, client: &mut Client) -> bool {
     };
     let info = WindowInfo {
         runtime_style: RuntimeStyle::CHROME,
-        ..WindowInfo::default().set_as_child(parent, &r)
+        ..WindowInfo::default().set_as_child(crate::platform::os_window(parent), &r)
     };
     browser_host_create_browser(
         Some(&info),

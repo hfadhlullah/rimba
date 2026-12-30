@@ -17,7 +17,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::messages::{self, BoxChanged, BoxItemInfo};
@@ -124,11 +123,11 @@ fn write_new(
 ) -> std::io::Result<(String, u64)> {
     let name = format!("{}{ext}", random_hex());
     let tmp = dir.join(format!(".tmp-{}", random_hex()));
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut f = options.open(&tmp)?;
     let done = write(&mut f).and_then(|n| f.sync_all().map(|_| n));
     drop(f);
     match done {
@@ -1302,8 +1301,7 @@ pub fn open_file(id: u32) {
         return toast::show("That file cannot be opened from here", None);
     };
     eprintln!("[box] xdg-open {}", path.display());
-    match std::process::Command::new("xdg-open")
-        .arg(&path)
+    match crate::platform::open_command(&path)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -1524,6 +1522,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_stored_name_resolves_inside_the_folder_and_nothing_else_does() {
         let d = temp_dir("resolve");
@@ -1547,6 +1546,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn stored_files_are_private_and_written_whole() {
         use std::os::unix::fs::PermissionsExt;

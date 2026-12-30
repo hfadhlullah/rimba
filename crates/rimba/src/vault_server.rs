@@ -72,25 +72,17 @@ pub fn available() -> bool {
 }
 
 fn mkdir_private(d: &Path) -> Result<(), String> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(d)
-        .map_err(|e| format!("{}: {e}", d.display()))?;
-    std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))
-        .map_err(|e| format!("{}: {e}", d.display()))
+    rimba_store::private_dir(d).map_err(|e| format!("{}: {e}", d.display()))
 }
 
 fn write_private(p: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let tmp = p.with_extension("new");
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut f = options
         .open(&tmp)
         .map_err(|e| format!("{}: {e}", tmp.display()))?;
     f.write_all(bytes).map_err(|e| e.to_string())?;
@@ -289,6 +281,7 @@ fn start_inner() {
         )
         .stderr(log.map_or(Stdio::null(), Stdio::from));
     // It goes when Rimba goes, even when Rimba is killed.
+    #[cfg(target_os = "linux")]
     unsafe {
         use std::os::unix::process::CommandExt;
         cmd.pre_exec(|| {
@@ -314,6 +307,7 @@ fn start_inner() {
 pub fn stop() {
     WATCHING.store(false, std::sync::atomic::Ordering::Relaxed);
     if let Some(mut ch) = CHILD.lock().unwrap().take() {
+        #[cfg(unix)]
         unsafe {
             libc::kill(ch.id() as i32, libc::SIGTERM);
         }
@@ -508,7 +502,9 @@ pub fn export_ask() {
         .or_else(|| crate::views::with_ui(|ui| ui.settings_view.as_ref().and_then(|v| v.browser())))
         .and_then(|b| b.host());
     let Some(host) = host else { return };
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = crate::app::home_dir()
+        .map(|h| h.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let mut cb = ExportFolder::new();
     host.run_file_dialog(
         FileDialogMode::OPEN_FOLDER,

@@ -17,6 +17,7 @@ use cef::*;
 
 use crate::messages::{self, Empty, MenuItem, MenuOpen};
 use crate::panel::{self, Kind};
+use crate::platform::WindowId;
 use crate::{box_store, flyer, tabs, views};
 
 // Chromium's command ids (cef_command_ids.h, CEF 156).
@@ -264,7 +265,7 @@ pub fn run(
     .unwrap_or(1.0);
     let page_at = (params.xcoord(), params.ycoord());
     // In split view the click is in one pane's page: its own place, not the first pane's.
-    let (ox, oy) = views::pane_offset(browser.host().map_or(0, |h| h.window_handle()));
+    let (ox, oy) = views::pane_offset(browser.host().map_or(0, |h| h.xid()));
     let at = (
         card.x + ox + (page_at.0 as f32 * scale).round() as i32,
         card.y + oy + (page_at.1 as f32 * scale).round() as i32,

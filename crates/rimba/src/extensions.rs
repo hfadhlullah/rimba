@@ -12,6 +12,8 @@ use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::path::PathBuf;
 
+use crate::platform::WindowId;
+
 /// Rimba Vault's extension id: fixed by the public key the bundle puts in its manifest
 /// (`assets/extensions/rimba-vault.pubkey`), so its data survives a reinstall or a move.
 pub const VAULT_ID: &str = "gagabdjcheiaogihddpjjkcgdkhnkegp";
@@ -415,7 +417,7 @@ fn unlock_left() {
         return;
     };
     let now = crate::platform::own_active_xid();
-    if now == 0 || now == w.window_handle() {
+    if now == 0 || now == w.xid() {
         return;
     }
     let starting = STARTING
@@ -490,7 +492,7 @@ fn open_unlock() {
 
 /// The popup window's X window, or 0.
 pub fn popup_xid() -> u64 {
-    POPUP.with(|p| p.borrow().window.as_ref().map_or(0, |w| w.window_handle()))
+    POPUP.with(|p| p.borrow().window.as_ref().map_or(0, |w| w.xid()))
 }
 
 /// Open the first loaded extension's action popup in its own frameless window.
@@ -595,7 +597,7 @@ wrap_life_span_handler! {
             let Some(b) = browser else { return };
             // Off the screen at once: its page is taken over below.
             if let Some(h) = b.host() {
-                let xid = h.window_handle();
+                let xid = h.xid();
                 if xid != 0 {
                     crate::xsurface::unmap(xid);
                 }
@@ -896,7 +898,7 @@ wrap_life_span_handler! {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             if let Some(b) = browser {
                 HELPER.with(|h| h.borrow_mut().browser = Some(b.clone()));
-                crate::tabs::keep_focus_from(b.host().map_or(0, |h| h.window_handle()));
+                crate::tabs::keep_focus_from(b.host().map_or(0, |h| h.xid()));
             }
         }
     }

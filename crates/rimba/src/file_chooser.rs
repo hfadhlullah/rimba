@@ -10,9 +10,12 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::path::Path;
+use std::path::PathBuf;
 
 use cef::*;
+#[cfg(target_os = "linux")]
 use zbus::zvariant::{OwnedValue, Value};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -97,10 +100,12 @@ fn answered(n: u32, paths: Option<Vec<PathBuf>>, failed: bool) {
 
 // ------------------------------------------------------------------ the portal
 
+#[cfg(target_os = "linux")]
 const DEST: &str = "org.freedesktop.portal.Desktop";
 
 /// Ask the portal and wait for the answer: the paths, None when the person cancelled, an error
 /// when there is no portal to ask.
+#[cfg(target_os = "linux")]
 fn portal(ask: &Ask, parent: &str) -> zbus::Result<Option<Vec<PathBuf>>> {
     let conn = zbus::blocking::Connection::session()?;
     let sender = conn
@@ -175,6 +180,14 @@ fn portal(ask: &Ask, parent: &str) -> zbus::Result<Option<Vec<PathBuf>>> {
     Ok((!paths.is_empty()).then_some(paths))
 }
 
+/// Windows has no portal. Chromium shows its own (native) dialog for a page there, see
+/// `on_file_dialog`; a dialog Rimba itself asks for (`ask`) is not ported yet.
+#[cfg(not(target_os = "linux"))]
+fn portal(_ask: &Ask, _parent: &str) -> Result<Option<Vec<PathBuf>>, String> {
+    Err("not on this system yet".into())
+}
+
+#[cfg(target_os = "linux")]
 fn rand_u32() -> u32 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -184,6 +197,7 @@ fn rand_u32() -> u32 {
 
 /// The portal's patterns for what a dialog accepts: `.png` is the glob `*.png` (0), `image/*`
 /// a MIME type (1). Anything else is left out.
+#[cfg(target_os = "linux")]
 fn filters(accept: &[String]) -> Vec<(u32, String)> {
     accept
         .iter()
@@ -202,6 +216,7 @@ fn filters(accept: &[String]) -> Vec<(u32, String)> {
 
 /// A suggested file as (folder, name): `/home/me/Downloads/page.html` gives both; `page.html`
 /// only the name; an existing folder only itself. A folder is given only when it exists.
+#[cfg(target_os = "linux")]
 fn split_default(default: &str) -> (Option<PathBuf>, String) {
     let p = Path::new(default);
     // A folder (Rimba Vault's backup asks from the home folder): start in it.
@@ -220,6 +235,7 @@ fn split_default(default: &str) -> (Option<PathBuf>, String) {
 }
 
 /// The path of a `file://` URI (percent-decoded); None for any other.
+#[cfg(target_os = "linux")]
 fn file_path(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
     let rest = rest.strip_prefix("localhost").unwrap_or(rest);
@@ -282,6 +298,10 @@ wrap_dialog_handler! {
             _accept_descriptions: Option<&mut CefStringList>,
             callback: Option<&mut FileDialogCallback>,
         ) -> i32 {
+            // 0: Chromium shows the system's dialog itself.
+            if cfg!(windows) {
+                return 0;
+            }
             let Some(callback) = callback.cloned() else { return 0 };
             let mode = if mode == FileDialogMode::SAVE {
                 Mode::Save
@@ -313,7 +333,7 @@ wrap_dialog_handler! {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::{Ask, Mode, file_path, filters, portal, split_default};
     use std::path::PathBuf;
