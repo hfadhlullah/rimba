@@ -713,7 +713,10 @@ fn children(host: u64) -> Vec<HWND> {
 
 /// How long the page shown before stays in front of the next one. A page that was hidden is white
 /// until Chromium has drawn it again: two to four frames.
-const COVER_MS: i64 = 80;
+const COVER_MS: i64 = 75;
+/// When it is hidden: some time after the next one came to the front, which may turn white again
+/// when a window over it goes.
+const LEAVE_MS: i64 = 180;
 
 thread_local! {
     /// The page being shown behind the one it replaces (`show_child`), until `unmap` was told.
@@ -734,58 +737,15 @@ pub fn show_child(xid: u64) {
     let Some(front) = front else {
         return stack(xid, HWND_TOP, SWP_SHOWWINDOW);
     };
-    let mode = std::env::var("RIMBA_COVER").unwrap_or_default();
-    if mode == "e" {
-        return stack(xid, HWND_TOP, SWP_SHOWWINDOW);
-    }
-    let mut r: RECT = unsafe { std::mem::zeroed() };
-    unsafe { GetClientRect(h(xid), &mut r) };
-    if mode == "b" {
-        unsafe {
-            windows_sys::Win32::Graphics::Gdi::SetWindowRgn(
-                front,
-                windows_sys::Win32::Graphics::Gdi::CreateRectRgn(0, 0, r.right, r.bottom - 2),
-                1,
-            )
-        };
-        let front = id(front);
-        crate::bridge::post_ui_delayed(400, move || unsafe {
-            windows_sys::Win32::Graphics::Gdi::SetWindowRgn(h(front), std::ptr::null_mut(), 1);
-        });
-    }
-    if mode == "c" || mode == "d" {
-        let mut p = POINT { x: 0, y: 0 };
-        unsafe {
-            windows_sys::Win32::Graphics::Gdi::MapWindowPoints(h(xid), GetParent(h(xid)), &mut p, 1)
-        };
-        if mode == "c" {
-            unsafe {
-                SetWindowPos(
-                    h(xid),
-                    front,
-                    -r.right - 100,
-                    p.y,
-                    0,
-                    0,
-                    SWP_NOSIZE | SWP_NOACTIVATE,
-                )
-            };
-        }
-        crate::bridge::post_ui_delayed(COVER_MS - 5, move || unsafe {
-            SetWindowPos(
-                h(xid),
-                HWND_TOP,
-                p.x,
-                p.y,
-                0,
-                0,
-                SWP_NOSIZE | SWP_NOACTIVATE,
-            );
-        });
-    }
     stack(xid, front, SWP_SHOWWINDOW);
     COVERED.with(|c| c.set(xid));
     crate::bridge::post_ui(|| COVERED.with(|c| c.set(0)));
+    crate::bridge::post_ui_delayed(COVER_MS, move || {
+        // Not when yet another page is shown by now.
+        if visible(h(xid)) && !LEAVING.with(|l| l.borrow().contains_key(&xid)) {
+            stack(xid, HWND_TOP, 0);
+        }
+    });
 }
 
 /// The window's class.
@@ -912,12 +872,7 @@ pub fn unmap(xid: u64) {
             l.insert(xid, turn);
             turn
         });
-        let ms = match std::env::var("RIMBA_COVER").as_deref() {
-            Ok("d") => 180,
-            Ok("f") => 250,
-            _ => COVER_MS,
-        };
-        return crate::bridge::post_ui_delayed(ms, move || {
+        return crate::bridge::post_ui_delayed(LEAVE_MS, move || {
             if LEAVING.with(|l| l.borrow().get(&xid) == Some(&turn)) {
                 LEAVING.with(|l| l.borrow_mut().remove(&xid));
                 stack(xid, std::ptr::null_mut(), SWP_NOZORDER | SWP_HIDEWINDOW);

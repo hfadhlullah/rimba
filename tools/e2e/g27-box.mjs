@@ -38,6 +38,8 @@ let bx, sb, tb;
 const quit = async (h) => { wmQuit(); const t0 = Date.now(); while (Date.now() - t0 < 20000 && h.proc.exitCode === null && h.proc.signalCode === null) await sleep(200); };
 const key = async (k, wait = 250) => { sh(`xdotool key ${k}`); await sleep(wait); };
 const typeText = async (t) => { sh(`xdotool type --delay 60 -- ${JSON.stringify(t)}`); await sleep(300); };
+// Windows: the folder's window comes to the front. Back to Rimba, which gives the Box the keyboard.
+const back = async () => { if (WIN) { sh('xdotool away 10000'); await sleep(1000); sh(`xdotool windowactivate ${mainWin()}`); await sleep(700); } };
 const bwin = () => boxWin();
 const openBox = async () => { if (!bwin()) { await key('ctrl+b', 100); await until(() => bwin(), 'the Box', 5000); } await sleep(700); };
 const leaveBox = async () => { if (bwin()) { await key('Escape', 100); await until(() => !bwin(), 'the Box to close', 5000); } };
@@ -319,7 +321,7 @@ try {
   const fileStored = items().find((r) => r[0] === fileId)[6];
   await clickAt(card(fileId)); await sleep(900);
   check('G-10 a click on a file opens its stored copy with xdg-open', xdgCalls().length === 1 && xdgCalls()[0] === join(boxDir, fileStored), JSON.stringify(xdgCalls()));
-  if (WIN) { console.log('   ', sh('xdotool away 10000')); await sleep(1000); sh(`xdotool windowactivate ${mainWin()}`); await sleep(700); console.log('   keyboard:', sh('xdotool getwindowfocus getwindowname')); } // the folder's window is in front
+  await back();
   // a Shelf click on a picture or a file lands in the Box on that card (G-07)
   await leaveBox();
   await sleep(500);
@@ -366,6 +368,7 @@ try {
   check('G-11 ...and says so in a toast', /cannot be opened/.test(await toastText()), await toastText());
   await bridge('box.file', { id: String(fileId) }); await sleep(900);
   check('G-11 a normal stored file still opens (the guard is not shut)', xdgCalls().length === callsBefore + 1 && xdgCalls().at(-1) === join(boxDir, fileStored), JSON.stringify(xdgCalls().slice(callsBefore)));
+  await back();
   for (const bid of bad) await bridge('box.remove', { id: String(bid) });
   await sleep(800);
   await leaveBox();

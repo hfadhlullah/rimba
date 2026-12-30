@@ -228,6 +228,12 @@ static class XDoTool {
     return GetForegroundWindow() == w;
   }
 
+  // Rimba's tab window has its resize edges.
+  static bool HasEdges(IntPtr w) {
+    foreach (var e in Tops()) if (GetWindow(e, 4) == w && Name(e) == "Rimba resize edge") return true;
+    return false;
+  }
+
   static IntPtr MainOf(uint pid) {
     foreach (var w in Tops())
       if (Pid(w) == pid && IsWindowVisible(w) && (ExStyle(w) & 0x80) == 0 && GetWindow(w, 4) == IntPtr.Zero) {
@@ -261,7 +267,9 @@ static class XDoTool {
     if (a[0] == "-root") {
       var ids = new List<string>();
       foreach (var w in Tops())
-        if (IsWindowVisible(w) && (ExStyle(w) & 0x80) == 0 && GetWindow(w, 4) == IntPtr.Zero) ids.Add("0x" + w.ToInt64().ToString("x"));
+        if (IsWindowVisible(w) && (ExStyle(w) & 0x80) == 0 && GetWindow(w, 4) == IntPtr.Zero)
+          // The tab window first, as X lists the oldest first (DevTools is another).
+          ids.Insert(HasEdges(w) ? 0 : ids.Count, "0x" + w.ToInt64().ToString("x"));
       Console.WriteLine("_NET_CLIENT_LIST(WINDOW): window id # " + string.Join(", ", ids));
       return 0;
     }
