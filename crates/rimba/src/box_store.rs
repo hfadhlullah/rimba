@@ -409,8 +409,8 @@ pub fn set_shelf_collapsed(on: bool) {
 // ------------------------------------------------------------------ saving
 
 /// Insert the items, tell the Shelf, and show "Saved to Unsorted" with an Undo that takes them
-/// all out again (rows and stored files). `note` is added to the text when something was left out.
-fn finish(items: Vec<BoxItem>, note: Option<String>) {
+/// all out again (rows and stored files). Returns the last one's id. `note` is added to the text when something was left out.
+fn finish(items: Vec<BoxItem>, note: Option<String>) -> Option<i64> {
     let mut saved: Vec<BoxItem> = Vec::new();
     // "New throws go to": a collection that is gone falls back to Unsorted.
     let target = crate::settingsview::throw_to();
@@ -427,7 +427,8 @@ fn finish(items: Vec<BoxItem>, note: Option<String>) {
         }
     }
     let Some(last) = saved.last() else {
-        return fail("Could not save that");
+        fail("Could not save that");
+        return None;
     };
     eprintln!(
         "[box] saved {}: {}",
@@ -439,12 +440,16 @@ fn finish(items: Vec<BoxItem>, note: Option<String>) {
         clip(&last.title, 60)
     );
     // The save flies into the Shelf; the Shelf lights the new tile when it arrives.
-    let id = last.id as u32;
+    let id = last.id;
+    FLYING.with(|f| f.set(f.get() + 1));
     crate::flyer::throw(
         &last.image,
         &item_name(last),
         &last.kind,
-        Box::new(move || emit(Some(id))),
+        Box::new(move || {
+            FLYING.with(|f| f.set(f.get() - 1));
+            emit(Some(id as u32))
+        }),
     );
     let mut text = if saved.len() == 1 {
         format!("Saved to {target_name}")
@@ -455,13 +460,42 @@ fn finish(items: Vec<BoxItem>, note: Option<String>) {
         text = format!("{text}. {n}");
     }
     toast::show(&text, Some(Box::new(move || undo(saved))));
+    Some(id)
+}
+
+thread_local! {
+    /// How many saves are on their way to the Shelf: it is told of them when they land.
+    static FLYING: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Save `item` now; its picture comes later (`add_picture`), so a drop never waits for the network.
+/// Returns the item with its id.
+fn finish_bare(mut item: BoxItem) -> Option<BoxItem> {
+    item.id = finish(vec![item.clone()], None)?;
+    Some(item)
+}
+
+/// The picture of an item saved without one has arrived.
+fn add_picture(id: i64, name: String) {
+    if db("add the picture", |s| s.box_set_image(id, &name)) != Some(true) {
+        // Undone or removed meanwhile.
+        if let Some(p) = resolve(&name) {
+            let _ = std::fs::remove_file(p);
+        }
+        return;
+    }
+    eprintln!("[box] picture added to #{id}");
+    if FLYING.with(Cell::get) == 0 {
+        emit(None);
+    }
 }
 
 /// Undo of a save: the rows and their stored files go at once.
 fn undo(saved: Vec<BoxItem>) {
     for it in &saved {
-        if db("undo the save", |s| s.box_remove(it.id)).is_some() {
-            delete_files(it);
+        // The row as it is now: its picture may have come after the save.
+        if let Some(row) = db("undo the save", |s| s.box_remove(it.id)) {
+            delete_files(row.as_ref().unwrap_or(it));
         }
     }
     emit(None);
@@ -502,15 +536,21 @@ pub fn save_link(url: &str, title: &str) {
     };
     // A link whose picture is known from its address alone (a YouTube video) gets it.
     if let (Some(src), Some(tab)) = (known_thumbnail(url), crate::views::shown_tab()) {
-        return fetch_image(tab, &src, item, false);
+        if let Some(item) = finish_bare(item) {
+            fetch_image(tab, &src, item, false);
+        }
+        return;
     }
     // Any other web link: the picture its page shows when shared (og:image), read from the
-    // page's head; without one in time the link is saved bare.
+    // page's head, is added when it comes.
     if let (true, Some(tab)) = (
         url.starts_with("https://") || url.starts_with("http://"),
         crate::views::shown_tab(),
     ) {
-        return fetch_preview(tab, url, item);
+        if let Some(item) = finish_bare(item) {
+            fetch_preview(tab, url, item);
+        }
+        return;
     }
     finish(vec![item], None);
 }
@@ -568,20 +608,20 @@ fn head_ended(body: &[u8]) -> bool {
 fn fetch_preview(tab: u32, url: &str, item: BoxItem) {
     let state = std::rc::Rc::new(RefCell::new(Preview {
         tab,
-        item: item.clone(),
+        item,
         body: Vec::new(),
         done: false,
         req: None,
     }));
     let Some(mut request) = request_create() else {
-        return finish(vec![item], None);
+        return;
     };
     request.set_url(Some(&CefString::from(url)));
     request.set_method(Some(&CefString::from("GET")));
     let mut client = PreviewClient::new(state.clone());
     let mut ctx = request_context_get_global_context();
     let Some(req) = urlrequest_create(Some(&mut request), Some(&mut client), ctx.as_mut()) else {
-        return finish(vec![item], None);
+        return;
     };
     state.borrow_mut().req = Some(req);
     let token = PREVIEW_TOKEN.with(|t| {
@@ -628,7 +668,7 @@ fn drag_picture(url: &str) -> Option<String> {
     })
 }
 
-/// The page's head is in (or the time is up): its picture, else the link alone.
+/// The page's head is in (or the time is up): the saved link gets its picture, if it has one.
 fn preview_done(state: &std::rc::Rc<RefCell<Preview>>) {
     let (tab, item, src) = {
         let mut st = state.borrow_mut();
@@ -642,9 +682,8 @@ fn preview_done(state: &std::rc::Rc<RefCell<Preview>>) {
         st.body = Vec::new();
         (st.tab, st.item.clone(), src)
     };
-    match src {
-        Some(src) => fetch_image(tab, &src, item, false),
-        None => finish(vec![item], None),
+    if let Some(src) = src {
+        fetch_image(tab, &src, item, false);
     }
 }
 
@@ -860,8 +899,8 @@ fn file_name_in(src: &str) -> String {
     clip(last, MAX_TITLE)
 }
 
-// `required`: a picture the user asked for, so failing says so. The og:image of a saved page
-// is optional: the page is saved without it.
+// `required`: a picture the user asked for, so failing says so. The picture of a link or a page is
+// optional: the item is saved already (it has an id) and gets it now.
 wrap_download_image_callback! {
     struct SaveImage {
         item: BoxItem,
@@ -885,6 +924,7 @@ wrap_download_image_callback! {
                 _ => Err("the picture could not be fetched".to_string()),
             };
             match stored {
+                Ok(name) if item.id != 0 => add_picture(item.id, name),
                 Ok(name) => {
                     item.image = name;
                     finish(vec![item], None);
@@ -893,8 +933,6 @@ wrap_download_image_callback! {
                     eprintln!("[box] no picture from {:.80}: {why}", self.src);
                     if self.required {
                         fail("Could not save that picture");
-                    } else {
-                        finish(vec![item], None);
                     }
                 }
             }
@@ -953,12 +991,8 @@ fn fetch_image(tab: u32, src: &str, item: BoxItem, required: bool) {
             started = true;
         }
     });
-    if !started {
-        if required {
-            fail("Could not save that picture");
-        } else {
-            finish(vec![item], None);
-        }
+    if !started && required {
+        fail("Could not save that picture");
     }
 }
 
@@ -1208,8 +1242,14 @@ fn finish_page(token: u32, og: Option<String>) {
         ..Default::default()
     };
     match known_thumbnail(&item.url).or(og.filter(|u| web_url(u))) {
-        Some(src) => fetch_image(r.tab, &src, item, false),
-        None => finish(vec![item], None),
+        Some(src) => {
+            if let Some(item) = finish_bare(item) {
+                fetch_image(r.tab, &src, item, false);
+            }
+        }
+        None => {
+            finish(vec![item], None);
+        }
     }
 }
 

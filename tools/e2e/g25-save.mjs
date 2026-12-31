@@ -12,7 +12,7 @@
 import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync, existsSync, mkdirSync, truncateSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
-import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, mainWin, named, dbRows, attach, makePng, TMP, ROOT, wmQuit } from './lib.mjs';
+import { sleep, cdp, sh, geometry, click, move, check, startRimba, stopRimba, until, serve, bridge, sidebarTabs, mainWin, named, dbRows, attach, makePng, TMP, ROOT, wmQuit, targets } from './lib.mjs';
 import { panelRect } from './panel-lib.mjs';
 
 const PORT = 8160;
@@ -59,6 +59,11 @@ try {
   await until(async () => (await cdp('box-page.html', 'document.title')) === 'Box test page', 'the page title');
   await sleep(1500);
   let g = geometry(mainWin());
+
+  // The zone's page is made the first time it is shown (lazy panels): shown once by a page drag's report.
+  await cdp('box-page.html', "console.debug('__rimba:dragstart__')");
+  await until(async () => (await targets()).some((t) => t.url.includes('#dropzone')), "the zone's page");
+  await cdp('box-page.html', "console.debug('__rimba:dragend__')"); await sleep(1200);
 
   // ===== G-01: drop a picture =====
   const catchZone = await attach('#dropzone');
@@ -164,6 +169,8 @@ try {
   await click(g.x + 700, g.y + 600); await sleep(300); // focus the page body
   sh('xdotool key ctrl+d');
   await waitRows(5, 'the page row');
+  // Its picture comes after the save.
+  await until(() => items()[4][6], 'the picture of the page', 5000).catch(() => {});
   let pg = items()[4];
   check('G-04 Ctrl+D saves the page: title, address and its og:image', pg[1] === 'page' && pg[2] === 'Box test page' && pg[3] === pageUrl && /^[0-9a-f]{24}\.png$/.test(pg[6]), JSON.stringify(pg));
   check('G-04 ...the stored picture is the og:image (240x126)', execFileSync('magick', ['identify', '-format', '%wx%h', join(boxDir, pg[6])], { encoding: 'utf8' }) === '240x126');
@@ -175,6 +182,7 @@ try {
   sh('xdotool type --delay 40 "save this"'); await sleep(500);
   sh('xdotool key Return');
   await waitRows(6, 'the page row from the bar');
+  await until(() => items()[5][6], 'the picture of the page', 5000).catch(() => {});
   pg = items()[5];
   check('G-04 "Save this page" in the command bar saves it too', pg[1] === 'page' && pg[2] === 'Box test page' && pg[6] !== '', JSON.stringify(pg));
   await sleep(500);

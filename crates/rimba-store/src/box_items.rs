@@ -172,6 +172,18 @@ impl Store {
             .map_err(classify)
     }
 
+    /// Give an item without a picture the stored picture `name`. False when the item is gone or has
+    /// one.
+    pub fn box_set_image(&self, id: i64, name: &str) -> Result<bool, Error> {
+        self.conn
+            .execute(
+                "UPDATE box_items SET image = ?2 WHERE id = ?1 AND image = ''",
+                params![id, name],
+            )
+            .map(|n| n == 1)
+            .map_err(classify)
+    }
+
     /// Items newest first, `limit` of them from `offset`.
     pub fn box_list(
         &self,
