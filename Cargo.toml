@@ -4,7 +4,7 @@ members = ["crates/rimba", "crates/rimba-adblock", "crates/rimba-bench", "crates
 default-members = ["crates/rimba-adblock", "crates/rimba-bench", "crates/rimba-store"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
 publish = false
