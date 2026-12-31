@@ -35,14 +35,36 @@ fn off_file() -> PathBuf {
     crate::app::data_dir().join("extensions-off")
 }
 
+/// Rimba Vault takes some 90 MB for as long as Rimba runs. On Windows, where it came later, it is
+/// off until the person turns it on; a line `+rimba-vault` in `extensions-off` says that they did.
+const VAULT_STARTS_OFF: bool = cfg!(windows);
+
 /// Folder names turned off in Settings → Extensions.
 fn turned_off() -> Vec<String> {
-    std::fs::read_to_string(off_file())
-        .unwrap_or_default()
-        .lines()
-        .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty())
-        .collect()
+    let text = std::fs::read_to_string(off_file()).unwrap_or_default();
+    off_in(&text, VAULT_STARTS_OFF)
+}
+
+fn off_in(text: &str, vault_starts_off: bool) -> Vec<String> {
+    let lines = || text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let mut off: Vec<String> = lines()
+        .filter(|l| !l.starts_with('+'))
+        .map(str::to_string)
+        .collect();
+    let turned_on = lines().any(|l| l.strip_prefix('+') == Some(VAULT_DIR));
+    if vault_starts_off && !turned_on && !off.iter().any(|k| k == VAULT_DIR) {
+        off.push(VAULT_DIR.to_string());
+    }
+    off
+}
+
+/// What `extensions-off` holds for these.
+fn off_text(off: &[String], vault_starts_off: bool) -> String {
+    let mut text: String = off.iter().map(|k| format!("{k}\n")).collect();
+    if vault_starts_off && !off.iter().any(|k| k == VAULT_DIR) {
+        text.push_str(&format!("+{VAULT_DIR}\n"));
+    }
+    text
 }
 
 /// One installed extension, as Settings lists it.
@@ -147,7 +169,7 @@ pub fn set_on(key: &str, on: bool) {
     if !on {
         off.push(key.to_string());
     }
-    let body: String = off.iter().map(|k| format!("{k}\n")).collect();
+    let body = off_text(&off, VAULT_STARTS_OFF);
     if let Err(e) = std::fs::write(off_file(), body) {
         eprintln!("[ext] cannot save extensions-off: {e}");
     }
@@ -1090,5 +1112,25 @@ mod slim_tests {
         assert!(!keep_locale("de", Some("id")));
         assert!(!keep_locale("de", None));
         assert!(keep_locale("en", None));
+    }
+}
+
+#[cfg(test)]
+mod off_tests {
+    use super::{VAULT_DIR, off_in, off_text};
+
+    #[test]
+    fn the_vault_starts_off_where_it_should_and_stays_as_it_was_put() {
+        let v = VAULT_DIR.to_string();
+        let off = std::slice::from_ref(&v);
+        assert_eq!(off_in("", true), off);
+        assert!(off_in("", false).is_empty());
+        // Turned on, then another one off, then the vault off again.
+        assert!(off_in(&off_text(&[], true), true).is_empty());
+        assert_eq!(off_in(&off_text(&["other".into()], true), true), ["other"]);
+        assert_eq!(off_in(&off_text(off, true), true), off);
+        // Where it starts on, the file is as it always was.
+        assert_eq!(off_text(off, false), format!("{v}\n"));
+        assert_eq!(off_text(&[], false), "");
     }
 }

@@ -35,6 +35,13 @@ const start = () => startRimba({ data, args: [`http://localhost:${PORT}/t.html`]
 let h = start();
 try {
   await until(async () => (await webPages()).length === 1, 'the page', 40000);
+  await sleep(4000);
+  const loaded = async () => (await targets()).some((t) => t.url.startsWith(`chrome-extension://${ID}/`));
+  check('it starts off: not loaded, no key in the address bar', !(await loaded()) && !(await cdp('#sidebar', `!!document.querySelector('.addr__key')`)));
+  await bridge('ext.set', { key: 'rimba-vault', on: '1' }); await sleep(500);
+  await stopRimba(h);
+  h = start();
+  await until(async () => (await webPages()).length === 1, 'the page', 40000);
   await until(async () => (await targets()).some((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${ID}/`)), 'the extension', 20000).catch(() => {});
   check('Rimba Vault is loaded, with its fixed id', (await targets()).some((t) => t.url.startsWith(`chrome-extension://${ID}/`)));
   await until(() => cdp('#sidebar', `!!document.querySelector('.addr__key')`), 'the key', 10000).catch(() => {});
@@ -81,7 +88,7 @@ try {
 
   await stopRimba(h);
   await sleep(1000);
-  check('Rimba closes cleanly after its first run', h.proc.exitCode === 0, `exit ${h.proc.exitCode}`);
+  check('Rimba closes cleanly after the vault\'s first run', h.proc.exitCode === 0, `exit ${h.proc.exitCode}`);
   check('the server ends with Rimba', servers().length === 0, servers().join());
   h = start();
   await until(() => servers().length === 1, 'the server at the next start', 40000);

@@ -84,16 +84,13 @@ impl Kind {
     /// Made at start (seen in the first seconds); the others are made the first time they are
     /// shown (`show`), so a start does not pay for pages that may never open.
     pub fn eager(self) -> bool {
-        matches!(self, Kind::Sidebar | Kind::Cmd | Kind::Toast)
+        matches!(self, Kind::Sidebar | Kind::Cmd)
     }
 
-    /// Rarely open and heavy: its page is closed `CLOSE_AFTER_MS` after it was hidden, and made
-    /// again at the next show.
+    /// Its page is closed `CLOSE_AFTER_MS` after it was hidden, and made again at the next show
+    /// (about 30 ms for a small one): each page is a process of its own, 15 to 40 MB.
     fn closes(self) -> bool {
-        matches!(
-            self,
-            Kind::Settings | Kind::Box | Kind::Menu | Kind::Switcher
-        )
+        !self.eager()
     }
 
     /// The page's route (`rimba://ui/index.html#<route>`).

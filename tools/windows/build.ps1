@@ -112,7 +112,8 @@ WORKS
   Tabs, favorites, spaces, the Ctrl+Tab list, the command bar (Ctrl+T, Ctrl+L), Settings, the page
   menu, the Box (Ctrl+D or the page menu saves the page), ad blocking, bookmarks from Chrome and Firefox (Settings,
   Search and Box), downloads that can be stopped or moved to the Recycle Bin, and all of it again
-  after a restart. Rimba Vault (passwords), in Bitwarden's cloud or on this PC. Dragging inside the
+  after a restart. Rimba Vault (passwords), in Bitwarden's cloud or on this PC, once
+  it is turned on in Settings, Extensions. Dragging inside the
   sidebar, and a tab onto the Save zone. Dragging text, pictures and links from a page, and files from Explorer, onto the Save zone. Settings, About looks
   for a new version and installs it, in a Rimba that came with the installer.
 

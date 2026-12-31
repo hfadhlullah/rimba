@@ -1,5 +1,5 @@
 // G-84 (run 2026-12-03-lighter-faster, lever 3): Rimba's panels are made when first needed. At
-// start only the sidebar, command bar and toast pages exist; Settings and the Box are made the
+// start only the sidebar's and the command bar's pages exist; Settings, the Box and the toast are made the
 // first time they open and show within 300 ms (window on screen, page showing its content);
 // Settings and the Box close their page 60 s after they were hidden (RIMBA_DEBUG log) and open
 // again the same way. A page made later has the theme set before it existed (Dark for the Box,
@@ -24,7 +24,15 @@ try {
   await until(async () => (await webPages()).some((p) => p.url.includes('/a.html')), 'page', 30000);
   await sleep(4000);
   const atStart = await panels();
-  check('G-05 at start only the sidebar, command bar and toast pages exist', JSON.stringify(atStart) === JSON.stringify(['cmdbar', 'sidebar', 'toast']), JSON.stringify(atStart));
+  check('G-05 at start only the sidebar and command bar pages exist', JSON.stringify(atStart) === JSON.stringify(['cmdbar', 'sidebar']), JSON.stringify(atStart));
+
+  // The first toast (its page is made for it) comes at once and says what it should.
+  const t0 = Date.now();
+  await bridge('drop.item', { kind: 'text', data: 'Some words to keep' });
+  await until(() => named('Rimba toast'), 'the toast', 3000).catch(() => {});
+  const tT = Date.now() - t0;
+  const says = await cdp('#toast', "document.querySelector('.toast__t')?.textContent ?? ''").catch(() => '');
+  check('the first toast is on screen within 300 ms, with its words', tT <= 300 && says === 'Saved to Unsorted', `${tT} ms ${says}`);
 
   const tS = await opens('settings.open', 'Rimba Settings');
   check('G-05 Settings, made on first open, is on screen within 300 ms', tS >= 0 && tS <= 300, `${tS} ms`);
@@ -46,6 +54,10 @@ try {
   const log = logText(h);
   const left = await panels();
   check('G-05 Settings and the Box closed their page 60 s after being hidden', /settings closed after 60 s/.test(log) && /box closed after 60 s/.test(log) && !left.includes('settings') && !left.includes('box'), JSON.stringify(left));
+  // It was hidden later than they were: it stays up for some seconds.
+  await until(() => /toast closed after 60 s/.test(logText(h)), 'the toast to close', 20000).catch(() => {});
+  const later = await panels();
+  check('the toast closed its page too', !later.includes('toast'), JSON.stringify(later));
   // A theme set while Settings has no page: the page made again has it.
   await bridge('settings.set', { key: 'theme', value: 'light' }); await sleep(300);
   const tS2 = await opens('settings.open', 'Rimba Settings');
