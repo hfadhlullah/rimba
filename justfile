@@ -1,13 +1,12 @@
 # Rimba developer commands. Run inside the toolbox: `toolbox run -c rimba-dev just <recipe>`
 # (or `toolbox enter rimba-dev` once and run `just <recipe>` there).
 
-cef_version := "156.7.0+156.0.31"
 cef_dir := justfile_directory() / "third_party/cef"
 
-# Fetch the matching CEF binary into third_party/cef (ignored by git) and install JS deps.
+# Fetch the CEF binary pinned in tools/cef.env into third_party/cef (ignored by git; one that is
+# there is only checked, never replaced) and install JS deps.
 setup:
-    cargo install export-cef-dir --version "{{cef_version}}" --locked
-    export-cef-dir --force "{{cef_dir}}"
+    if [ -e "{{cef_dir}}" ]; then python3 -I tools/cef.py check "{{cef_dir}}"; else python3 -I tools/cef.py fetch "{{cef_dir}}"; fi
     pnpm -C ui install --frozen-lockfile
 
 # Build the Svelte interface to ui/dist.
@@ -19,8 +18,10 @@ build profile="debug": ui
     #!/usr/bin/env bash
     set -euo pipefail
     export CEF_PATH="{{cef_dir}}"
+    python3 -I tools/cef.py check "{{cef_dir}}"
     flag=""; [ "{{profile}}" = "release" ] && flag="--release"
     cargo build $flag -p rimba
+    python3 -I tools/cef.py check "{{cef_dir}}"
     rm -rf target/bundle && mkdir -p target/bundle
     cp -al "{{cef_dir}}"/. target/bundle/
     cp -f target/{{profile}}/rimba target/bundle/rimba

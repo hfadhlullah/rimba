@@ -1,5 +1,5 @@
 # Builds Rimba for Windows and lays out a folder that runs: target\Rimba-windows-x64.
-# Needs MSVC's environment (cl, link), the pinned Rust, Python, CEF_PATH (export-cef-dir) and a built
+# Needs MSVC's environment (cl, link), the pinned Rust, Python, CEF_PATH (tools\cef.py fetch) and a built
 # ui\dist. Unsigned.
 #   -Installer   also makes target\setup\Rimba-Setup-x64.exe (Inno Setup 6)
 #   -UpdateTest  also makes target\update-test\rimba.dll: an older Rimba that takes its updates from
@@ -52,6 +52,9 @@ python -I tools\windows\resources.py "$out\rimba.exe" assets\icons\rimba.ico $ve
 Copy-Item $dll.FullName "$out\rimba.dll"
 Copy-Item "$cef\*" $out -Include *.dll, *.pak, *.bin, *.dat, vk_swiftshader_icd.json
 Copy-Item "$cef\locales" $out -Recurse
+# The bindings can fall back to an older CEF of their own without a word (tools\cef.py).
+python -I tools\cef.py check $cef
+python -I tools\cef.py check $out --built
 Copy-Item ui\dist "$out\ui" -Recurse
 
 # Ad blocking works out of the box, with the lists the Linux bundle ships (justfile).
@@ -95,9 +98,9 @@ Source: https://github.com/dani-garcia/vaultwarden/tree/$($pin.VW_REV)
 Rimba runs it for Rimba Vault's Local storage, on 127.0.0.1 only.
 "@ | Set-Content "$out\vaultwarden\NOTICE-RIMBA.txt"
 
-# Notices of what is shipped. export-cef-dir leaves CEF's own licence out.
+# Notices of what is shipped. tools\cef.py leaves CEF's own licence out.
 Copy-Item "$cef\CREDITS.html" "$out\licenses\Chromium-CREDITS.html"
-Invoke-WebRequest 'https://raw.githubusercontent.com/chromiumembedded/cef/e603d97/LICENSE.txt' `
+Invoke-WebRequest 'https://raw.githubusercontent.com/chromiumembedded/cef/ee5e2fa/LICENSE.txt' `
   -OutFile "$out\licenses\CEF-LICENSE.txt"
 python -I tools\windows\notices.py $target "$out\licenses\third-party.txt"
 @'

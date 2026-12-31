@@ -1412,7 +1412,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rimba"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "cef",
  "libc",
@@ -1431,14 +1431,14 @@ dependencies = [
 
 [[package]]
 name = "rimba-adblock"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "adblock",
 ]
 
 [[package]]
 name = "rimba-bench"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde_json",
  "tungstenite",
@@ -1446,7 +1446,7 @@ dependencies = [
 
 [[package]]
 name = "rimba-store"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "rusqlite",
 ]

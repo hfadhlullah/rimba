@@ -4,7 +4,7 @@ Every dependency and why it is here. Licenses are the crate or package licenses.
 
 | Dependency | Version | License | Why |
 |---|---|---|---|
-| cef (tauri-apps/cef-rs) and CEF 156.0.31 / Chromium 156 | 156.7.0 | MIT or Apache-2.0 (bindings); BSD-3-Clause (CEF, Chromium) | the engine; Chrome style gives Chrome's extension system |
+| cef (tauri-apps/cef-rs) and CEF 156.0.35 / Chromium 156.0.8078.149 (pinned in `tools/cef.env`) | 156.7.0 (made for CEF 156.0.31; the API is the same) | MIT or Apache-2.0 (bindings); BSD-3-Clause (CEF, Chromium) | the engine; Chrome style gives Chrome's extension system |
 | adblock (Brave) | 0.13.6 | MPL-2.0 | EasyList-compatible request matching |
 | serde_json | 1.0.154 (lockfile) | MIT or Apache-2.0 | bridge messages, extension manifest |
 | sha2 | 0.10.8 | MIT or Apache-2.0 | Chrome's extension id from the folder path; the hash of a downloaded update |
