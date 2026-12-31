@@ -915,33 +915,55 @@ wrap_download_image_callback! {
             http_status_code: i32,
             image: Option<&mut Image>,
         ) {
-            let mut item = self.item.clone();
             let lower = self.src.to_ascii_lowercase();
             let data_url = lower.starts_with("data:") || lower.starts_with("blob:");
             let good = (200..300).contains(&http_status_code) || (data_url && http_status_code == 0);
-            let stored = match (good, image) {
-                (true, Some(image)) => encode_and_store(image, &self.src),
-                _ => Err("the picture could not be fetched".to_string()),
+            let (item, src, required) = (self.item.clone(), self.src.clone(), self.required);
+            let Some(image) = image.filter(|_| good) else {
+                let why = Err("the picture could not be fetched".to_string());
+                return picture_stored(item, &src, required, why);
             };
-            match stored {
-                Ok(name) if item.id != 0 => add_picture(item.id, name),
-                Ok(name) => {
-                    item.image = name;
-                    finish(vec![item], None);
-                }
-                Err(why) => {
-                    eprintln!("[box] no picture from {:.80}: {why}", self.src);
-                    if self.required {
-                        fail("Could not save that picture");
-                    }
-                }
+            // Not on this thread: a photo of 4K takes seconds, and Rimba stood still for them.
+            let image = Pixels(image.clone());
+            let (item2, src2) = (item.clone(), src.clone());
+            let spawned = std::thread::Builder::new()
+                .name("box-picture".into())
+                .spawn(move || {
+                    let stored = encode_and_store(image, &src);
+                    crate::bridge::post_ui(move || picture_stored(item, &src, required, stored));
+                });
+            if let Err(e) = spawned {
+                picture_stored(item2, &src2, required, Err(e.to_string()));
+            }
+        }
+    }
+}
+
+/// A picture on its way to the thread that encodes it. CEF's image may be read on any thread of
+/// the browser process (its counter and its pixels are behind a lock of its own).
+struct Pixels(Image);
+unsafe impl Send for Pixels {}
+
+/// The picture is in the Box's folder (its file name) or is not to be had.
+fn picture_stored(mut item: BoxItem, src: &str, required: bool, stored: Result<String, String>) {
+    match stored {
+        Ok(name) if item.id != 0 => add_picture(item.id, name),
+        Ok(name) => {
+            item.image = name;
+            finish(vec![item], None);
+        }
+        Err(why) => {
+            eprintln!("[box] no picture from {src:.80}: {why}");
+            if required {
+                fail("Could not save that picture");
             }
         }
     }
 }
 
 /// The decoded picture as a PNG (a JPEG when the source was a JPEG and the PNG is big), stored.
-fn encode_and_store(image: &mut Image, src: &str) -> Result<String, String> {
+fn encode_and_store(image: Pixels, src: &str) -> Result<String, String> {
+    let image = image.0;
     let (w, h) = (image.width(), image.height());
     if w == 0 || h == 0 || w > 20_000 || h > 20_000 {
         return Err(format!("odd size {w}x{h}"));
@@ -953,17 +975,22 @@ fn encode_and_store(image: &mut Image, src: &str) -> Result<String, String> {
         bytes
     };
     let (mut pw, mut ph) = (0, 0);
-    let mut bytes = take(image.as_png(1.0, 1, Some(&mut pw), Some(&mut ph)));
-    let mut ext = ".png";
     let lower = src.to_ascii_lowercase();
     let jpeg_source = lower.starts_with("data:image/jpeg")
         || lower
             .split(['?', '#'])
             .next()
             .is_some_and(|p| p.ends_with(".jpg") || p.ends_with(".jpeg"));
-    if bytes.len() > PNG_LIMIT && jpeg_source {
+    // A photo takes more than a byte a pixel as a PNG: a big one is not made one first.
+    let photo = jpeg_source && w * h > PNG_LIMIT;
+    let mut bytes = Vec::new();
+    let mut ext = ".png";
+    if !photo {
+        bytes = take(image.as_png(1.0, 1, Some(&mut pw), Some(&mut ph)));
+    }
+    if photo || (bytes.len() > PNG_LIMIT && jpeg_source) {
         let jpeg = take(image.as_jpeg(1.0, 90, Some(&mut pw), Some(&mut ph)));
-        if !jpeg.is_empty() && jpeg.len() < bytes.len() {
+        if !jpeg.is_empty() && (photo || jpeg.len() < bytes.len()) {
             bytes = jpeg;
             ext = ".jpg";
         }
