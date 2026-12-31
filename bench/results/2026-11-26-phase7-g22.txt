@@ -20,7 +20,7 @@ PASS G-09 on screen too (first pixel change after the key press, xdotool start i
 PASS G-09 each keystroke shows its history rows in under 50 ms median — n=50 median 21.9 ms, p95 40.2 ms, max 416.8 ms, min 6.5 ms
 PASS G-09 ...and under 100 ms at the 95th percentile — n=50 median 21.9 ms, p95 40.2 ms, max 416.8 ms, min 6.5 ms
 PASS G-11 a burst of 30 visits while typing keeps keystrokes under 50 ms median and 100 ms p95 — 31 visits recorded; n=50 median 23.3 ms, p95 39.3 ms, max 44.6 ms, min 5.1 ms
-data: /var/home/rzr/Projects/Rimba/target/e2e-tmp/run-SXl1as/rimba-speed-2liTbP
+data: ~/Projects/Rimba/target/e2e-tmp/run-SXl1as/rimba-speed-2liTbP
 ### g22-cmdbar-speed.mjs
    seeded 100000 history rows in 5.9 s (db 52 MB)
    open, Rust key handler to the bar's first frame with the field focused: n=30 median 3.5 ms, p95 8.2 ms, max 15.3 ms, min 1.8 ms
@@ -43,7 +43,7 @@ PASS G-09 on screen too (first pixel change after the key press, xdotool start i
 PASS G-09 each keystroke shows its history rows in under 50 ms median — n=50 median 22.0 ms, p95 54.6 ms, max 76.3 ms, min 6.5 ms
 PASS G-09 ...and under 100 ms at the 95th percentile — n=50 median 22.0 ms, p95 54.6 ms, max 76.3 ms, min 6.5 ms
 PASS G-11 a burst of 30 visits while typing keeps keystrokes under 50 ms median and 100 ms p95 — 31 visits recorded; n=50 median 23.4 ms, p95 43.0 ms, max 55.2 ms, min 7.1 ms
-data: /var/home/rzr/Projects/Rimba/target/e2e-tmp/run-SXl1as/rimba-speed-BvKX5i
+data: ~/Projects/Rimba/target/e2e-tmp/run-SXl1as/rimba-speed-BvKX5i
 ### g22-cmdbar-speed.mjs
    seeded 100000 history rows in 5.9 s (db 52 MB)
    open, Rust key handler to the bar's first frame with the field focused: n=30 median 3.7 ms, p95 8.6 ms, max 15.5 ms, min 2.0 ms
@@ -65,5 +65,5 @@ PASS G-09 on screen too (first pixel change after the key press, xdotool start i
 PASS G-09 each keystroke shows its history rows in under 50 ms median — n=50 median 21.7 ms, p95 46.0 ms, max 52.2 ms, min 5.4 ms
 PASS G-09 ...and under 100 ms at the 95th percentile — n=50 median 21.7 ms, p95 46.0 ms, max 52.2 ms, min 5.4 ms
 PASS G-11 a burst of 30 visits while typing keeps keystrokes under 50 ms median and 100 ms p95 — 31 visits recorded; n=50 median 23.5 ms, p95 44.1 ms, max 49.6 ms, min 7.9 ms
-data: /var/home/rzr/Projects/Rimba/target/e2e-tmp/run-SXl1as/rimba-speed-bEdjae
+data: ~/Projects/Rimba/target/e2e-tmp/run-SXl1as/rimba-speed-bEdjae
 leftover: 0 Xvfb, 15 rimba
