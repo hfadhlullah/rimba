@@ -15,7 +15,7 @@
 Ads and trackers are blocked, passwords fill themselves from a Bitwarden-compatible vault, and one bar
 (<kbd>Ctrl</kbd> <kbd>T</kbd>) finds your tabs, your history, your Box and the web. [See how everything works](docs/guide.md).
 
-The Windows version is an early one: the password vault and some videos are not in it yet.
+The Windows version is an early one: some videos do not play in it yet.
 
 Rimba looks for a new version when you ask: Settings, About, Check for updates.
 

@@ -5,5 +5,6 @@
   { "name": "tabs", "run": "g10-tabs.mjs g11-session.mjs g20-cmdbar.mjs" },
   { "name": "favorites", "run": "g23-favorites.mjs g107-favorites-empty.mjs g108-favorite-to-tab.mjs g109-favorite-mute.mjs" },
   { "name": "box", "run": "g24-toast.mjs g106-download-actions.mjs g27-box.mjs g29-settings.mjs g31-throttle.mjs g33-sleep.mjs" },
-  { "name": "layout", "run": "g50-pinned-layout.mjs g65-adblock-out-of-box.mjs g79-page-menu.mjs g95-relaunch.mjs g99-spaces.mjs" }
+  { "name": "layout", "run": "g50-pinned-layout.mjs g65-adblock-out-of-box.mjs g79-page-menu.mjs g95-relaunch.mjs g99-spaces.mjs" },
+  { "name": "vault", "run": "w12-vault.mjs w11-memory.mjs" }
 ]

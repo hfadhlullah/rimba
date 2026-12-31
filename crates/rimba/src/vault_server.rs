@@ -9,7 +9,7 @@
 //!   and nowhere else (no system or NSS store is touched). Chromium reads the switch at start, so
 //!   the certificate is made at Rimba's first start, before the engine starts (main.rs).
 //! - The server listens on 127.0.0.1 only, runs while Storage is Local, dies with Rimba
-//!   (`PR_SET_PDEATHSIG`) and is stopped at quit. Signups are open only while it has no account.
+//!   (`PR_SET_PDEATHSIG`; a job object on Windows) and is stopped at quit. Signups are open only while it has no account.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -55,14 +55,17 @@ fn save_conf(c: &Conf) -> Result<(), String> {
     write_private(&conf_path(), text.as_bytes())
 }
 
-/// Vaultwarden, shipped next to the binary (`just build`).
+const SERVER: &str = if cfg!(windows) {
+    "vaultwarden.exe"
+} else {
+    "vaultwarden"
+};
+
+/// Vaultwarden, shipped next to the binary (`just build`, tools/windows/build.ps1).
 pub fn binary() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()
-        .and_then(|p| {
-            p.parent()
-                .map(|d| d.join("vaultwarden").join("vaultwarden"))
-        })
+        .and_then(|p| p.parent().map(|d| d.join("vaultwarden").join(SERVER)))
         .filter(|p| p.is_file())
 }
 
@@ -250,17 +253,32 @@ fn start_inner() {
         .open(dir().join("server.log"))
         .ok();
     let signups = signups_open();
+    // The value is TOML, where a backslash in quotes begins an escape; Windows takes slashes too.
+    let tls = |name: &str| {
+        let p = dir().join("tls").join(name).to_string_lossy().into_owned();
+        if cfg!(windows) {
+            p.replace('\\', "/")
+        } else {
+            p
+        }
+    };
     let mut cmd = Command::new(&bin);
-    cmd.current_dir(dir())
-        .env_clear()
-        .env("ROCKET_ADDRESS", "127.0.0.1")
+    cmd.current_dir(dir()).env_clear();
+    // Without these Windows gives a program no sockets and no temporary files.
+    #[cfg(windows)]
+    for name in ["SystemRoot", "TEMP", "TMP"] {
+        if let Some(v) = std::env::var_os(name) {
+            cmd.env(name, v);
+        }
+    }
+    cmd.env("ROCKET_ADDRESS", "127.0.0.1")
         .env("ROCKET_PORT", c.port.to_string())
         .env(
             "ROCKET_TLS",
             format!(
                 "{{certs=\"{}\",key=\"{}\"}}",
-                dir().join("tls/cert.pem").display(),
-                dir().join("tls/key.pem").display()
+                tls("cert.pem"),
+                tls("key.pem")
             ),
         )
         .env("DATA_FOLDER", dir().join("data"))
@@ -289,8 +307,24 @@ fn start_inner() {
             Ok(())
         });
     }
+    // No console window of its own.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(
+        &mut cmd,
+        windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
+    );
     match cmd.spawn() {
         Ok(ch) => {
+            #[cfg(windows)]
+            if !end_with_rimba(&ch) {
+                // Never one that could outlive Rimba.
+                eprintln!("[vault] the local server cannot be tied to Rimba: not started");
+                let mut ch = ch;
+                let _ = ch.kill();
+                let _ = ch.wait();
+                return;
+            }
+            SIGNUPS.store(signups, std::sync::atomic::Ordering::Relaxed);
             eprintln!(
                 "[vault] local server started (pid {}, port {}, signups {})",
                 ch.id(),
@@ -303,6 +337,32 @@ fn start_inner() {
     }
 }
 
+/// Whether the running server was started with signups open.
+static SIGNUPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Put the server in a job that Windows ends when Rimba's last handle to it goes, however Rimba
+/// ends.
+#[cfg(windows)]
+fn end_with_rimba(child: &Child) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::JobObjects::*;
+    // Never closed: its end is Rimba's.
+    static JOB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let job = *JOB.get_or_init(|| unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let set = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            size_of_val(&limits) as u32,
+        );
+        if set == 0 { 0 } else { job as usize }
+    });
+    job != 0 && unsafe { AssignProcessToJobObject(job as _, child.as_raw_handle() as _) } != 0
+}
+
 /// Stop the server (Storage is Cloud, or Rimba quits).
 pub fn stop() {
     WATCHING.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -311,6 +371,7 @@ pub fn stop() {
         unsafe {
             libc::kill(ch.id() as i32, libc::SIGTERM);
         }
+        #[cfg(unix)]
         for _ in 0..30 {
             if matches!(ch.try_wait(), Ok(Some(_))) {
                 return;
@@ -334,11 +395,7 @@ pub fn running() -> bool {
 /// After the first account exists, signups close: the server is started again without them.
 pub fn close_signups_if_needed() {
     if running() && !signups_open() {
-        let open = std::fs::read_to_string(format!("/proc/{}/environ", child_pid()))
-            .unwrap_or_default()
-            .split('\0')
-            .any(|v| v == "SIGNUPS_ALLOWED=true");
-        if open {
+        if SIGNUPS.load(std::sync::atomic::Ordering::Relaxed) {
             eprintln!("[vault] signups close (an account exists, or the window ended)");
             stop();
             start_inner();
@@ -361,10 +418,6 @@ pub fn watch_signups() {
             WATCHING.store(false, std::sync::atomic::Ordering::Relaxed);
         }
     });
-}
-
-fn child_pid() -> u32 {
-    CHILD.lock().unwrap().as_ref().map_or(0, |c| c.id())
 }
 
 /// Export backup: `<to>/rimba-vault-backup-YYYY-MM-DD[-n]/` with a consistent copy of the
@@ -397,11 +450,18 @@ pub fn export(to: &Path) -> Result<PathBuf, String> {
             copy_dir(&data.join(sub), &target.join(sub))?;
         }
     }
-    let readme = "Rimba Vault backup (Local).\n\nThe vault is encrypted with your master password: \
+    let place = if cfg!(windows) {
+        "%LOCALAPPDATA%\\Rimba\\vault\\data\\"
+    } else {
+        "~/.local/share/rimba/vault/data/"
+    };
+    let readme = format!(
+        "Rimba Vault backup (Local).\n\nThe vault is encrypted with your master password: \
 this copy is useless without it.\n\nTo restore: quit Rimba, delete db.sqlite3-wal and db.sqlite3-shm in \
-~/.local/share/rimba/vault/data/ if they are there, then copy db.sqlite3, the rsa_key files, \
+{place} if they are there, then copy db.sqlite3, the rsa_key files, \
 attachments/ and sends/ into that folder (replacing what is there), and start Rimba with \
-Settings → Rimba Vault → Local.\n";
+Settings → Rimba Vault → Local.\n"
+    );
     write_private(&target.join("README.txt"), readme.as_bytes())?;
     if let Some(mut c) = conf() {
         c.last_backup = now();

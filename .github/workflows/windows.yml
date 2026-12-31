@@ -26,7 +26,7 @@ jobs:
   build:
     name: build and start rimba.exe
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     outputs:
       groups: ${{ steps.groups.outputs.groups }}
     steps:
@@ -72,6 +72,12 @@ jobs:
         run: |
           cargo install export-cef-dir --version "$env:CEF_VERSION" --locked
           export-cef-dir --force third_party/cef
+      - uses: actions/cache@v4
+        with:
+          path: third_party/vaultwarden
+          key: vaultwarden-windows-${{ hashFiles('tools/vault.env', 'tools/windows/vaultwarden.ps1') }}
+      - name: Vaultwarden (Rimba Vault's local server)
+        run: tools\windows\vaultwarden.ps1
       - name: Interface
         run: |
           pnpm -C ui install --frozen-lockfile

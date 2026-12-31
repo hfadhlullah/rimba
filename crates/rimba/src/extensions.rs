@@ -187,6 +187,7 @@ pub fn load_extension_arg() -> Option<String> {
 
 /// The system language (`id` of `id_ID.UTF-8`), as Chromium picks its own: `LANGUAGE`'s first
 /// entry, then `LC_ALL`, `LC_MESSAGES`, `LANG`. None for C / POSIX or unset.
+#[cfg(not(windows))]
 fn system_language() -> Option<String> {
     ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
@@ -200,6 +201,18 @@ fn system_language() -> Option<String> {
                 .to_ascii_lowercase()
         })
         .filter(|l| !l.is_empty() && l != "c" && l != "posix")
+}
+
+/// The person's language in Windows (`id` of `id-ID`).
+#[cfg(windows)]
+fn system_language() -> Option<String> {
+    let mut name = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
+    let n = unsafe {
+        windows_sys::Win32::Globalization::GetUserDefaultLocaleName(name.as_mut_ptr(), 85)
+    };
+    let name = String::from_utf16_lossy(&name[..(n - 1).max(0) as usize]);
+    let lang = name.split('-').next().unwrap_or("").to_ascii_lowercase();
+    (!lang.is_empty()).then_some(lang)
 }
 
 /// Whether a `_locales` folder is kept: English (the manifest's `default_locale`) and every

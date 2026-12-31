@@ -43,9 +43,9 @@ build profile="debug": ui
     # Rimba Vault: Bitwarden's open-source (GPL-3, "oss") browser extension, pinned and checked,
     # fetched once into third_party/bitwarden. The bundle copy gets a fixed public key so its
     # id (and the vault data Chromium keeps under it) is the same in every install.
-    bw_ver=2026.11.0
-    bw_zip_sha=407b741949bc8ba3ba2af425c6a3ef124454c7bd72eb0a1db0679dc3c2fd7713
-    bw_lic_sha=b98fbb37db5b23bc5cfdcd16793206a5a7120a7b01f75374e5e0888376e4691c
+    # The versions are in tools/vault.env (the Windows build reads them too).
+    . tools/vault.env
+    bw_ver=$BW_VER bw_zip_sha=$BW_ZIP_SHA bw_lic_sha=$BW_LIC_SHA
     bw=third_party/bitwarden/$bw_ver
     bw_url="https://github.com/bitwarden/clients/releases/download/browser-v$bw_ver/oss-dist-chrome-$bw_ver.zip"
     bw_lic_url="https://raw.githubusercontent.com/bitwarden/clients/browser-v$bw_ver/LICENSE_GPL.txt"
@@ -68,8 +68,7 @@ build profile="debug": ui
     fi
     # Rimba Vault Local: Vaultwarden (AGPL-3.0), built once from its pinned source into
     # third_party/vaultwarden (several minutes the first time), shipped next to Rimba.
-    vw_ver=1.37.5
-    vw_rev=6ed6921cc2b0e03b4d74189574d2a5e71c512e97
+    vw_ver=$VW_VER vw_rev=$VW_REV
     vw=third_party/vaultwarden/$vw_ver
     if [ ! -x "$vw/bin/vaultwarden" ]; then
       cargo install --git https://github.com/dani-garcia/vaultwarden --rev "$vw_rev" --features sqlite --locked --root "$vw" \

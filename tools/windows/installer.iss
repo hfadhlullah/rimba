@@ -60,6 +60,8 @@ Type: filesandordirs; Name: "{app}\ui"
 Type: filesandordirs; Name: "{app}\locales"
 Type: filesandordirs; Name: "{app}\filters"
 Type: filesandordirs; Name: "{app}\licenses"
+Type: filesandordirs; Name: "{app}\extensions\rimba-vault"
+Type: filesandordirs; Name: "{app}\vaultwarden"
 Type: files; Name: "{app}\*.pak"
 
 [Files]
@@ -107,7 +109,7 @@ begin
   for I := 0 to Seconds * 5 do
   begin
     Result := not CheckForMutexes(Running) and Free(Folder + '\rimba.exe') and Free(Folder + '\rimba.dll')
-      and Free(Folder + '\libcef.dll');
+      and Free(Folder + '\libcef.dll') and Free(Folder + '\vaultwarden\vaultwarden.exe');
     if Result then
       Exit;
     Sleep(200);

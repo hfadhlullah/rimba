@@ -2,7 +2,8 @@
 // with a certificate only Rimba trusts, points Rimba Vault at it, closes signups after the first
 // account, keeps its files private, writes a backup that holds the account, stops with Rimba
 // (also when Rimba is killed), and Cloud goes back to Bitwarden's servers.
-import { mkdtempSync, readFileSync, writeFileSync, statSync, existsSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, statSync, existsSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { sleep, cdp, startRimba, stopRimba, until, serve, webPages, bridge, shot, TMP, check, results } from './lib.mjs';
@@ -66,11 +67,13 @@ try {
   const mode = (p) => (statSync(p).mode & 0o777).toString(8);
   check('G-06 vault files are private: vault/ 700, tls key 600, data/ 700', mode(vault) === '700' && mode(join(vault, 'tls/key.pem')) === '600' && mode(join(vault, 'data')) === '700', `${mode(vault)} ${mode(join(vault, 'tls/key.pem'))} ${mode(join(vault, 'data'))}`);
   // Backup.
-  const out = mkdtempSync(join(TMP, 'rimba-backup-'));
+  // Rimba takes a folder in its own temporary folder only (lib.mjs, startRimba: /tmp for a long path).
+  const out = mkdtempSync(join((process.env.TMPDIR || '').length > 48 ? '/tmp' : tmpdir(), 'rimba-backup-'));
   await bridge('vault.export_to', { folder: out }); await sleep(1500);
   const dir = readdirSync(out).find((d) => d.startsWith('rimba-vault-backup-'));
   const users = dir ? JSON.parse(execFileSync('python3', ['-I', '-c', "import sqlite3,sys,json;c=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True);print(json.dumps([r[0] for r in c.execute('select email from users')]))", join(out, dir, 'db.sqlite3')], { encoding: 'utf8' })) : [];
   check('G-07 Export backup writes a copy that holds the account', users.includes('one@example.com') && existsSync(join(out, dir, 'README.txt')), `${dir} ${JSON.stringify(users)}`);
+  rmSync(out, { recursive: true, force: true });
   // Stops with Rimba.
   await stopRimba(h);
   await sleep(1000);
