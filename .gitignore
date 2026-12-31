@@ -12,7 +12,7 @@ target/
 ui/node_modules/
 ui/dist/
 third_party/cef/
-third_party/cef-stock/
+third_party/cef-*/
 third_party/filters/
 bench/results/*.tmp
 bench/work/

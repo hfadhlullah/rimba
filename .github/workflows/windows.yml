@@ -20,7 +20,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  CEF_VERSION: "156.7.0+156.0.31"
 
 jobs:
   build:
@@ -65,13 +64,11 @@ jobs:
         id: cef
         with:
           path: third_party/cef
-          key: cef-windows-${{ env.CEF_VERSION }}
+          key: cef-windows-${{ hashFiles('tools/cef.env', 'tools/cef.py') }}
       - uses: Swatinem/rust-cache@v2
       - name: Fetch CEF
         if: steps.cef.outputs.cache-hit != 'true'
-        run: |
-          cargo install export-cef-dir --version "$env:CEF_VERSION" --locked
-          export-cef-dir --force third_party/cef
+        run: python -I tools\cef.py fetch third_party\cef
       # Kept as soon as it is built (20 minutes), also when a later step fails.
       - uses: actions/cache/restore@v4
         id: vaultwarden

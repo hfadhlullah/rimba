@@ -6,7 +6,6 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  CEF_VERSION: "156.7.0+156.0.31"
 
 jobs:
   rust:
@@ -41,14 +40,14 @@ jobs:
         id: cef
         with:
           path: third_party/cef
-          key: cef-${{ env.CEF_VERSION }}
+          key: cef-${{ hashFiles('tools/cef.env', 'tools/cef.py') }}
       - uses: Swatinem/rust-cache@v2
       - name: Fetch CEF
         if: steps.cef.outputs.cache-hit != 'true'
-        run: |
-          cargo install export-cef-dir --version "$CEF_VERSION" --locked
-          export-cef-dir --force third_party/cef
+        run: python3 -I tools/cef.py fetch third_party/cef
       - run: CEF_PATH=$PWD/third_party/cef cargo clippy -p rimba --all-targets -- -D warnings
+      - name: The bindings took that CEF, not an older one of their own
+        run: python3 -I tools/cef.py check third_party/cef
       - name: Generated TypeScript message types are current (G-17)
         run: CEF_PATH=$PWD/third_party/cef LD_LIBRARY_PATH=$PWD/third_party/cef cargo test -p rimba
 

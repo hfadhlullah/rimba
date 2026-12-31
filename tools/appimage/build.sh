@@ -41,6 +41,7 @@ chmod +x "$dl/appimagetool-1.9.1"
 rm -rf "$appdir" && mkdir -p "$app"
 tar -C "$bundle" --exclude=./include --exclude=./libcef_dll --exclude=./cmake --exclude=./CMakeLists.txt \
   --exclude=./archive.json --exclude=./chrome-sandbox --exclude='./extensions/*.map' -cf - . | tar -C "$app" -xf -
+python3 -I tools/cef.py check "$app" --built
 strip --strip-unneeded "$app/libcef.so" "$app/libvk_swiftshader.so" "$app/libvulkan.so.1" "$app/rimba"
 printf '%s\n' "" "In the AppImage the source maps (*.map) are left out." >> "$app/extensions/rimba-vault/NOTICE-RIMBA.txt"
 mv "$app/vaultwarden/vaultwarden" "$app/vaultwarden/vaultwarden.bin"
