@@ -72,12 +72,19 @@ jobs:
         run: |
           cargo install export-cef-dir --version "$env:CEF_VERSION" --locked
           export-cef-dir --force third_party/cef
-      - uses: actions/cache@v4
+      # Kept as soon as it is built (20 minutes), also when a later step fails.
+      - uses: actions/cache/restore@v4
+        id: vaultwarden
         with:
           path: third_party/vaultwarden
           key: vaultwarden-windows-${{ hashFiles('tools/vault.env', 'tools/windows/vaultwarden.ps1') }}
       - name: Vaultwarden (Rimba Vault's local server)
         run: tools\windows\vaultwarden.ps1
+      - uses: actions/cache/save@v4
+        if: steps.vaultwarden.outputs.cache-hit != 'true'
+        with:
+          path: third_party/vaultwarden
+          key: ${{ steps.vaultwarden.outputs.cache-primary-key }}
       - name: Interface
         run: |
           pnpm -C ui install --frozen-lockfile

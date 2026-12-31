@@ -37,7 +37,11 @@ try {
   await until(async () => (await webPages()).length === 1, 'the page', 40000);
   await until(async () => (await targets()).some((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${ID}/`)), 'the extension', 20000).catch(() => {});
   check('Rimba Vault is loaded, with its fixed id', (await targets()).some((t) => t.url.startsWith(`chrome-extension://${ID}/`)));
+  await until(() => cdp('#sidebar', `!!document.querySelector('.addr__key')`), 'the key', 10000).catch(() => {});
   check('the address bar has its key', await cdp('#sidebar', `!!document.querySelector('.addr__key')`));
+  // The extension's welcome page comes and goes at a first start; it would take the focus from the popup.
+  await until(() => logText(h).includes('a Chrome window was opened'), 'the welcome page', 10000).catch(() => {});
+  await sleep(2000);
   check('Cloud, as it starts: no server runs', servers().length === 0, servers().join());
 
   await cdp('#sidebar', `document.querySelector('.addr__key').click()`);
@@ -77,6 +81,7 @@ try {
 
   await stopRimba(h);
   await sleep(1000);
+  check('Rimba closes cleanly after its first run', h.proc.exitCode === 0, `exit ${h.proc.exitCode}`);
   check('the server ends with Rimba', servers().length === 0, servers().join());
   h = start();
   await until(() => servers().length === 1, 'the server at the next start', 40000);
@@ -91,7 +96,11 @@ try {
   await bridge('settings.set', { key: 'vault_storage', value: 'cloud' });
   await sleep(3000);
   const back = await env();
+  await sleep(500);
   check('Cloud again: the server ends and Rimba Vault is back on Bitwarden', servers().length === 0 && JSON.parse(back)?.region === 'US', `${servers()} ${back}`);
+  await stopRimba(h);
+  check('...and after a later one', h.proc.exitCode === 0, `exit ${h.proc.exitCode}`);
+  console.log(logText(h).split('\n').slice(-15).join('\n'));
 } catch (e) {
   check('ran to the end', false, String(e));
   console.log(logText(h).split('\n').filter((l) => /\[(vault|ext)\]/.test(l)).slice(-15).join('\n'));

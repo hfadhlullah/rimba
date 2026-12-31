@@ -372,7 +372,7 @@
         </dl>
       {:else if section === 'vault'}
         {#if !vaultOn}
-          <p class="set__hint">{WINDOWS ? 'Rimba Vault is not in the Windows version yet.' : 'Rimba Vault is turned off. Turn it on in Extensions; it starts with Rimba.'}</p>
+          <p class="set__hint">Rimba Vault is turned off. Turn it on in Extensions; it starts with Rimba.</p>
         {:else}
           <div class="set__row"><div class="set__l"><span class="set__label">Status</span></div><div class="set__c"><span class="set__num" data-vault-status>{!vault.read ? 'Checking…' : !vault.signedIn ? 'Signed out' : `${vault.locked ? 'Locked' : 'Unlocked'}${vault.email ? ' · ' + vault.email : ''}`}</span></div></div>
           <div class="set__row"><div class="set__l"><span class="set__label">Your passwords</span><span class="set__hint">Sign in, fill, save and look up logins. Also from the key in the address bar.</span></div><div class="set__c"><button class="btn" data-vault-open onclick={() => send('vault.open', { view: 'vault' })}>Open Rimba Vault</button></div></div>

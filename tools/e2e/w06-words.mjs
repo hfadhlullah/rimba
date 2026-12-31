@@ -21,7 +21,7 @@ try {
   await cdp('#sidebar', "document.querySelector('.menu-scrim').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); 1");
   await cdp('#sidebar', "document.getElementById('settingsBtn').click(); 1"); await until(() => named('Rimba Settings'), 'Settings'); await sleep(1000);
   await sec('vault'); const v = await text(); await pic('vault');
-  if (WIN) check('the vault says it is not there yet', v.includes('not in the Windows version yet') && !v.includes('Turn it on in Extensions'), v.slice(-160));
+  check('the vault is there', v.includes('Open Rimba Vault') && !v.includes('Turn it on in Extensions'), v.slice(-160));
   await sec('extensions'); const x = await text(); await pic('extensions');
   check('Extensions names the folder of this system', WIN ? x.includes('%LOCALAPPDATA%\\Rimba\\extensions') && !x.includes('~/') : x.includes('~/.local/share/rimba/extensions'), x.slice(-160));
   await sec('search'); await until(() => st("!document.querySelector('[data-import-btn=chrome]').disabled"), 'Chrome to be found'); await pic('import');

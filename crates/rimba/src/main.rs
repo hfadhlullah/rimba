@@ -145,7 +145,14 @@ fn run(sandbox_info: *mut u8) {
     platform::mark_running();
 
     run_message_loop();
+    let debug = std::env::var_os("RIMBA_DEBUG").is_some();
+    if debug {
+        eprintln!("[quit] the message loop ended");
+    }
     shutdown();
+    if debug {
+        eprintln!("[quit] the engine stopped");
+    }
 }
 
 /// Chromium's profile lock is a link `SingletonLock -> <hostname>-<pid>`. A Rimba that ran in the

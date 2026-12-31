@@ -1685,6 +1685,36 @@ fn after_browser_gone() {
 fn finish_quit() {
     eprintln!("[tabs] last page closed: quitting");
     views::close_overlays();
+    let guests = crate::extensions::guests();
+    if guests == 0 {
+        return close_all_windows();
+    }
+    // The vault's pages go first: they live in Rimba's window.
+    eprintln!("[tabs] quit: waiting for {guests} page(s) of the vault");
+    WAITS_FOR_GUESTS.set(true);
+    crate::bridge::post_ui_delayed(GUEST_GRACE_MS, || {
+        if WAITS_FOR_GUESTS.get() {
+            eprintln!("[tabs] quit: the vault's pages are still open, quitting anyway");
+            guests_gone();
+        }
+    });
+}
+
+/// How long a quit waits for the vault's pages.
+const GUEST_GRACE_MS: i64 = 2000;
+
+thread_local! {
+    static WAITS_FOR_GUESTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The last of the vault's pages has closed.
+pub fn guests_gone() {
+    if WAITS_FOR_GUESTS.replace(false) {
+        close_all_windows();
+    }
+}
+
+fn close_all_windows() {
     let mut windows: Vec<Window> = views::window_ids()
         .into_iter()
         .filter_map(views::window_of)
@@ -1735,6 +1765,9 @@ fn classify_close(
 /// page has closed. True when the window may close now.
 pub fn on_window_close_request() -> bool {
     let (quitting, alive) = with_tabs(|t| (t.quitting, t.alive));
+    if quitting && WAITS_FOR_GUESTS.get() {
+        return false;
+    }
     if quitting && alive == 0 {
         return true;
     }

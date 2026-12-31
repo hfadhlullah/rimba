@@ -585,6 +585,20 @@ const t=c.find(x=>x.title===ti)||c[0];if(t)location.replace(location.pathname+\
     }
 }
 
+wrap_life_span_handler! {
+    struct PopupPageLife;
+
+    impl LifeSpanHandler {
+        fn on_after_created(&self, _browser: Option<&mut Browser>) {
+            guest_opened();
+        }
+
+        fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            guest_closed("the popup");
+        }
+    }
+}
+
 wrap_client! {
     struct PopupPageClient {
         url: String,
@@ -594,6 +608,10 @@ wrap_client! {
     impl Client {
         fn load_handler(&self) -> Option<LoadHandler> {
             Some(PopupPageLoad::new(self.url.clone(), self.title.clone()))
+        }
+
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(PopupPageLife::new())
         }
     }
 }
@@ -616,7 +634,12 @@ wrap_life_span_handler! {
                     crate::xsurface::unmap(xid);
                 }
             }
+            guest_opened();
             eprintln!("[ext] a Chrome window was opened: its page becomes a Rimba tab");
+        }
+
+        fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            guest_closed("a Chrome window");
         }
     }
 }
@@ -705,6 +728,28 @@ struct Helper {
 
 thread_local! {
     static HELPER: RefCell<Helper> = RefCell::new(Helper::default());
+}
+
+/// The vault's own pages (the helper, its popup, a Chrome window on its way to a tab) that are open.
+/// The engine must not stop before they have closed (`tabs::finish_quit`).
+static GUESTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn guests() -> usize {
+    GUESTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn guest_opened() {
+    GUESTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn guest_closed(what: &str) {
+    let left = GUESTS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed) - 1;
+    if WINDOWS_CLOSED.load(std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("[vault] {what} closed, {left} left");
+        if left == 0 {
+            crate::bridge::post_ui(crate::tabs::guests_gone);
+        }
+    }
 }
 
 /// Rimba is quitting: the helper page is not made again.
@@ -911,9 +956,14 @@ wrap_life_span_handler! {
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             if let Some(b) = browser {
+                guest_opened();
                 HELPER.with(|h| h.borrow_mut().browser = Some(b.clone()));
                 crate::tabs::keep_focus_from(b.host().map_or(0, |h| h.xid()));
             }
+        }
+
+        fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            guest_closed("the helper page");
         }
     }
 }
