@@ -75,6 +75,9 @@ try {
   // Quickly, one after the other.
   for (let i = 0; i < 4; i++) { await press('Minimise'); await back(); await press('Maximise'); }
   await alive('minimised and maximised four times');
+  // The window is far off the screen when Windows asks for its maximised page area: going by where
+  // it is, a second screen could be taken for its own.
+  console.log([...new Set(logText(h).split('\n').filter((l) => l.includes('maximised: going to')))].join('\n'));
   check('nothing panicked', !/panicked at/.test(logText(h)));
 } catch (e) { check('w10 ran to the end', false, `${e.message} ${(e.stack || '').split('\n')[1] || ''}`); } finally {
   await stopRimba(h);

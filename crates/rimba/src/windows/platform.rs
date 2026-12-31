@@ -16,7 +16,7 @@ use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::{
@@ -314,9 +314,20 @@ unsafe extern "system" fn main_procedure(
                     ..unsafe { std::mem::zeroed() }
                 };
                 unsafe {
-                    let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    // By the place it is going to: on its way back from the taskbar the window
+                    // itself is still far off every screen, and the nearest one may be another.
+                    let to = &mut (*(lp as *mut NCCALCSIZE_PARAMS)).rgrc[0];
+                    let monitor = MonitorFromRect(to, MONITOR_DEFAULTTONEAREST);
+                    if std::env::var_os("RIMBA_DEBUG").is_some() {
+                        let mut now: RECT = std::mem::zeroed();
+                        GetWindowRect(hwnd, &mut now);
+                        eprintln!(
+                            "[window] maximised: going to {},{}, now at {},{}",
+                            to.left, to.top, now.left, now.top
+                        );
+                    }
                     if GetMonitorInfoW(monitor, &mut info) != 0 {
-                        (*(lp as *mut NCCALCSIZE_PARAMS)).rgrc[0] = info.rcWork;
+                        *to = info.rcWork;
                     }
                 }
             }

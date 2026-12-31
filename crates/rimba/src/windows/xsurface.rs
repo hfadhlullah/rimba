@@ -1368,6 +1368,20 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             });
             0
         }
+        // Hidden under the pointer (its window was minimised): Windows may never say that the pointer
+        // left, and the button that was pressed stayed lit.
+        WM_SHOWWINDOW if wp == 0 => {
+            if win.inside.replace(false) {
+                send(Ev::Crossing {
+                    xid,
+                    x: -1,
+                    y: -1,
+                    enter: false,
+                    state: 0,
+                });
+            }
+            default()
+        }
         // Nobody closes a panel alone.
         WM_CLOSE => 0,
         WM_NCDESTROY => {

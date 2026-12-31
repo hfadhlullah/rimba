@@ -580,6 +580,19 @@ pub fn show(
     true
 }
 
+/// Ask a shown panel's page for its size and a whole new frame.
+pub fn redraw(kind: Kind) {
+    let Some(i) = inner(kind).filter(|i| i.shown.get()) else {
+        return;
+    };
+    if let Some(host) = i.browser.borrow().as_ref().and_then(|b| b.host()) {
+        host.was_hidden(0);
+        host.notify_screen_info_changed();
+        host.was_resized();
+        host.invalidate(PaintElementType::VIEW);
+    }
+}
+
 /// Show the panel, or just move it when it already is shown (no new frame is asked for).
 pub fn present(
     kind: Kind,

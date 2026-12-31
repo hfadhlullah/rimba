@@ -3826,9 +3826,16 @@ pub fn follow_now() {
             ui.window.as_ref().is_some_and(tab_on_screen),
         )
     });
-    let changed = FOLLOW.with(|f| f.replace(Some(now)) != Some(now));
-    if changed || rescaled {
+    let before = FOLLOW.with(|f| f.replace(Some(now)));
+    if before != Some(now) || rescaled {
         layout();
+    }
+    // Back from the taskbar: the page and the sidebar are placed and drawn afresh, as hiding and
+    // showing the sidebar does.
+    if cfg!(windows) && before.is_some_and(|b| b.4) && !now.4 {
+        forget_page_place();
+        place_page();
+        crate::panel::redraw(crate::panel::Kind::Sidebar);
     }
 }
 
