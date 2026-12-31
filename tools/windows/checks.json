@@ -1,5 +1,5 @@
 [
-  { "name": "windows", "run": "w01-panels.mjs w02-window.mjs g110-minimise.mjs w08-icon.mjs" },
+  { "name": "windows", "run": "w01-panels.mjs w02-window.mjs w10-minimise-click.mjs g110-minimise.mjs w08-icon.mjs" },
   { "name": "input", "run": "w04-input.mjs w06-words.mjs w09-drag-box.mjs" },
   { "name": "looks", "run": "w03-scale.mjs w05-shots.mjs" },
   { "name": "tabs", "run": "g10-tabs.mjs g11-session.mjs g20-cmdbar.mjs" },
